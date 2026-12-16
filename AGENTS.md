@@ -34,11 +34,12 @@ The repo is meant to be public. Our files are GPL v2.
 | `config/busybox.fragment` | Our BusyBox applets, merged the same way. |
 | `config/dropbear-localoptions.h` | Dropbear options (password logins on). |
 | `patches/linux/NNNN-*.patch` | Our kernel changes, `patch -p1` in `linux-3.7.10`. Preamble first, then `diff --git a/... b/...`. |
-| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin`. |
+| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop). |
 | `boot/syslinux.cfg` | The `boot:` menu and the kernel command lines. |
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
 | `src/sxwin/` | The display server and its library (see "The display server" below): `sxwin` (server: `server.c` requests and clients, `win.c` the window tree and events, `wm.c` the Win95 frames, `pic.c` drawing into pictures, `screen.c` the VGA, `input.c` mouse and keyboard), `libnano-X.a` + `nano-X.h` (`lib.c`, Nano-X names), `proto.h` (the protocol), `common.h` (palette, fonts), `fonts.h` (generated), `sxwtest` (test app and benchmark). Built before the other programs. |
+| `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down) and `sxmsg` (message box, used for Help). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
 | `tools/mkfonts.py` | Writes `src/sxwin/fonts.h` from Microwindows' compiled fonts (`tools/mkfonts.py MICROWINDOWS_SRC > src/sxwin/fonts.h`). The output is kept in git. |
 | `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. |
@@ -108,7 +109,17 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   `/tmp/messages`, so the card isn't written), `telnetd -l /bin/login`,
   FTP through `tcpsvd`, `dropbear -R -B`.
 - Root logs in on tty1 with no password (Josh's choice, as on SX-ELKS);
-  tty2 is a spare shell (Ctrl+Alt+F2).
+  tty2 is a spare shell (Ctrl+Alt+F2, only while the desktop is not
+  running: sxwin holds the keyboard and has no console switching yet).
+- The desktop: `rcS` writes `/tmp/.autodesk` unless the kernel line has
+  `desktop=off` (`boot: text`); the first login shell on tty1 removes it
+  and runs `desktop` (`sxwin -p sxdesk`). Leaving the desktop ends that
+  shell, init starts a new one, and it gives a `#` prompt. The profile
+  needs BusyBox's `tty` applet for this.
+- Shut Down in the desktop runs `poweroff` / `reboot`; init's TERM ends
+  sxwin, which puts the text console back before `rcK` prints.
+- The clock is UTC. `/etc/TZ` (a POSIX TZ string, read by `profile`) sets
+  the local time for the shell and the desktop.
 - `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
   The kernel restarts with `reboot=bios,warm`: back into the BIOS like
   DOS's Ctrl+Alt+Del. Every hard reset tried so far (keyboard controller,
@@ -152,6 +163,8 @@ SX-ELKS programs port with small changes; the server underneath is new.
 - Input: `/dev/input/mice` switched to ImPS/2 (wheel), the console in
   `K_MEDIUMRAW` with our own US keymap; keys with only a modifier send
   nothing.
+- A second `sxwin` refuses to start while one answers on the socket; a
+  socket left by a killed server is replaced.
 - `SXWIN_HEADLESS=1` keeps the screen in memory (no VGA, no input) so the
   server runs on any Linux PC; `SXWIN_SOCKET` moves the socket from
   `/tmp/.sxwin`. Drive it with `sxwtest click X Y`, `key TEXT`, `shot
@@ -188,10 +201,19 @@ Nothing is done until it has been seen working.
      accelerates; take a `shot:` to see where the pointer is before a
      `btn:1`. `sxwtest bench` gives the drag, full-screen and menu
      timings to compare with the laptop.
+   - The image boots to the desktop. Ctrl+Esc opens the Start menu,
+     arrows and Enter work in it; Start > Run... starts `sxwtest`.
+     `boot: text` (type it at the `boot:` prompt) gives a plain prompt.
    - Most server logic can be tried faster on the host:
      `make -C src/sxwin CC=gcc CFLAGS="-O2 -g" LDSTATIC=`, then
      `SXWIN_HEADLESS=1 SXWIN_SOCKET=/tmp/s src/sxwin/sxwin -p src/sxwin/sxwtest &`
      and the `sxwtest` click/key/shot commands with the same variables.
+     The desktop too: build `src/sxdesk` the same way with
+     `CFLAGS='-O2 -g -DBINDIR=\"/tmp/sxbin/\"'` (the programs it may
+     start, such as `sxmsg`, go in `/tmp/sxbin`), copy the `.sxw` files
+     to `/usr/share/sxdesk/`, and run `sxwin -p src/sxdesk/sxdesk`.
+     `make clean` in both before `build.sh`, or the musl link sees host
+     objects (build.sh cleans, but a host build after it doesn't).
    - QEMU's oldest CPU is a 486, so the 486-instruction emulator never
      runs there. QEMU sends mouse events to the last mouse added.
 2. **86Box** (Josh's VM, a real 386SX instruction set): the check for

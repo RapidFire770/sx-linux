@@ -26,12 +26,26 @@ The plan, the design and the milestones are in the
 - Restart goes back through the BIOS the way DOS's Ctrl+Alt+Del does.
 - `sxdemo`: the window-drag test that decided the move to Linux.
 
-## Coming next (milestone 2, the desktop)
+## The desktop (milestone 2, in progress)
 
-The desktop is being built on SX-Linux's own display server, `sxwin`. It
-already shows Windows 95 style windows that you can drag, resize,
-maximize, minimize and close, with the touchpad, the PS/2 mouse (and its
-wheel) and the keyboard. The taskbar and Start menu come next.
+SX-Linux starts straight into a Windows 95 style desktop, the SX-ELKS one
+moved over to SX-Linux's own display server, `sxwin`:
+
+- Wallpaper, a taskbar with a button for each window, free memory and the
+  clock (click it for a calendar).
+- The Start menu (Start button, or Ctrl+Esc; arrows and Enter work),
+  Help, Run... and Shut Down (shut down, restart, or leave the desktop for
+  the `#` prompt).
+- Windows you can drag, resize, maximize, minimize and close, with the
+  touchpad, the PS/2 mouse (and its wheel) and the keyboard. Alt+F4 closes
+  a window. Ctrl+Alt+Backspace leaves the desktop at once.
+
+The programs (Terminal, Files, Text Editor, Settings, ...) come over from
+SX-ELKS next; each gets its Start menu entry and desktop icon when it
+arrives. Until then the desktop has no icons.
+
+While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
+ssh or telnet from a PC, or leave the desktop first.
 
 ## Putting it on a card
 
@@ -62,17 +76,24 @@ At the `boot:` prompt press Enter, or wait two seconds. You can also type:
 
 | Type | What it does |
 | --- | --- |
+| `text` | The same system without the desktop: a `#` prompt. |
 | `kb` | The same system, if the keyboard does not work. |
 | `debug` | Prints every start-up message slowly. Film the screen if it stops. |
 | `shell` | A bare shell with nothing started, to repair the system. |
 
-Once it is up you are root at a `#` prompt. Ctrl+Alt+F2 gives a spare
+Once it is up you are on the desktop. Without it (`boot: text`, or after
+leaving it) you are root at a `#` prompt, and Ctrl+Alt+F2 gives a spare
 shell.
+
+The clock runs in UTC. To show local time, put your time zone in
+`/etc/TZ`, for example `echo CST6CDT,M3.2.0,M11.1.0 > /etc/TZ` for US
+Central time, then restart.
 
 | Command | What it does |
 | --- | --- |
 | `sxdemo` | Drag windows and open a Start menu (q quits). |
 | `sxdemo bench` | Times drags, a full redraw and the menu. |
+| `desktop` | Starts the desktop again after leaving it. |
 | `sxwin -p sxwtest` | Starts the display server with its test window. Click New for more windows. Alt+F4 closes a window; Ctrl+Alt+Backspace leaves. |
 | `sxwin -p sxwtest bench` | Times window drags, a full redraw and a menu through the server, then prints the results. |
 | `book386check` | Lists what Linux found on the laptop. |

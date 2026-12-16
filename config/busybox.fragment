@@ -43,3 +43,5 @@ CONFIG_DOS2UNIX=y
 CONFIG_FSCK=y
 CONFIG_FEATURE_DEVPTS=y
 CONFIG_FEATURE_ROTATE_LOGFILE=y
+# tty: /etc/profile starts the desktop only on the first console
+CONFIG_TTY=y

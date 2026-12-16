@@ -32,6 +32,13 @@ tcpsvd -E 0.0.0.0 21 ftpd -w / 2> /dev/null &
 mkdir -p /etc/dropbear
 dropbear -R -B 2>> /tmp/dropbear.log
 
+# The desktop: the first login on the console starts it once (profile),
+# unless the boot line says desktop=off (boot: text).
+case " $(cat /proc/cmdline) " in
+*" desktop=off "*) ;;
+*) [ -x /usr/bin/sxdesk ] && touch /tmp/.autodesk ;;
+esac
+
 read up rest < /proc/uptime
 echo
 echo "SX-Linux started in $up seconds. Ctrl+Alt+F2 gives a spare shell."

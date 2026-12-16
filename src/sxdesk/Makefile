@@ -1,0 +1,35 @@
+# sxdesk: the desktop (taskbar, Start menu, icons, wallpaper) and sxmsg,
+# its message box. They came from SX-ELKS (src/sxdesk there) and use the
+# Nano-X style library of ../sxwin, which build.sh builds first. build.sh
+# passes CC (musl-gcc), CFLAGS and DESTDIR.
+# icons.h is made by gen_icons.py and the wallpapers by mkwall.py and
+# mkart.py (Pillow); all are kept in git, so the build needs no Python.
+# On a PC: make CC=gcc CFLAGS=-O2 LDSTATIC= after building ../sxwin the
+# same way, then run with ../sxwin/sxwin in SXWIN_HEADLESS mode.
+CC ?= cc
+CFLAGS ?= -Os
+DESTDIR ?= /
+LDSTATIC ?= -static
+
+SXWIN = ../sxwin
+DEFS = -DSXLINUX=1 -DUNIX=1 -I$(SXWIN)
+WARN = -Wall -Wno-unused-function -Wno-unused-result -Wno-format-truncation
+LIBS = $(SXWIN)/libnano-X.a
+WALLPAPERS = earth.sxw mountains.sxw logo.sxw
+
+all: sxdesk sxmsg
+
+sxdesk: sxdesk.c icons.h sxconf.h sxcpu.h sxcat.h sxopl.h sxfield.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxdesk.c $(LIBS)
+
+sxmsg: sxmsg.c $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxmsg.c $(LIBS)
+
+install: all
+	install -d $(DESTDIR)/usr/bin $(DESTDIR)/usr/share/sxdesk
+	install -m 755 sxdesk sxmsg $(DESTDIR)/usr/bin/
+	strip $(DESTDIR)/usr/bin/sxdesk $(DESTDIR)/usr/bin/sxmsg
+	install -m 644 $(WALLPAPERS) $(DESTDIR)/usr/share/sxdesk/
+
+clean:
+	rm -f sxdesk sxmsg
