@@ -40,7 +40,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
 | `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. |
-| `tools/flash-card.sh` | Writes the image to a card on Linux and adds the FAT32 `/data` partition. |
+| `tools/flash-card.sh` | Josh's card writer: downloads the nightly (or takes an image), finds removable cards (never a system disk), asks for the card's name, unmounts, writes, reads back with `cmp`, adds FAT32 `/data`, ejects. A plain file as `--device` stands in for a card in tests. |
 | `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
 | `.github/workflows/build.yml` | CI: builds the image on every push; on `main` publishes `sx-linux.img.gz` and `LINUX` to the `nightly` release. |
 | `work/`, `out/` | Build tree and output. Git-ignored. |
@@ -106,7 +106,8 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   The kernel restarts with `reboot=bios,warm`: back into the BIOS like
   DOS's Ctrl+Alt+Del. Every hard reset tried so far (keyboard controller,
   the M6117 watchdog, a triple fault) left the BIOS hanging after
-  "Pri Master" on the next boot. `poweroff` ends at "System halted"; the
+  "Pri Master" on the next boot. With the BIOS restart the laptop hung
+  about once in 8-10 restarts (Josh, 2026-12-16): better, not fixed. `poweroff` ends at "System halted"; the
   laptop is then switched off by hand.
 
 ## Testing
@@ -134,7 +135,8 @@ a prompt with the network up; `e2fsck -fn` on partition 2 is clean after a
 
 ## Book386 hardware under Linux 3.7
 
-Confirmed on the laptop on 2026-12-15 (test card, `savelog`).
+Confirmed on the laptop on 2026-12-15 (test card, `savelog`) and
+2026-12-16 (first nightly: up in 12.4 s, DHCP, ssh from a PC).
 
 | Part | Facts that matter |
 | --- | --- |
