@@ -26,7 +26,12 @@ The plan, the design and the milestones are in the
 - Restart goes back through the BIOS the way DOS's Ctrl+Alt+Del does.
 - `sxdemo`: the window-drag test that decided the move to Linux.
 
-There is no desktop yet; that is milestone 2.
+## Coming next (milestone 2, the desktop)
+
+The desktop is being built on SX-Linux's own display server, `sxwin`. It
+already shows Windows 95 style windows that you can drag, resize,
+maximize, minimize and close, with the touchpad, the PS/2 mouse (and its
+wheel) and the keyboard. The taskbar and Start menu come next.
 
 ## Putting it on a card
 
@@ -68,6 +73,8 @@ shell.
 | --- | --- |
 | `sxdemo` | Drag windows and open a Start menu (q quits). |
 | `sxdemo bench` | Times drags, a full redraw and the menu. |
+| `sxwin -p sxwtest` | Starts the display server with its test window. Click New for more windows. Alt+F4 closes a window; Ctrl+Alt+Backspace leaves. |
+| `sxwtest bench` | Run while the server is up (from the spare shell or ssh): times window drags, a full redraw and a menu. |
 | `book386check` | Lists what Linux found on the laptop. |
 | `savelog` | Saves the check, the timings and the kernel log as `LINUXLOG.TXT` on the boot partition. |
 | `reboot`, `poweroff` | Restart, or stop so the laptop can be switched off. |

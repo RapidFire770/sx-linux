@@ -163,7 +163,13 @@ userland() {
 	for p in dbclient ssh dropbearkey scp; do ln -sf dropbearmulti "$STAGE/usr/bin/$p"; done
 
 	log "Our programs"
-	for mk in "$TOP"/src/*/Makefile; do
+	# the display server first: the others link with its library
+	for mk in "$TOP"/src/sxwin/Makefile "$TOP"/src/*/Makefile; do
+		case "$mk" in
+		*/src/sxwin/Makefile)
+			[ -z "${sxwin_done:-}" ] || continue
+			sxwin_done=1 ;;
+		esac
 		echo "  $(basename "$(dirname "$mk")")"
 		make -C "$(dirname "$mk")" -s CC="$SYSROOT/bin/musl-gcc" CFLAGS="$I386_CFLAGS" \
 			SYSROOT="$SYSROOT" DESTDIR="$STAGE" install

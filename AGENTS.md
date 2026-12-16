@@ -12,7 +12,7 @@ the story of the PR.
 ## What SX-Linux is
 
 Linux 3.7.10 with musl, BusyBox, Dropbear and (from milestone 2) a
-Windows 95 style Nano-X desktop, for the **Book386** laptop (386SX/40,
+Windows 95 style desktop on our own display server (`sxwin`), for the **Book386** laptop (386SX/40,
 16 MB). It replaces [SX-ELKS](https://github.com/RapidFire770/sx-elks),
 whose AGENTS.md holds more hardware history. It is built from one pinned
 upstream tree:
@@ -38,7 +38,9 @@ The repo is meant to be public. Our files are GPL v2.
 | `boot/syslinux.cfg` | The `boot:` menu and the kernel command lines. |
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
+| `src/sxwin/` | The display server and its library (see "The display server" below): `sxwin` (server: `server.c` requests and clients, `win.c` the window tree and events, `wm.c` the Win95 frames, `pic.c` drawing into pictures, `screen.c` the VGA, `input.c` mouse and keyboard), `libnano-X.a` + `nano-X.h` (`lib.c`, Nano-X names), `proto.h` (the protocol), `common.h` (palette, fonts), `fonts.h` (generated), `sxwtest` (test app and benchmark). Built before the other programs. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
+| `tools/mkfonts.py` | Writes `src/sxwin/fonts.h` from Microwindows' compiled fonts (`tools/mkfonts.py MICROWINDOWS_SRC > src/sxwin/fonts.h`). The output is kept in git. |
 | `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. |
 | `tools/flash-card.sh` | Josh's card writer: downloads the nightly (or takes an image), finds removable cards (never a system disk), asks for the card's name, unmounts, writes, reads back with `cmp`, adds FAT32 `/data`, ejects. A plain file as `--device` stands in for a card in tests. |
 | `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
@@ -71,6 +73,9 @@ sudo apt-get install gcc-multilib flex bison bc autoconf mtools dosfstools \
   BusyBox's kconfig ignores a second assignment ("trying to reassign").
 - Programs are static for now. `build.sh` passes `-static` through each
   `src/*/Makefile`.
+- `src/sxwin` is built first: its `install` puts `libnano-X.a` and
+  `nano-X.h` in the musl sysroot (`SYSROOT`), where desktop programs find
+  them with `-lnano-X`.
 - The root file system is ext4 made by `mke2fs -d` (needs e2fsprogs 1.43+)
   with the features Linux 3.7 can't mount turned off (`metadata_csum`,
   `metadata_csum_seed`, `orphan_file`, `64bit`, `huge_file`). The files
@@ -110,6 +115,59 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   about once in 8-10 restarts (Josh, 2026-12-16): better, not fixed. `poweroff` ends at "System halted"; the
   laptop is then switched off by hand.
 
+## The display server (sxwin)
+
+Josh chose our own server over Nano-X (2026-12-16). Programs use the
+Nano-X calls (`Gr*`, `GR_EVENT`, `MWKEY_*`) from our `libnano-X.a`, so
+SX-ELKS programs port with small changes; the server underneath is new.
+
+- Start it with `sxwin -p PROGRAM ARGS`: it runs the program and ends
+  when that program ends. Ctrl+Alt+Backspace stops it; Alt+F4 closes the
+  active window.
+- Every top-level window (a child of the root) and the root have a
+  *picture*: four planes in the screen's byte alignment (`struct pic`).
+  Drawing goes into the picture (children through clip lists), and only
+  the damaged parts of the screen are painted from the pictures. A covered
+  window never redraws itself when uncovered: the server has its pixels.
+- A move by a multiple of 8 pixels with both places fully on screen is a
+  VGA latch copy (write mode 1); the frame drags in 8-pixel steps sideways
+  for that reason.
+- Clients choose their own window ids (`(slot+1) << 20` upwards, from the
+  HELLO reply); the server's frames start at 2. GCs and fonts live in the
+  client, and each drawing request carries its colours and font, so
+  drawing never waits for a reply. Only calls that return something
+  (`GrGetWindowInfo`, `GrGetSysColor`, ...) wait.
+- Copied Nano-X behaviour that programs rely on: the first child is on
+  top; the implicit mouse grab goes to the first window up the tree that
+  selects both `BUTTON_DOWN` and `BUTTON_UP`; the wheel is a
+  `BUTTON_DOWN` with `MWBUTTON_SCROLLUP/DN` that only reaches windows that
+  select `GR_EVENT_MASK_WHEEL`; a minimized window is a frame that is
+  unmapped with its client still mapped (sxdesk's taskbar uses this);
+  `GrGrabKey` hotkeys work (Ctrl+Esc sends `MWKEY_LMETA`).
+- Two fonts: `System` (Microwindows' winFreeSansSerif 11x13, MPL/GPL) and
+  `SystemFixed` (X 6x13, public domain). Text is Latin-1; UTF-8 strings
+  are converted.
+- Input: `/dev/input/mice` switched to ImPS/2 (wheel), the console in
+  `K_MEDIUMRAW` with our own US keymap; keys with only a modifier send
+  nothing.
+- `SXWIN_HEADLESS=1` keeps the screen in memory (no VGA, no input) so the
+  server runs on any Linux PC; `SXWIN_SOCKET` moves the socket from
+  `/tmp/.sxwin`. Drive it with `sxwtest click X Y`, `key TEXT`, `shot
+  FILE.ppm`.
+
+Pitfalls:
+
+- Switch the console to `KD_GRAPHICS` **before** vga16fb changes the
+  mode. The console saves its text when it goes to graphics; in graphics
+  mode the text memory reads `0xFF` and the shell comes back as white
+  blocks. On the way out, close `/dev/fb0` (vga16fb puts text mode back)
+  before `KD_TEXT`, which redraws the text.
+- `GrCopyArea` inside one picture with several clip rectangles goes
+  through a temporary picture, or it reads pixels it has already written.
+- A window above a moving one is damaged only where it overlaps the old
+  and new places; damaging all of it repainted the taskbar on every drag
+  step.
+
 ## Testing
 
 Nothing is done until it has been seen working.
@@ -121,7 +179,17 @@ Nothing is done until it has been seen working.
    -no-reboot`. ssh/telnet go through the forwarded ports; `-no-reboot`
    makes QEMU exit on a working restart. A card bigger than 64 MB with
    `/data` needs `-device ide-hd,...,cyls=N,heads=16,secs=63,bios-chs-trans=none`
-   (see SX-ELKS's AGENTS.md). `tests/qemu-run.py` drives a bare kernel.
+   (see SX-ELKS's AGENTS.md). `tests/qemu-run.py` boots `out/sx-linux.img`
+   and runs steps (`keys:`, `mouse:`, `btn:`, `shot:`, `raw:`/`print:`
+   HMP commands).
+   - Desktop: type `sxwin -p sxwtest` at the prompt. QEMU's mouse
+     accelerates; take a `shot:` to see where the pointer is before a
+     `btn:1`. `sxwtest bench` gives the drag, full-screen and menu
+     timings to compare with the laptop.
+   - Most server logic can be tried faster on the host:
+     `make -C src/sxwin CC=gcc CFLAGS="-O2 -g" LDSTATIC=`, then
+     `SXWIN_HEADLESS=1 SXWIN_SOCKET=/tmp/s src/sxwin/sxwin -p src/sxwin/sxwtest &`
+     and the `sxwtest` click/key/shot commands with the same variables.
    - QEMU's oldest CPU is a 486, so the 486-instruction emulator never
      runs there. QEMU sends mouse events to the last mouse added.
 2. **86Box** (Josh's VM, a real 386SX instruction set): the check for
@@ -174,7 +242,7 @@ Confirmed on the laptop on 2026-12-15 (test card, `savelog`) and
   laptop). Wait for CI before calling a PR ready.
 - Design decisions Josh has made (don't reverse without asking): Linux
   3.7 from gray386linux instead of ELKS; boot from the card with SYSLINUX,
-  not DOS; root has no password; SX-ELKS is archived once SX-Linux covers
+  not DOS; our own display server with Nano-X style calls, not Nano-X; root has no password; SX-ELKS is archived once SX-Linux covers
   daily use.
 - Don't put private details (home network addresses, router setup,
   accounts) in the repo.

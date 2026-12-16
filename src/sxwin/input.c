@@ -1,0 +1,294 @@
+/*
+ * input.c: the mouse and the keyboard.
+ *
+ * Mouse: /dev/input/mice, which merges every mouse Linux knows: the PS/2
+ * port and the touchpad on COM2 (rcS attaches it with inputattach). It
+ * is switched to the IntelliMouse protocol (4-byte packets) for the
+ * wheel. Movements more than 2 counts at once are doubled, as in sxdemo,
+ * which felt right on the Book386's touchpad.
+ *
+ * Keyboard: the console in "medium raw" mode, so the server sees every
+ * key press and release as a Linux key code and does the US layout
+ * itself. Ctrl+letter gives the control code (as SX-ELKS programs
+ * expect). Ctrl+Esc gives MWKEY_LMETA (the Start menu key: the Book386's
+ * Windows key sends Up). Ctrl+Alt+Backspace stops the server; Alt+F4
+ * closes the active window.
+ *
+ * Copyright 2026 the SX-Linux authors. GPL v2.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+#include <linux/kd.h>
+#include <sys/ioctl.h>
+
+#include "sxwin.h"
+
+int quit_wanted;
+
+static int mfd = -1, kfd = -1;
+static int old_kbmode = -1, old_kdmode = -1;
+static struct termios old_tio;
+static int tio_saved;
+static int caps, num;
+static int lshift, rshift, lctrl, rctrl, lalt, ralt;
+
+/* ---- mouse ---- */
+
+static int open_mouse(void)
+{
+	static const unsigned char imps2[] = { 0xF3, 200, 0xF3, 100, 0xF3, 80 };
+	unsigned char b[32];
+	int i;
+
+	mfd = open("/dev/input/mice", O_RDWR | O_NONBLOCK);
+	if (mfd < 0) {
+		mfd = open("/dev/input/mice", O_RDONLY | O_NONBLOCK);
+		return mfd;
+	}
+	if (write(mfd, imps2, sizeof(imps2)) != sizeof(imps2))
+		return mfd;
+	/* the acknowledgements */
+	for (i = 0; i < 10; i++) {
+		usleep(10000);
+		while (read(mfd, b, sizeof(b)) > 0)
+			;
+	}
+	return mfd;
+}
+
+static unsigned char pk[4];
+static int pn;
+
+static int accel(int d)
+{
+	return (d > 2 || d < -2) ? d * 2 : d;
+}
+
+static void read_mouse(void)
+{
+	unsigned char b[128];
+	int n, i, mx = ptr_x, my = ptr_y, mb = buttons, moved = 0;
+
+	while ((n = read(mfd, b, sizeof(b))) > 0)
+		for (i = 0; i < n; i++) {
+			int dx, dy, dz, nb;
+			if (pn == 0 && !(b[i] & 8))
+				continue;	/* out of step */
+			pk[pn++] = b[i];
+			if (pn < 4)
+				continue;
+			pn = 0;
+			dx = pk[1] - ((pk[0] << 4) & 0x100);
+			dy = pk[2] - ((pk[0] << 3) & 0x100);
+			dz = (signed char)pk[3];
+			nb = ((pk[0] & 1) ? GR_BUTTON_L : 0) |
+			     ((pk[0] & 2) ? GR_BUTTON_R : 0) |
+			     ((pk[0] & 4) ? GR_BUTTON_M : 0);
+			mx += accel(dx);
+			my -= accel(dy);
+			if (mx < 0) mx = 0;
+			if (my < 0) my = 0;
+			if (mx > SW - 1) mx = SW - 1;
+			if (my > SH - 1) my = SH - 1;
+			moved = 1;
+			/* buttons and the wheel go out in order; plain moves
+			 * are joined into one */
+			if (nb != mb || dz) {
+				mouse_event(mx, my, nb |
+					    (dz < 0 ? GR_BUTTON_SCROLLUP : 0) |
+					    (dz > 0 ? GR_BUTTON_SCROLLDN : 0));
+				mb = nb;
+				moved = 0;
+			}
+		}
+	if (moved)
+		mouse_event(mx, my, mb);
+}
+
+/* ---- keyboard ---- */
+
+/* US layout, Linux key codes 0-57 */
+static const char plain[58] =
+	"\0\033" "1234567890-=\b\t" "qwertyuiop[]\r\0" "asdfghjkl;'`\0\\"
+	"zxcvbnm,./\0*\0 ";
+static const char shifted[58] =
+	"\0\033" "!@#$%^&*()_+\b\t" "QWERTYUIOP{}\r\0" "ASDFGHJKL:\"~\0|"
+	"ZXCVBNM<>?\0*\0 ";
+
+static GR_KEYMOD mods(void)
+{
+	return (lshift ? MWKMOD_LSHIFT : 0) | (rshift ? MWKMOD_RSHIFT : 0) |
+	       (lctrl ? MWKMOD_LCTRL : 0) | (rctrl ? MWKMOD_RCTRL : 0) |
+	       (lalt ? MWKMOD_LALT : 0) | (ralt ? MWKMOD_RALT : 0) |
+	       (caps ? MWKMOD_CAPS : 0) | (num ? MWKMOD_NUM : 0);
+}
+
+static void key(int code, int down)
+{
+	int shift = lshift || rshift, ctrl = lctrl || rctrl, alt = lalt || ralt;
+	GR_KEY k = 0;
+
+	switch (code) {
+	case 42: lshift = down; return;
+	case 54: rshift = down; return;
+	case 29: lctrl = down; return;
+	case 97: rctrl = down; return;
+	case 56: lalt = down; return;
+	case 100: ralt = down; return;
+	case 58: if (down) caps = !caps; return;
+	case 69: if (down) num = !num; return;
+	}
+	if (code < 58 && plain[code]) {
+		k = (unsigned char)(shift ? shifted[code] : plain[code]);
+		if (caps && k >= 'a' && k <= 'z')
+			k -= 32;
+		else if (caps && k >= 'A' && k <= 'Z')
+			k += 32;
+		if (ctrl && ((k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z')))
+			k &= 0x1F;
+		if (ctrl && k == 27)
+			k = MWKEY_LMETA;	/* Ctrl+Esc: the Start menu */
+		if (ctrl && alt && code == 14) {
+			if (down)
+				quit_wanted = 1;	/* Ctrl+Alt+Backspace */
+			return;
+		}
+	} else if (code >= 59 && code <= 68) {
+		k = MWKEY_F1 + code - 59;
+	} else {
+		static const struct { unsigned char code; GR_KEY k, numk; } t[] = {
+			{ 71, MWKEY_HOME, '7' }, { 72, MWKEY_UP, '8' },
+			{ 73, MWKEY_PAGEUP, '9' }, { 74, '-', '-' },
+			{ 75, MWKEY_LEFT, '4' }, { 76, 0, '5' },
+			{ 77, MWKEY_RIGHT, '6' }, { 78, '+', '+' },
+			{ 79, MWKEY_END, '1' }, { 80, MWKEY_DOWN, '2' },
+			{ 81, MWKEY_PAGEDOWN, '3' }, { 82, MWKEY_INSERT, '0' },
+			{ 83, MWKEY_DELETE, '.' }, { 86, '\\', '\\' },
+			{ 87, MWKEY_F11, 0 }, { 88, MWKEY_F12, 0 },
+			{ 96, MWKEY_ENTER, MWKEY_ENTER }, { 98, '/', '/' },
+			{ 99, MWKEY_PRINT, 0 }, { 102, MWKEY_HOME, 0 },
+			{ 103, MWKEY_UP, 0 }, { 104, MWKEY_PAGEUP, 0 },
+			{ 105, MWKEY_LEFT, 0 }, { 106, MWKEY_RIGHT, 0 },
+			{ 107, MWKEY_END, 0 }, { 108, MWKEY_DOWN, 0 },
+			{ 109, MWKEY_PAGEDOWN, 0 }, { 110, MWKEY_INSERT, 0 },
+			{ 111, MWKEY_DELETE, 0 }, { 119, MWKEY_PAUSE, 0 },
+			{ 125, MWKEY_LMETA, 0 }, { 126, MWKEY_RMETA, 0 },
+			{ 127, MWKEY_MENU, 0 },
+		};
+		unsigned i;
+		for (i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+			if (t[i].code == code) {
+				k = (num && t[i].numk) ? t[i].numk : t[i].k;
+				if (code == 86 && shift)
+					k = '|';
+				break;
+			}
+	}
+	if (!k)
+		return;
+	if (alt && k == MWKEY_F4) {
+		/* Alt+F4: close the active window */
+		struct win *f = frame_of(focus);
+		if (down && f && f->client)
+			close_req(f->client);
+		return;
+	}
+	key_event(0, k, mods(), code, down);
+}
+
+static void read_keys(void)
+{
+	unsigned char b[64];
+	int n, i;
+
+	while ((n = read(kfd, b, sizeof(b))) > 0)
+		for (i = 0; i < n; i++) {
+			/* key codes above 127 come as 3 bytes: skip them */
+			if ((b[i] & 0x7F) == 0 && i + 2 < n) {
+				i += 2;
+				continue;
+			}
+			key(b[i] & 0x7F, !(b[i] & 0x80));
+		}
+}
+
+static int open_console(void)
+{
+	struct termios t;
+	long m;
+
+	if (isatty(0) && ioctl(0, KDGKBMODE, &m) == 0)
+		kfd = 0;
+	else
+		kfd = open("/dev/tty0", O_RDWR | O_NOCTTY);
+	if (kfd < 0)
+		return -1;
+	if (ioctl(kfd, KDGKBMODE, &m) == 0)
+		old_kbmode = m;
+	if (ioctl(kfd, KDGETMODE, &m) == 0)
+		old_kdmode = m;
+	ioctl(kfd, KDSETMODE, KD_GRAPHICS);
+	if (tcgetattr(kfd, &old_tio) == 0) {
+		tio_saved = 1;
+		t = old_tio;
+		cfmakeraw(&t);
+		t.c_cc[VMIN] = 0;
+		t.c_cc[VTIME] = 0;
+		tcsetattr(kfd, TCSANOW, &t);
+	}
+	if (ioctl(kfd, KDSKBMODE, K_MEDIUMRAW) < 0)
+		perror("sxwin: KDSKBMODE");
+	fcntl(kfd, F_SETFL, fcntl(kfd, F_GETFL) | O_NONBLOCK);
+	return 0;
+}
+
+int input_open(void)
+{
+	if (headless)
+		return 0;
+	if (open_mouse() < 0)
+		perror("sxwin: /dev/input/mice");
+	if (open_console() < 0)
+		perror("sxwin: console");
+	return 0;
+}
+
+/* the console back as it was: text mode and a working keyboard */
+void input_close(void)
+{
+	if (kfd >= 0) {
+		ioctl(kfd, KDSKBMODE, old_kbmode >= 0 ? old_kbmode : K_XLATE);
+		if (tio_saved)
+			tcsetattr(kfd, TCSANOW, &old_tio);
+		ioctl(kfd, KDSETMODE, old_kdmode >= 0 ? old_kdmode : KD_TEXT);
+		fcntl(kfd, F_SETFL, fcntl(kfd, F_GETFL) & ~O_NONBLOCK);
+	}
+	kfd = -1;
+	if (mfd >= 0)
+		close(mfd);
+	mfd = -1;
+}
+
+int input_fds(int *fds, int max)
+{
+	int n = 0;
+
+	if (mfd >= 0 && n < max)
+		fds[n++] = mfd;
+	if (kfd >= 0 && n < max)
+		fds[n++] = kfd;
+	return n;
+}
+
+void input_read(int fd)
+{
+	if (fd == mfd)
+		read_mouse();
+	else if (fd == kfd)
+		read_keys();
+}
