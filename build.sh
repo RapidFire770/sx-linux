@@ -171,6 +171,8 @@ userland() {
 			sxwin_done=1 ;;
 		esac
 		echo "  $(basename "$(dirname "$mk")")"
+		# clean first: objects left by a host test build are 64-bit
+		make -C "$(dirname "$mk")" -s clean
 		make -C "$(dirname "$mk")" -s CC="$SYSROOT/bin/musl-gcc" CFLAGS="$I386_CFLAGS" \
 			SYSROOT="$SYSROOT" DESTDIR="$STAGE" install
 	done

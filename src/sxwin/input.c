@@ -237,6 +237,9 @@ static int open_console(void)
 		tio_saved = 1;
 		t = old_tio;
 		cfmakeraw(&t);
+		/* keep output as it was: a program started with -p still
+		 * prints lines that show once the text comes back */
+		t.c_oflag = old_tio.c_oflag;
 		t.c_cc[VMIN] = 0;
 		t.c_cc[VTIME] = 0;
 		tcsetattr(kfd, TCSANOW, &t);

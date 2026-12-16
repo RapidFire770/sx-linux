@@ -76,6 +76,8 @@ sudo apt-get install gcc-multilib flex bison bc autoconf mtools dosfstools \
 - `src/sxwin` is built first: its `install` puts `libnano-X.a` and
   `nano-X.h` in the musl sysroot (`SYSROOT`), where desktop programs find
   them with `-lnano-X`.
+- `build.sh userland` runs `make clean` in each `src/*` first, because a
+  host test build there leaves 64-bit objects the musl link can't use.
 - The root file system is ext4 made by `mke2fs -d` (needs e2fsprogs 1.43+)
   with the features Linux 3.7 can't mount turned off (`metadata_csum`,
   `metadata_csum_seed`, `orphan_file`, `64bit`, `huge_file`). The files
