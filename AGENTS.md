@@ -182,6 +182,13 @@ Pitfalls:
 - A window above a moving one is damaged only where it overlaps the old
   and new places; damaging all of it repainted the taskbar on every drag
   step.
+- Every drag step sends `GR_UPDATE_MOVE` to whoever selects
+  `CHLD_UPDATE` on the root (the desktop). A client that answers it with
+  calls that wait for a reply (`GrGetWindowInfo`, ...) costs the drag
+  about 5 ms a round trip on the laptop: sxdesk's taskbar scan did 7 a
+  step and made drags visibly slower than sxdemo. sxdesk now ignores
+  MOVE and SIZE updates; its half-second idle scan catches a window
+  left over the taskbar.
 
 ## Testing
 
@@ -241,7 +248,7 @@ Confirmed on the laptop on 2026-12-15 (test card, `savelog`) and
 | Keyboard, PS/2 mouse | i8042 at 0x60/0x64, keyboard IRQ 1, mouse IRQ 12 (ImPS/2 wheel mouse). `i8042.dumbkbd=1` (`boot: kb`) if the keyboard ever stops working. |
 | Touchpad | Microsoft serial mouse on COM2 (`/dev/ttyS1`, IRQ 3), 1200 baud 7N1. `inputattach -ms /dev/ttyS1` makes it a Linux mouse, merged into `/dev/input/mice`. |
 | Serial | ttyS0 0x3F8 IRQ 4 and ttyS1 0x2F8 IRQ 3, both 16550A. |
-| Video | Cirrus GD542x on ISA. Linux 3.7's `cirrusfb` is PCI/Zorro only, so the desktop uses `vga16fb` (640x480, 16 colours, planar) plus the VGA registers directly. Laptop timings from `sxdemo bench`: a 320x224 window drag 27 ms a step (35 a second), a full-screen fill 77 ms, Start menu open 33 ms / close 18 ms. |
+| Video | Cirrus GD542x on ISA. Linux 3.7's `cirrusfb` is PCI/Zorro only, so the desktop uses `vga16fb` (640x480, 16 colours, planar) plus the VGA registers directly. Laptop timings from `sxdemo bench`: a 320x224 window drag 27 ms a step (35 a second), a full-screen fill 77 ms, Start menu open 33 ms / close 18 ms. `sxwtest bench` through sxwin (2026-12-16): drag 37.6 ms a step, of which about 5 ms is the client's round trip (`GrMoveWindow` + `GrSync`; a drag by the title bar has none), full screen 99 ms, menu 20 / 21 ms. The panel places the picture by the line sync: with vga16fb's default timing it sat 16 pixels to the right (black bar at the left, right edge cut). sxwin and sxdemo now ask vga16fb for the BIOS's mode 12h timing (margins 32/32, sync 96; 32/11, sync 2): CRTC `5F 4F 4F 82 54 80 0B 3E ... EA 0C DF`. |
 | Sound | OPL3 FM at 0x388 (no driver yet; SX-ELKS's `sxopl.h` wrote the ports directly). |
 | USB | CH375B at 0x260, no Linux driver yet (SX-ELKS has one to port). |
 | Floppy | The BIOS needs drive A set to 1.44 MB; Linux finds an 82077 controller. |

@@ -816,6 +816,12 @@ int main(int argc, char **argv)
 		var.xres = var.xres_virtual = SW;
 		var.yres = var.yres_virtual = SH;
 		var.bits_per_pixel = 4;
+		var.left_margin = 32;	/* the BIOS's line timing: see sxwin */
+		var.right_margin = 32;
+		var.hsync_len = 96;
+		var.upper_margin = 32;
+		var.lower_margin = 11;
+		var.vsync_len = 2;
 		var.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
 		if (ioctl(fbfd, FBIOPUT_VSCREENINFO, &var) < 0)
 			perror("FBIOPUT_VSCREENINFO");
