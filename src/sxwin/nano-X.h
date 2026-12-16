@@ -69,6 +69,9 @@ typedef struct {
 #define GR_FALSE		0
 #define GR_TRUE			1
 
+/* the server's socket; SXWIN_SOCKET in the environment moves it */
+#define GR_NAMED_SOCKET	"/tmp/.sxwin"
+
 #define GR_ROOT_WINDOW_ID	((GR_WINDOW_ID) 1)
 
 /* colours: 0xAABBGGRR; sxwin shows the nearest of the 16 VGA colours */

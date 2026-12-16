@@ -722,6 +722,19 @@ static int listen_socket(void)
 	memset(&sa, 0, sizeof(sa));
 	sa.sun_family = AF_UNIX;
 	strncpy(sa.sun_path, sockpath, sizeof(sa.sun_path) - 1);
+	/* a socket that answers belongs to a server that is running: a
+	 * second one would fight it for the screen. One that doesn't is
+	 * left over from a server that was killed. */
+	if (connect(lfd, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
+		fprintf(stderr, "sxwin: already running (%s)\n", sockpath);
+		close(lfd);
+		lfd = -1;
+		return -1;
+	}
+	close(lfd);
+	lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (lfd < 0)
+		return -1;
 	unlink(sockpath);
 	if (bind(lfd, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
 	    listen(lfd, 16) < 0) {

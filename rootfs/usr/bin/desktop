@@ -1,0 +1,4 @@
+#!/bin/sh
+# desktop: start the SX-Linux desktop (the sxwin display server running
+# sxdesk). It ends when you leave the desktop, back at this prompt.
+exec sxwin -p sxdesk
