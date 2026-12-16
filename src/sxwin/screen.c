@@ -144,6 +144,19 @@ int screen_open(void)
 		var.xres = var.xres_virtual = SW;
 		var.yres = var.yres_virtual = SH;
 		var.bits_per_pixel = 4;
+		/*
+		 * The BIOS's 640x480 timing (mode 12h). vga16fb's own starts
+		 * the line sync 16 pixels earlier, and the Book386's panel
+		 * then shows the picture 16 pixels to the right, with a black
+		 * bar at the left and the right edge cut off. The total line
+		 * length stays the same: 640 + 32 + 96 + 32.
+		 */
+		var.left_margin = 32;
+		var.right_margin = 32;
+		var.hsync_len = 96;
+		var.upper_margin = 32;	/* and the frame sync a line later */
+		var.lower_margin = 11;
+		var.vsync_len = 2;
 		var.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
 		if (ioctl(fbfd, FBIOPUT_VSCREENINFO, &var) < 0)
 			perror("sxwin: FBIOPUT_VSCREENINFO");

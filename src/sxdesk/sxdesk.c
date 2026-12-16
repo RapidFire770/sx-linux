@@ -3216,7 +3216,15 @@ static void handle(GR_EVENT *ev)
 		/* a new window appeared: keep the taskbar (and menus) on top */
 		if (ev->update.utype == GR_UPDATE_MAP && !is_ours(ev->update.subwid))
 			raise_bar();
-		update_tasks(0);
+		/*
+		 * A window being dragged sends a MOVE for every step, and
+		 * scan_tasks asks the server about every window: answering
+		 * that between steps made drags visibly slower. Moves and
+		 * size changes don't change the taskbar.
+		 */
+		if (ev->update.utype != GR_UPDATE_MOVE &&
+		    ev->update.utype != GR_UPDATE_SIZE)
+			update_tasks(0);
 		break;
 
 	case GR_EVENT_TYPE_CLOSE_REQ:
