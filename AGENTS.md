@@ -143,8 +143,14 @@ SX-ELKS programs port with small changes; the server underneath is new.
   the damaged parts of the screen are painted from the pictures. A covered
   window never redraws itself when uncovered: the server has its pixels.
 - A move by a multiple of 8 pixels with both places fully on screen is a
-  VGA latch copy (write mode 1); the frame drags in 8-pixel steps sideways
-  for that reason.
+  VGA latch copy (write mode 1); a title-bar drag snaps to 8-pixel steps
+  sideways for that reason.
+- A title-bar drag moves an XOR outline (`scr_outline`, as for resizing)
+  and the window jumps there on release, as on SX-ELKS. Moving the whole
+  window at every step smeared on the laptop's LCD panel (its pixels
+  change slowly), which Josh found hard to look at (2026-12-16).
+  `SXWIN_FULLDRAG=1` in sxwin's environment brings the live drag back;
+  `sxwtest bench` measures live moves either way.
 - Clients choose their own window ids (`(slot+1) << 20` upwards, from the
   HELLO reply); the server's frames start at 2. GCs and fonts live in the
   client, and each drawing request carries its colours and font, so
@@ -182,9 +188,10 @@ Pitfalls:
 - A window above a moving one is damaged only where it overlaps the old
   and new places; damaging all of it repainted the taskbar on every drag
   step.
-- Every drag step sends `GR_UPDATE_MOVE` to whoever selects
+- Every live move step (full drag, or `GrMoveWindow` from a program)
+  sends `GR_UPDATE_MOVE` to whoever selects
   `CHLD_UPDATE` on the root (the desktop). A client that answers it with
-  calls that wait for a reply (`GrGetWindowInfo`, ...) costs the drag
+  calls that wait for a reply (`GrGetWindowInfo`, ...) costs each step
   about 5 ms a round trip on the laptop: sxdesk's taskbar scan did 7 a
   step and made drags visibly slower than sxdemo. sxdesk now ignores
   MOVE and SIZE updates; its half-second idle scan catches a window
