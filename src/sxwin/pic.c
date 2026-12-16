@@ -1,0 +1,564 @@
+/*
+ * pic.c: drawing into window pictures (see sxwin.h for the layout).
+ *
+ * Every call takes a list of clip rectangles, in picture coordinates,
+ * worked out by win.c: the parts of the window that are not under its
+ * children or the siblings above it. Pixels are set a byte (8 pixels) at
+ * a time with masks wherever the shape allows: fills and text are spans
+ * of bytes, not single pixels, which matters on a 386SX.
+ *
+ * Modes: GR_MODE_COPY sets the colour; XOR, OR and AND combine the
+ * colour number with the pixel's, plane by plane, as the VGA would.
+ *
+ * Copyright 2026 the SX-Linux authors. GPL v2.
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "sxwin.h"
+#include "common.h"
+
+/* ---- pictures ---- */
+
+static int floor8(int x)
+{
+	return x >= 0 ? x >> 3 : -((7 - x) >> 3);
+}
+
+int pic_alloc(struct pic *p, int sx, int sy, int w, int h)
+{
+	u8 *b;
+	size_t n;
+	int i;
+
+	if (w < 1)
+		w = 1;
+	if (h < 1)
+		h = 1;
+	p->bx = floor8(sx);
+	p->px0 = sx - p->bx * 8;
+	p->y = sy;
+	p->bpr = floor8(sx + w - 1) - p->bx + 1;
+	p->h = h;
+	n = (size_t)p->bpr * h;
+	b = calloc(4 * n + 4, 1);	/* +4: row copies may read a byte past */
+	if (!b) {
+		memset(p, 0, sizeof(*p));
+		return -1;
+	}
+	for (i = 0; i < 4; i++)
+		p->pl[i] = b + i * n;
+	return 0;
+}
+
+void pic_free(struct pic *p)
+{
+	free(p->pl[0]);
+	memset(p, 0, sizeof(*p));
+}
+
+/* take n bits starting at bit sb of src into out, starting at bit 0 */
+static void bits_get(u8 *out, const u8 *src, int sb, int n)
+{
+	int s = sb & 7, i, nb = (n + 7) >> 3;
+
+	src += sb >> 3;
+	if (!s) {
+		memcpy(out, src, nb);
+		return;
+	}
+	for (i = 0; i < nb; i++)
+		out[i] = (u8)((src[i] << s) | (src[i + 1] >> (8 - s)));
+}
+
+/* put n bits from in (starting at bit 0) at bit db of dst */
+static void bits_put(u8 *dst, int db, const u8 *in, int n)
+{
+	int s = db & 7, k, nb, e;
+
+	dst += db >> 3;
+	nb = (s + n + 7) >> 3;
+	e = (s + n - 1) & 7;
+	for (k = 0; k < nb; k++) {
+		unsigned v = ((k > 0 ? in[k - 1] : 0) << (8 - s)) |
+			((k < ((n + 7) >> 3)) ? (in[k] >> s) : 0);
+		u8 m = 0xFF;
+		if (k == 0)
+			m &= 0xFF >> s;
+		if (k == nb - 1)
+			m &= (u8)(0xFF << (7 - e));
+		if (!s)
+			v = in[k];
+		dst[k] = (dst[k] & ~m) | (v & m);
+	}
+}
+
+/*
+ * Give the picture a new place and size on the screen (a window moved or
+ * was resized). keep: keep the pixels, which stay where they were in the
+ * window. A move by a multiple of 8 pixels just changes the numbers.
+ */
+int pic_rebase(struct pic *p, int sx, int sy, int w, int h, int keep)
+{
+	struct pic n;
+	int oldw, r, pl;
+	u8 *tmp;
+
+	if (w < 1)
+		w = 1;
+	if (h < 1)
+		h = 1;
+	if (p->pl[0] && p->px0 == sx - floor8(sx) * 8 && h == p->h &&
+	    floor8(sx + w - 1) - floor8(sx) + 1 == p->bpr) {
+		p->bx = floor8(sx);
+		p->y = sy;
+		return 0;
+	}
+	if (pic_alloc(&n, sx, sy, w, h) < 0)
+		return -1;
+	if (p->pl[0] && keep) {
+		oldw = p->bpr * 8 - p->px0;
+		if (oldw > w)
+			oldw = w;
+		tmp = malloc((oldw + 7) / 8 + 4);
+		if (tmp) {
+			for (pl = 0; pl < 4; pl++)
+				for (r = 0; r < h && r < p->h; r++) {
+					bits_get(tmp, p->pl[pl] + r * p->bpr, p->px0, oldw);
+					bits_put(n.pl[pl] + r * n.bpr, n.px0, tmp, oldw);
+				}
+			free(tmp);
+		}
+	}
+	pic_free(p);
+	*p = n;
+	return 0;
+}
+
+int pic_get(struct pic *p, int x, int y)
+{
+	int pl, v = 0;
+
+	if (x < 0 || y < 0 || x >= p->bpr * 8 || y >= p->h)
+		return 0;
+	for (pl = 0; pl < 4; pl++)
+		if (p->pl[pl][y * p->bpr + (x >> 3)] & (0x80 >> (x & 7)))
+			v |= 1 << pl;
+	return v;
+}
+
+/* ---- the basic operation: some bits of one byte, all planes ---- */
+
+static inline void put8(struct pic *p, int off, u8 m, int col, int mode)
+{
+	int pl;
+
+	if (!m)
+		return;
+	for (pl = 0; pl < 4; pl++) {
+		u8 *b = p->pl[pl] + off;
+		int on = (col >> pl) & 1;
+		switch (mode) {
+		case GR_MODE_XOR:
+			if (on)
+				*b ^= m;
+			break;
+		case GR_MODE_OR:
+			if (on)
+				*b |= m;
+			break;
+		case GR_MODE_AND:
+			if (!on)
+				*b &= ~m;
+			break;
+		default:
+			if (on)
+				*b |= m;
+			else
+				*b &= ~m;
+		}
+	}
+}
+
+/* a run of pixels on one row, already clipped */
+static void span(struct pic *p, int x0, int x1, int y, int col, int mode)
+{
+	int b0 = x0 >> 3, b1 = (x1 - 1) >> 3, pl, off = y * p->bpr;
+	u8 lm = 0xFF >> (x0 & 7), rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
+
+	if (b0 == b1) {
+		put8(p, off + b0, lm & rm, col, mode);
+		return;
+	}
+	put8(p, off + b0, lm, col, mode);
+	put8(p, off + b1, rm, col, mode);
+	if (b1 - b0 < 2)
+		return;
+	for (pl = 0; pl < 4; pl++) {
+		u8 *b = p->pl[pl] + off + b0 + 1;
+		int on = (col >> pl) & 1, n = b1 - b0 - 1, i;
+		switch (mode) {
+		case GR_MODE_XOR:
+			if (on)
+				for (i = 0; i < n; i++)
+					b[i] ^= 0xFF;
+			break;
+		case GR_MODE_OR:
+			if (on)
+				memset(b, 0xFF, n);
+			break;
+		case GR_MODE_AND:
+			if (!on)
+				memset(b, 0, n);
+			break;
+		default:
+			memset(b, on ? 0xFF : 0, n);
+		}
+	}
+}
+
+/* clip a rectangle to clip rectangle c and the picture */
+static int cut(struct pic *p, const struct rect *c, int *x0, int *y0, int *x1,
+	int *y1)
+{
+	if (*x0 < c->x0) *x0 = c->x0;
+	if (*y0 < c->y0) *y0 = c->y0;
+	if (*x1 > c->x1) *x1 = c->x1;
+	if (*y1 > c->y1) *y1 = c->y1;
+	if (*x0 < 0) *x0 = 0;
+	if (*y0 < 0) *y0 = 0;
+	if (*x1 > p->bpr * 8) *x1 = p->bpr * 8;
+	if (*y1 > p->h) *y1 = p->h;
+	return *x0 < *x1 && *y0 < *y1;
+}
+
+void pic_fill(struct pic *p, const struct rect *clip, int nclip, int x, int y,
+	int w, int h, int col, int mode)
+{
+	int i, r;
+
+	for (i = 0; i < nclip; i++) {
+		int x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+		if (!cut(p, &clip[i], &x0, &y0, &x1, &y1))
+			continue;
+		for (r = y0; r < y1; r++)
+			span(p, x0, x1, r, col, mode);
+	}
+}
+
+void pic_hline(struct pic *p, const struct rect *clip, int nclip, int x0,
+	int x1, int y, int col, int mode)
+{
+	if (x1 < x0) {
+		int t = x0;
+		x0 = x1;
+		x1 = t;
+	}
+	pic_fill(p, clip, nclip, x0, y, x1 - x0 + 1, 1, col, mode);
+}
+
+void pic_point(struct pic *p, const struct rect *clip, int nclip, int x, int y,
+	int col, int mode)
+{
+	int i;
+
+	if (x < 0 || y < 0 || x >= p->bpr * 8 || y >= p->h)
+		return;
+	for (i = 0; i < nclip; i++)
+		if (x >= clip[i].x0 && x < clip[i].x1 && y >= clip[i].y0 &&
+		    y < clip[i].y1) {
+			put8(p, y * p->bpr + (x >> 3), 0x80 >> (x & 7), col, mode);
+			return;
+		}
+}
+
+void pic_line(struct pic *p, const struct rect *clip, int nclip, int x1,
+	int y1, int x2, int y2, int col, int mode)
+{
+	int dx, dy, sx, sy, err;
+
+	if (y1 == y2) {
+		pic_hline(p, clip, nclip, x1, x2, y1, col, mode);
+		return;
+	}
+	if (x1 == x2) {
+		if (y2 < y1) {
+			int t = y1;
+			y1 = y2;
+			y2 = t;
+		}
+		pic_fill(p, clip, nclip, x1, y1, 1, y2 - y1 + 1, col, mode);
+		return;
+	}
+	dx = abs(x2 - x1);
+	dy = -abs(y2 - y1);
+	sx = x1 < x2 ? 1 : -1;
+	sy = y1 < y2 ? 1 : -1;
+	err = dx + dy;
+	for (;;) {
+		int e2;
+		pic_point(p, clip, nclip, x1, y1, col, mode);
+		if (x1 == x2 && y1 == y2)
+			break;
+		e2 = 2 * err;
+		if (e2 >= dy) {
+			err += dy;
+			x1 += sx;
+		}
+		if (e2 <= dx) {
+			err += dx;
+			y1 += sy;
+		}
+	}
+}
+
+/*
+ * Up to 16 pixels of one row from a 16-bit pattern (leftmost pixel in bit
+ * 15), clipped to columns [cx0, cx1): set bits in fg, clear bits in bg if
+ * usebg. valid: how many of the 16 pixels belong to the shape.
+ */
+static void put16(struct pic *p, int x, int y, unsigned bits, int valid,
+	int cx0, int cx1, int fg, int bg, int usebg, int mode)
+{
+	int left = cx0 - x, right = cx1 - x, i, off;
+	unsigned m, f, b;
+	uint32_t vf, vb;
+
+	if (left < 0)
+		left = 0;
+	if (right > valid)
+		right = valid;
+	if (left >= right)
+		return;
+	m = (0xFFFFu >> left) & (0xFFFFu << (16 - right)) & 0xFFFF;
+	f = bits & m;
+	b = usebg ? (~bits & m) : 0;
+	vf = (uint32_t)f << (16 - (x & 7));
+	vb = (uint32_t)b << (16 - (x & 7));
+	off = y * p->bpr + (x >> 3);
+	for (i = 0; i < 3; i++) {
+		int sh = 24 - 8 * i;
+		if ((x >> 3) + i >= p->bpr)
+			break;
+		put8(p, off + i, (u8)(vf >> sh), fg, mode);
+		put8(p, off + i, (u8)(vb >> sh), bg, mode);
+	}
+}
+
+void pic_text(struct pic *p, const struct rect *clip, int nclip, int x, int y,
+	const char *s, int n, int font, int fg, int bg, int usebg, int mode)
+{
+	const struct sxfont *f = sx_fonts[font ? 1 : 0];
+	int i, k, r;
+
+	for (k = 0; k < nclip; k++) {
+		int cx0 = clip[k].x0, cx1 = clip[k].x1;
+		int cy0 = clip[k].y0, cy1 = clip[k].y1, xx = x;
+		if (cx0 < 0) cx0 = 0;
+		if (cy0 < 0) cy0 = 0;
+		if (cx1 > p->bpr * 8) cx1 = p->bpr * 8;
+		if (cy1 > p->h) cy1 = p->h;
+		if (y >= cy1 || y + f->height <= cy0)
+			continue;
+		for (i = 0; i < n; i++) {
+			int ch = (unsigned char)s[i];
+			int g = sx_glyph(f, ch), cw = sx_charwidth(f, ch);
+			const unsigned short *gb = f->bits + g * f->height;
+			if (xx >= cx1)
+				break;
+			if (xx + cw > cx0)
+				for (r = 0; r < f->height; r++) {
+					if (y + r < cy0 || y + r >= cy1)
+						continue;
+					put16(p, xx, y + r, gb[r], cw, cx0, cx1,
+					      fg, bg, usebg, mode);
+				}
+			xx += cw;
+		}
+	}
+}
+
+void pic_bitmap(struct pic *p, const struct rect *clip, int nclip, int x,
+	int y, int w, int h, const GR_BITMAP *bits, int fg, int bg, int usebg,
+	int mode)
+{
+	int words = (w + 15) / 16, k, r, c;
+
+	for (k = 0; k < nclip; k++) {
+		int cx0 = clip[k].x0, cx1 = clip[k].x1;
+		int cy0 = clip[k].y0, cy1 = clip[k].y1;
+		if (cx0 < 0) cx0 = 0;
+		if (cy0 < 0) cy0 = 0;
+		if (cx1 > p->bpr * 8) cx1 = p->bpr * 8;
+		if (cy1 > p->h) cy1 = p->h;
+		for (r = 0; r < h; r++) {
+			if (y + r < cy0 || y + r >= cy1)
+				continue;
+			for (c = 0; c < words; c++) {
+				int valid = w - c * 16;
+				if (valid > 16)
+					valid = 16;
+				put16(p, x + c * 16, y + r, bits[r * words + c],
+				      valid, cx0, cx1, fg, bg, usebg, mode);
+			}
+		}
+	}
+}
+
+void pic_ellipse(struct pic *p, const struct rect *clip, int nclip, int cx,
+	int cy, int rx, int ry, int col, int mode, int fill)
+{
+	long a2 = (long)rx * rx, b2 = (long)ry * ry;
+	long x = 0, y = ry, px = 0, py = 2 * a2 * y, d;
+	int lasty = -1;
+
+	if (rx < 0 || ry < 0)
+		return;
+	if (rx == 0 || ry == 0) {
+		pic_line(p, clip, nclip, cx - rx, cy - ry, cx + rx, cy + ry, col, mode);
+		return;
+	}
+	/* midpoint ellipse; in XOR mode each pixel must be set once, so the
+	 * filled version draws each row once */
+#define PLOT4() do { \
+		if (fill) { \
+			if (y != lasty) { \
+				pic_hline(p, clip, nclip, cx - x, cx + x, cy - y, col, mode); \
+				if (y) pic_hline(p, clip, nclip, cx - x, cx + x, cy + y, col, mode); \
+				lasty = y; \
+			} \
+		} else { \
+			pic_point(p, clip, nclip, cx + x, cy + y, col, mode); \
+			if (x) pic_point(p, clip, nclip, cx - x, cy + y, col, mode); \
+			if (y) pic_point(p, clip, nclip, cx + x, cy - y, col, mode); \
+			if (x && y) pic_point(p, clip, nclip, cx - x, cy - y, col, mode); \
+		} \
+	} while (0)
+
+	d = b2 - a2 * ry + a2 / 4;
+	while (px < py) {
+		long nx = x + 1, ny = y;
+		px += 2 * b2;
+		if (d < 0) {
+			d += b2 + px;
+		} else {
+			ny--;
+			py -= 2 * a2;
+			d += b2 + px - py;
+		}
+		/* for fills, a row is final once y is about to change */
+		if (!fill || ny != y)
+			PLOT4();
+		x = nx;
+		y = ny;
+	}
+	d = b2 * (2 * x + 1) * (2 * x + 1) / 4 + a2 * (y - 1) * (y - 1) - a2 * b2;
+	while (y >= 0) {
+		PLOT4();
+		y--;
+		py -= 2 * a2;
+		if (d > 0) {
+			d += a2 - py;
+		} else {
+			x++;
+			px += 2 * b2;
+			d += a2 - py + px;
+		}
+	}
+#undef PLOT4
+}
+
+static int cmpint(const void *a, const void *b)
+{
+	return *(const int *)a - *(const int *)b;
+}
+
+void pic_poly(struct pic *p, const struct rect *clip, int nclip,
+	const int32_t *pts, int n, int col, int mode, int fill)
+{
+	int i, y, ymin, ymax, *xs;
+
+	if (n < 2)
+		return;
+	if (!fill) {
+		for (i = 0; i + 1 < n; i++)
+			pic_line(p, clip, nclip, pts[2 * i], pts[2 * i + 1],
+				 pts[2 * i + 2], pts[2 * i + 3], col, mode);
+		return;
+	}
+	ymin = ymax = pts[1];
+	for (i = 1; i < n; i++) {
+		if (pts[2 * i + 1] < ymin) ymin = pts[2 * i + 1];
+		if (pts[2 * i + 1] > ymax) ymax = pts[2 * i + 1];
+	}
+	xs = malloc(n * sizeof(int));
+	if (!xs)
+		return;
+	/* even-odd scan lines through pixel centres */
+	for (y = ymin; y <= ymax; y++) {
+		int k = 0;
+		for (i = 0; i < n; i++) {
+			int j = (i + 1) % n;
+			int x1 = pts[2 * i], y1 = pts[2 * i + 1];
+			int x2 = pts[2 * j], y2 = pts[2 * j + 1];
+			if (y1 == y2)
+				continue;
+			if ((y >= y1 && y < y2) || (y >= y2 && y < y1))
+				xs[k++] = x1 + (int)((long)(y - y1) * (x2 - x1) / (y2 - y1));
+		}
+		qsort(xs, k, sizeof(int), cmpint);
+		for (i = 0; i + 1 < k; i += 2)
+			pic_hline(p, clip, nclip, xs[i], xs[i + 1], y, col, mode);
+	}
+	free(xs);
+}
+
+/*
+ * Copy a w x h block from src (at sx, sy) to dst (at dx, dy), clipped
+ * to dst's clip list. src and dst may be the same picture and overlap.
+ */
+void pic_copy(struct pic *dst, const struct rect *clip, int nclip, int dx,
+	int dy, struct pic *src, int sx, int sy, int w, int h)
+{
+	int k, r, pl;
+	u8 *tmp;
+
+	/* keep the source inside its picture */
+	if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+	if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+	if (sx + w > src->bpr * 8) w = src->bpr * 8 - sx;
+	if (sy + h > src->h) h = src->h - sy;
+	if (w <= 0 || h <= 0)
+		return;
+	if (src == dst && nclip > 1) {
+		/* a later piece must not read what an earlier one wrote */
+		struct pic t;
+		struct rect all = { 0, 0, w, h };
+		if (pic_alloc(&t, 0, 0, w, h) < 0)
+			return;
+		pic_copy(&t, &all, 1, 0, 0, src, sx, sy, w, h);
+		pic_copy(dst, clip, nclip, dx, dy, &t, 0, 0, w, h);
+		pic_free(&t);
+		return;
+	}
+	tmp = malloc((w + 7) / 8 + 4);
+	if (!tmp)
+		return;
+	for (k = 0; k < nclip; k++) {
+		int x0 = dx, y0 = dy, x1 = dx + w, y1 = dy + h, n, up;
+		if (!cut(dst, &clip[k], &x0, &y0, &x1, &y1))
+			continue;
+		n = x1 - x0;
+		/* copying down within one picture: start at the bottom */
+		up = src == dst && y0 > sy + (y0 - dy);
+		for (r = 0; r < y1 - y0; r++) {
+			int rr = up ? y1 - y0 - 1 - r : r;
+			int srow = sy + (y0 - dy) + rr, scol = sx + (x0 - dx);
+			for (pl = 0; pl < 4; pl++) {
+				bits_get(tmp, src->pl[pl] + srow * src->bpr, scol, n);
+				bits_put(dst->pl[pl] + (y0 + rr) * dst->bpr, x0, tmp, n);
+			}
+		}
+	}
+	free(tmp);
+}

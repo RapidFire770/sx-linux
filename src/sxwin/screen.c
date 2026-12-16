@@ -1,0 +1,650 @@
+/*
+ * screen.c: putting pictures on the screen.
+ *
+ * The screen is vga16fb's 640x480 16 colour planar mode, written
+ * directly with the VGA's registers (ioperm), as src/sxdemo measured:
+ * - paint(): each damaged pixel is written once, from the top-most
+ *   window there (sxdemo's region split), a plane at a time, whole bytes
+ *   with memcpy and the partial bytes at window edges through the VGA bit
+ *   mask, which keeps the other pixels of the byte.
+ * - move_top(): a moving window is copied inside video memory with the
+ *   latches (write mode 1: one byte read and written moves 8 pixels in
+ *   all 4 planes), then only the strips it uncovered are painted.
+ * - the pointer: drawn over the screen with what was under it saved.
+ *
+ * With SXWIN_HEADLESS=1 the screen is 4 planes in memory instead and
+ * there is no pointer: for tests on any Linux PC (SxScreenShot to see it).
+ *
+ * Copyright 2026 the SX-Linux authors. GPL v2.
+ */
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <linux/fb.h>
+#include <linux/kd.h>
+#include <sys/io.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+
+#include "sxwin.h"
+#include "common.h"
+
+int headless;
+int ptr_x = SW / 2, ptr_y = SH / 2;
+
+static volatile u8 *vga;		/* video memory */
+static u8 *mem[4];			/* headless screen planes */
+static int fbfd = -1;
+static unsigned short old_r[16], old_g[16], old_b[16];
+static int have_old_cmap;
+
+#define MAXDAMAGE 64
+static struct rect dmg[MAXDAMAGE];
+static int ndmg;
+
+static int pvis, psx, psy, pdirty;
+static u8 psave[4][19][3];
+
+static int out_on, out_x, out_y, out_w, out_h;
+
+/* ---- VGA registers ---- */
+
+static inline void gc(int reg, int val)
+{
+	outw((val << 8) | reg, 0x3CE);
+}
+
+static inline void mapmask(int m)
+{
+	outw((m << 8) | 2, 0x3C4);
+}
+
+static void vga_reset(void)
+{
+	gc(5, 0);	/* write mode 0, read mode 0 */
+	gc(3, 0);	/* replace */
+	gc(1, 0);	/* no set/reset */
+	gc(8, 0xFF);	/* all bits */
+	mapmask(0xF);
+}
+
+/* ---- opening and closing ---- */
+
+static void set_palette(void)
+{
+	struct fb_cmap cm;
+	unsigned short r[16], g[16], b[16];
+	int i;
+
+	for (i = 0; i < 16; i++) {
+		r[i] = sx_palette[i][0] * 0x101;
+		g[i] = sx_palette[i][1] * 0x101;
+		b[i] = sx_palette[i][2] * 0x101;
+	}
+	memset(&cm, 0, sizeof(cm));
+	cm.start = 0;
+	cm.len = 16;
+	cm.red = r;
+	cm.green = g;
+	cm.blue = b;
+	if (ioctl(fbfd, FBIOPUTCMAP, &cm) < 0)
+		perror("sxwin: FBIOPUTCMAP");
+}
+
+/* the console's own colours, to give back when the server ends */
+static void save_palette(void)
+{
+	struct fb_cmap cm;
+
+	memset(&cm, 0, sizeof(cm));
+	cm.len = 16;
+	cm.red = old_r;
+	cm.green = old_g;
+	cm.blue = old_b;
+	have_old_cmap = ioctl(fbfd, FBIOGETCMAP, &cm) == 0;
+}
+
+static void restore_palette(void)
+{
+	struct fb_cmap cm;
+
+	if (!have_old_cmap)
+		return;
+	memset(&cm, 0, sizeof(cm));
+	cm.len = 16;
+	cm.red = old_r;
+	cm.green = old_g;
+	cm.blue = old_b;
+	ioctl(fbfd, FBIOPUTCMAP, &cm);
+}
+
+int screen_open(void)
+{
+	struct fb_var_screeninfo var;
+	int i;
+
+	if (headless) {
+		for (i = 0; i < 4; i++)
+			if (!(mem[i] = calloc(BPR * SH + 4, 1)))
+				return -1;
+		return 0;
+	}
+	if (ioperm(0x3C0, 0x20, 1) < 0) {
+		perror("sxwin: ioperm (run as root)");
+		return -1;
+	}
+	fbfd = open("/dev/fb0", O_RDWR);
+	if (fbfd < 0) {
+		perror("sxwin: /dev/fb0");
+		return -1;
+	}
+	if (ioctl(fbfd, FBIOGET_VSCREENINFO, &var) == 0) {
+		var.xres = var.xres_virtual = SW;
+		var.yres = var.yres_virtual = SH;
+		var.bits_per_pixel = 4;
+		var.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+		if (ioctl(fbfd, FBIOPUT_VSCREENINFO, &var) < 0)
+			perror("sxwin: FBIOPUT_VSCREENINFO");
+	}
+	vga = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, fbfd, 0);
+	if (vga == MAP_FAILED) {
+		vga = NULL;
+		perror("sxwin: mmap /dev/fb0");
+		close(fbfd);
+		fbfd = -1;
+		return -1;
+	}
+	save_palette();
+	set_palette();
+	vga_reset();
+	return 0;
+}
+
+void screen_close(void)
+{
+	if (vga) {
+		/* leave the VGA as the console's driver expects it: plain
+		 * writes, a black screen and its own colours, so the text
+		 * it redraws has nothing of the desktop around it */
+		vga_reset();
+		gc(0, 0);
+		gc(4, 0);
+		memset((void *)vga, 0, BPR * SH);
+		restore_palette();
+		munmap((void *)vga, 65536);
+	}
+	vga = NULL;
+	if (fbfd >= 0)
+		close(fbfd);	/* vga16fb puts the text mode back */
+	fbfd = -1;
+}
+
+/* ---- the pointer: an arrow, black outline, white inside ---- */
+
+static const char *arrow[19] = {
+	"X..........",
+	"XX.........",
+	"XOX........",
+	"XOOX.......",
+	"XOOOX......",
+	"XOOOOX.....",
+	"XOOOOOX....",
+	"XOOOOOOX...",
+	"XOOOOOOOX..",
+	"XOOOOOOOOX.",
+	"XOOOOOOOOOX",
+	"XOOOOOOXXXX",
+	"XOOOXOOX...",
+	"XOOXXOOX...",
+	"XOX..XOOX..",
+	"XX...XOOX..",
+	"X.....XOOX.",
+	"......XOOX.",
+	".......XX..",
+};
+
+static void ptr_hide(void)
+{
+	int pl, r, i;
+
+	if (!pvis || headless)
+		return;
+	for (pl = 0; pl < 4; pl++) {
+		mapmask(1 << pl);
+		for (r = 0; r < 19 && psy + r < SH; r++)
+			for (i = 0; i < 3 && (psx >> 3) + i < BPR; i++)
+				vga[(psy + r) * BPR + (psx >> 3) + i] = psave[pl][r][i];
+	}
+	mapmask(0xF);
+	pvis = 0;
+}
+
+static void ptr_show(void)
+{
+	int pl, r, i, c;
+
+	if (pvis || headless)
+		return;
+	psx = ptr_x;
+	psy = ptr_y;
+	for (pl = 0; pl < 4; pl++) {
+		gc(4, pl);
+		for (r = 0; r < 19 && psy + r < SH; r++)
+			for (i = 0; i < 3 && (psx >> 3) + i < BPR; i++)
+				psave[pl][r][i] = vga[(psy + r) * BPR + (psx >> 3) + i];
+	}
+	gc(4, 0);
+	gc(1, 0xF);
+	for (c = 0; c < 2; c++) {
+		gc(0, c ? 15 : 0);
+		for (r = 0; r < 19 && psy + r < SH; r++) {
+			unsigned long bits = 0;
+			for (i = 0; i < 11; i++)
+				if (arrow[r][i] == (c ? 'O' : 'X'))
+					bits |= 0x800000UL >> i;
+			bits >>= (psx & 7);
+			for (i = 0; i < 3 && (psx >> 3) + i < BPR; i++) {
+				u8 m = bits >> (16 - 8 * i);
+				volatile u8 *b;
+				u8 t;
+				if (!m)
+					continue;
+				b = vga + (psy + r) * BPR + (psx >> 3) + i;
+				gc(8, m);
+				t = *b;
+				*b = t;
+			}
+		}
+	}
+	vga_reset();
+	pvis = 1;
+}
+
+static int ptr_hits(const struct rect *r)
+{
+	return pvis && r->x0 < psx + 24 && r->x1 > (psx & ~7) &&
+		r->y0 < psy + 19 && r->y1 > psy;
+}
+
+void pointer_moved(void)
+{
+	pdirty = 1;
+}
+
+/* ---- outline (window resizing): XOR, so drawing it twice removes it ---- */
+
+static void xor_span(int x0, int x1, int y)
+{
+	int b;
+
+	if (y < 0 || y >= SH)
+		return;
+	if (x0 < 0) x0 = 0;
+	if (x1 > SW) x1 = SW;
+	for (b = x0 >> 3; x0 < x1 && b <= (x1 - 1) >> 3; b++) {
+		int lo = b * 8 > x0 ? b * 8 : x0, hi = b * 8 + 8 < x1 ? b * 8 + 8 : x1;
+		u8 m = (0xFF >> (lo & 7)) & (u8)(0xFF << (8 - (hi - b * 8)));
+		if (headless) {
+			int pl;
+			for (pl = 0; pl < 4; pl++)
+				mem[pl][y * BPR + b] ^= m;
+		} else {
+			volatile u8 *p = vga + y * BPR + b;
+			u8 t;
+			gc(8, m);
+			t = *p;
+			*p = t;
+		}
+	}
+}
+
+static void xor_rect(int x, int y, int w, int h)
+{
+	int i;
+
+	if (!headless) {
+		gc(3, 0x18);	/* XOR */
+		gc(0, 15);
+		gc(1, 0xF);
+	}
+	for (i = 0; i < 2; i++) {
+		xor_span(x, x + w, y + i);
+		xor_span(x, x + w, y + h - 1 - i);
+	}
+	for (i = y + 2; i < y + h - 2; i++) {
+		xor_span(x, x + 2, i);
+		xor_span(x + w - 2, x + w, i);
+	}
+	if (!headless)
+		vga_reset();
+}
+
+void scr_outline(int x, int y, int w, int h)
+{
+	int hid = pvis;
+
+	ptr_hide();
+	if (out_on)
+		xor_rect(out_x, out_y, out_w, out_h);
+	out_on = w > 0;
+	out_x = x;
+	out_y = y;
+	out_w = w;
+	out_h = h;
+	if (out_on)
+		xor_rect(x, y, w, h);
+	if (hid)
+		ptr_show();
+}
+
+/* ---- copying pictures to the screen ---- */
+
+/* screen rectangle [x0,x1) x [y0,y1) from picture p, which covers it */
+static void blit(struct pic *p, int x0, int y0, int x1, int y1)
+{
+	int b0 = x0 >> 3, b1 = (x1 - 1) >> 3, pl, r;
+	u8 lm = 0xFF >> (x0 & 7), rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
+	int mid0 = b0, mid1 = b1 + 1;	/* bytes copied whole */
+
+	if (lm != 0xFF)
+		mid0++;
+	if (rm != 0xFF)
+		mid1--;
+	if (b0 == b1) {
+		lm &= rm;
+		mid0 = mid1 = b0;
+		rm = 0;
+		if (lm == 0xFF) {
+			mid1 = b0 + 1;
+			lm = 0;
+		}
+	}
+	for (pl = 0; pl < 4; pl++) {
+		const u8 *src = p->pl[pl] + (y0 - p->y) * p->bpr - p->bx;
+		if (headless) {
+			u8 *dst = mem[pl] + y0 * BPR;
+			for (r = y0; r < y1; r++, src += p->bpr, dst += BPR) {
+				if (mid1 > mid0)
+					memcpy(dst + mid0, src + mid0, mid1 - mid0);
+				if (lm != 0xFF && lm)
+					dst[b0] = (dst[b0] & ~lm) | (src[b0] & lm);
+				if (rm != 0xFF && rm)
+					dst[b1] = (dst[b1] & ~rm) | (src[b1] & rm);
+			}
+			continue;
+		}
+		mapmask(1 << pl);
+		if (mid1 > mid0) {
+			const u8 *s = src;
+			volatile u8 *d = vga + y0 * BPR;
+			for (r = y0; r < y1; r++, s += p->bpr, d += BPR)
+				memcpy((void *)(d + mid0), s + mid0, mid1 - mid0);
+		}
+		/* partial bytes: the bit mask keeps the other pixels (from
+		 * the latches, loaded by reading the byte first) */
+		if (lm != 0xFF && lm) {
+			const u8 *s = src;
+			volatile u8 *d = vga + y0 * BPR + b0;
+			gc(8, lm);
+			for (r = y0; r < y1; r++, s += p->bpr, d += BPR) {
+				u8 t = *d;
+				(void)t;
+				*d = s[b0];
+			}
+			gc(8, 0xFF);
+		}
+		if (rm != 0xFF && rm) {
+			const u8 *s = src;
+			volatile u8 *d = vga + y0 * BPR + b1;
+			gc(8, rm);
+			for (r = y0; r < y1; r++, s += p->bpr, d += BPR) {
+				u8 t = *d;
+				(void)t;
+				*d = s[b1];
+			}
+			gc(8, 0xFF);
+		}
+	}
+	if (!headless)
+		mapmask(0xF);
+}
+
+/*
+ * Paint [x0,x1) x [y0,y1) from the windows from w down (w: a child of
+ * the root, or NULL for the root's picture). Each pixel is written once:
+ * the top window there draws its part, the rest is split into up to four
+ * pieces for the windows under it.
+ */
+static void paint(int x0, int y0, int x1, int y1, struct win *w)
+{
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > SW) x1 = SW;
+	if (y1 > SH) y1 = SH;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+	for (; w; w = w->sib) {
+		int ix0, iy0, ix1, iy1, ox, oy, ow, oh;
+		if (!w->mapped || w->inputonly || !w->pic.pl[0])
+			continue;
+		ox = w->x - w->border;
+		oy = w->y - w->border;
+		ow = w->w + 2 * w->border;
+		oh = w->h + 2 * w->border;
+		ix0 = x0 > ox ? x0 : ox;
+		iy0 = y0 > oy ? y0 : oy;
+		ix1 = x1 < ox + ow ? x1 : ox + ow;
+		iy1 = y1 < oy + oh ? y1 : oy + oh;
+		if (ix0 >= ix1 || iy0 >= iy1)
+			continue;
+		blit(&w->pic, ix0, iy0, ix1, iy1);
+		paint(x0, y0, x1, iy0, w->sib);
+		paint(x0, iy1, x1, y1, w->sib);
+		paint(x0, iy0, ix0, iy1, w->sib);
+		paint(ix1, iy0, x1, iy1, w->sib);
+		return;
+	}
+	blit(&root->pic, x0, y0, x1, y1);
+}
+
+void damage(int x0, int y0, int x1, int y1)
+{
+	int i;
+
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > SW) x1 = SW;
+	if (y1 > SH) y1 = SH;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+	for (i = 0; i < ndmg; i++) {
+		struct rect *d = &dmg[i];
+		/* inside one we have, or the same rows/columns next to it */
+		if (x0 >= d->x0 && x1 <= d->x1 && y0 >= d->y0 && y1 <= d->y1)
+			return;
+		if (x0 <= d->x0 && x1 >= d->x1 && y0 <= d->y0 && y1 >= d->y1) {
+			*d = (struct rect){ x0, y0, x1, y1 };
+			return;
+		}
+	}
+	if (ndmg == MAXDAMAGE) {
+		/* too many: one rectangle around them all */
+		struct rect *d = &dmg[0];
+		for (i = 1; i < ndmg; i++) {
+			if (dmg[i].x0 < d->x0) d->x0 = dmg[i].x0;
+			if (dmg[i].y0 < d->y0) d->y0 = dmg[i].y0;
+			if (dmg[i].x1 > d->x1) d->x1 = dmg[i].x1;
+			if (dmg[i].y1 > d->y1) d->y1 = dmg[i].y1;
+		}
+		ndmg = 1;
+	}
+	dmg[ndmg++] = (struct rect){ x0, y0, x1, y1 };
+}
+
+/* paint what changed and put the pointer where the mouse is */
+void screen_update(void)
+{
+	int i, hide = 0, outline = out_on;
+
+	if (!ndmg && !pdirty)
+		return;
+	for (i = 0; i < ndmg; i++)
+		if (ptr_hits(&dmg[i]))
+			hide = 1;
+	if (pdirty && (ptr_x != psx || ptr_y != psy))
+		hide = 1;
+	if (hide)
+		ptr_hide();
+	if (outline && ndmg)
+		xor_rect(out_x, out_y, out_w, out_h);
+	for (i = 0; i < ndmg; i++)
+		paint(dmg[i].x0, dmg[i].y0, dmg[i].x1, dmg[i].y1, root->child);
+	if (outline && ndmg)
+		xor_rect(out_x, out_y, out_w, out_h);
+	ndmg = 0;
+	pdirty = 0;
+	ptr_show();
+}
+
+void screen_paint_all(void)
+{
+	damage(0, 0, SW, SH);
+	pdirty = 1;
+	screen_update();
+}
+
+/* ---- moving a window inside video memory ---- */
+
+static void latch_copy(int sx, int sy, int dx, int dy, int nb, int h)
+{
+	int back = dy > sy || (dy == sy && dx > sx), r, i, pl;
+
+	if (headless) {
+		for (pl = 0; pl < 4; pl++)
+			for (r = 0; r < h; r++) {
+				int rr = back ? h - 1 - r : r;
+				memmove(mem[pl] + (dy + rr) * BPR + dx,
+					mem[pl] + (sy + rr) * BPR + sx, nb);
+			}
+		return;
+	}
+	gc(5, 1);
+	mapmask(0xF);
+	for (r = 0; r < h; r++) {
+		int rr = back ? h - 1 - r : r;
+		volatile u8 *s = vga + (sy + rr) * BPR + sx;
+		volatile u8 *d = vga + (dy + rr) * BPR + dx;
+		u8 t;
+		if (back)
+			for (i = nb - 1; i >= 0; i--) {
+				t = s[i];
+				d[i] = t;
+			}
+		else
+			for (i = 0; i < nb; i++) {
+				t = s[i];
+				d[i] = t;
+			}
+	}
+	gc(5, 0);
+}
+
+/*
+ * Top-level window t has just moved; its outer rectangle was at (ox, oy).
+ * If it can, copy it on the screen and paint only what changed around
+ * it; returns 0 if the caller must repaint both places instead.
+ */
+int move_top(struct win *t, int ox, int oy)
+{
+	int w = t->w + 2 * t->border, h = t->h + 2 * t->border;
+	int nx = t->x - t->border, ny = t->y - t->border;
+	struct win *a;
+	int b0, b1;
+
+	if (((nx - ox) & 7) || ndmg || out_on)
+		return 0;
+	if (ox < 0 || oy < 0 || ox + w > SW || oy + h > SH ||
+	    nx < 0 || ny < 0 || nx + w > SW || ny + h > SH)
+		return 0;
+	ptr_hide();
+	b0 = ox >> 3;
+	b1 = (ox + w - 1) >> 3;
+	latch_copy(b0, oy, nx >> 3, ny, b1 - b0 + 1, h);
+	/* the partial bytes at its sides carried other pixels along */
+	if (nx & 7)
+		damage(nx & ~7, ny, nx, ny + h);
+	if ((nx + w) & 7)
+		damage(nx + w, ny, (nx + w + 7) & ~7, ny + h);
+	/* what it uncovered */
+	if (ny > oy)
+		damage(ox, oy, ox + w, ny < oy + h ? ny : oy + h);
+	if (ny < oy)
+		damage(ox, ny + h > oy ? ny + h : oy, ox + w, oy + h);
+	{
+		int ty0 = oy > ny ? oy : ny;
+		int ty1 = oy + h < ny + h ? oy + h : ny + h;
+		if (ty0 < ty1) {
+			if (nx > ox)
+				damage(ox, ty0, nx < ox + w ? nx : ox + w, ty1);
+			if (nx < ox)
+				damage(nx + w > ox ? nx + w : ox, ty0, ox + w, ty1);
+		}
+	}
+	/* windows above it: the copy went over them */
+	for (a = root->child; a && a != t; a = a->sib) {
+		struct rect r;
+		if (!a->mapped || a->inputonly)
+			continue;
+		r.x0 = a->x - a->border;
+		r.y0 = a->y - a->border;
+		r.x1 = a->x + a->w + a->border;
+		r.y1 = a->y + a->h + a->border;
+		if (r.x0 < (ox < nx ? ox : nx)) r.x0 = ox < nx ? ox : nx;
+		if (r.y0 < (oy < ny ? oy : ny)) r.y0 = oy < ny ? oy : ny;
+		if (r.x1 > (ox > nx ? ox : nx) + w) r.x1 = (ox > nx ? ox : nx) + w;
+		if (r.y1 > (oy > ny ? oy : ny) + h) r.y1 = (oy > ny ? oy : ny) + h;
+		if (r.x0 < r.x1 && r.y0 < r.y1)
+			damage(r.x0 & ~7, r.y0, (r.x1 + 7) & ~7, r.y1);
+	}
+	pdirty = 1;
+	return 1;
+}
+
+/* ---- screen shots ---- */
+
+void screen_shot(const char *path)
+{
+	FILE *f = fopen(path, "wb");
+	static u8 row[4][BPR];
+	int x, y, pl, hid = pvis;
+
+	if (!f)
+		return;
+	ptr_hide();
+	fprintf(f, "P6\n%d %d\n255\n", SW, SH);
+	for (y = 0; y < SH; y++) {
+		for (pl = 0; pl < 4; pl++) {
+			if (headless) {
+				memcpy(row[pl], mem[pl] + y * BPR, BPR);
+			} else {
+				gc(4, pl);
+				for (x = 0; x < BPR; x++)
+					row[pl][x] = vga[y * BPR + x];
+			}
+		}
+		for (x = 0; x < SW; x++) {
+			int v = 0;
+			for (pl = 0; pl < 4; pl++)
+				if (row[pl][x >> 3] & (0x80 >> (x & 7)))
+					v |= 1 << pl;
+			fwrite(sx_palette[v], 1, 3, f);
+		}
+	}
+	if (!headless)
+		gc(4, 0);
+	fclose(f);
+	if (hid)
+		ptr_show();
+}

@@ -2,7 +2,7 @@
 """Boot SX-Linux in QEMU and drive it from the HMP monitor.
 
 usage: tests/qemu-run.py STEPS...
-  steps: wait:S  keys:TEXT  shot:NAME (PNG in $QDIR)  mouse:DX,DY  btn:N  raw:HMP-COMMAND
+  steps: wait:S  keys:TEXT  shot:NAME (PNG in $QDIR)  mouse:DX,DY  btn:N  raw:HMP-COMMAND  print:HMP-COMMAND (shows its answer)
 environment:
   IMG=out/sx-linux.img   the card to boot (default), or
   KERNEL=out/LINUX       boot this kernel directly (APPEND = its command line)
@@ -42,11 +42,16 @@ s.settimeout(0.02)
 def cmd(c, pause=0.15):
     s.sendall((c + '\n').encode())
     time.sleep(pause)
+    out = b''
     try:
-        while s.recv(65536):
-            pass
+        while True:
+            b = s.recv(65536)
+            if not b:
+                break
+            out += b
     except socket.timeout:
         pass
+    return out.decode(errors='replace')
 
 KEYMAP = {' ': 'spc', '\n': 'ret', '-': 'minus', '.': 'dot', '/': 'slash',
           '_': 'shift-minus', '=': 'equal', ',': 'comma', ':': 'shift-semicolon',
@@ -80,6 +85,8 @@ for step in sys.argv[1:]:
         cmd('mouse_button ' + val)
     elif kind == 'raw':
         cmd(val)
+    elif kind == 'print':
+        print(cmd(val, 0.5))
 cmd('quit')
 q.wait(timeout=10)
 print('done in %.0f s' % (time.time() - t0))

@@ -3,3 +3,6 @@
 /src/*/*.o
 /src/sxdemo/sxdemo
 /src/inputattach/inputattach
+/src/sxwin/sxwin
+/src/sxwin/sxwtest
+/src/sxwin/*.a

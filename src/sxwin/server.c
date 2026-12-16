@@ -1,0 +1,838 @@
+/*
+ * sxwin: the SX-Linux display server. It owns the screen, the mouse and
+ * the keyboard, keeps a picture of every window (see sxwin.h), frames
+ * programs' windows the Windows 95 way (wm.c) and serves programs that
+ * use the Nano-X calls in nano-X.h over a Unix socket (proto.h).
+ *
+ * This file: start-up, the main loop, the programs' connections and
+ * their requests.
+ *
+ *   sxwin [-p program [args]]   start, then run program (the desktop);
+ *                               the server stops when it ends
+ *   SXWIN_HEADLESS=1 sxwin      no screen or input devices (tests)
+ *   SXWIN_SOCKET=path           another socket than /tmp/.sxwin
+ *
+ * Ctrl+Alt+Backspace stops it; the console comes back as it was.
+ *
+ * Copyright 2026 the SX-Linux authors. GPL v2.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "sxwin.h"
+#include "proto.h"
+#include "common.h"
+
+struct client *clients;
+GR_COLOR syscolor[MAXSYSCOLORS] = {
+	GR_RGB(0, 128, 128),	/* desktop */
+	GR_RGB(0, 0, 128),	/* active caption */
+	GR_RGB(255, 255, 255),	/* active caption text */
+	GR_RGB(128, 128, 128),	/* inactive caption */
+	GR_RGB(192, 192, 192),	/* inactive caption text */
+	GR_RGB(0, 0, 0),	/* 3D frame */
+	GR_RGB(128, 128, 128),	/* button shadow */
+	GR_RGB(192, 192, 192),	/* 3D light */
+	GR_RGB(255, 255, 255),	/* button highlight */
+	GR_RGB(192, 192, 192),	/* app window */
+	GR_RGB(0, 0, 0),	/* app text */
+	GR_RGB(192, 192, 192),	/* button face */
+	GR_RGB(0, 0, 0),	/* button text */
+	GR_RGB(255, 255, 255),	/* window */
+	GR_RGB(0, 0, 0),	/* window text */
+	GR_RGB(0, 0, 128),	/* highlight */
+	GR_RGB(255, 255, 255),	/* highlight text */
+	GR_RGB(128, 128, 128),	/* gray text */
+	GR_RGB(0, 0, 0),	/* menu text */
+	GR_RGB(192, 192, 192),	/* menu */
+	GR_RGB(0, 0, 0),	/* window frame */
+	GR_RGB(192, 192, 192),	/* window frame light */
+};
+int sysclr[MAXSYSCOLORS];
+
+static int lfd = -1;
+static const char *sockpath;
+static int slots_used[64];
+static pid_t child_pid;
+static volatile sig_atomic_t got_signal, child_done;
+
+long now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000L + ts.tv_nsec / 1000000;
+}
+
+/* ---- sending to programs ---- */
+
+static void flush_client(struct client *c)
+{
+	while (c->outlen && !c->dead) {
+		ssize_t n = send(c->fd, c->out, c->outlen, MSG_DONTWAIT | MSG_NOSIGNAL);
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			if (errno != EAGAIN && errno != EWOULDBLOCK)
+				c->dead = 1;
+			return;
+		}
+		memmove(c->out, c->out + n, c->outlen - n);
+		c->outlen -= n;
+	}
+}
+
+static void put(struct client *c, int type, const void *data, size_t n)
+{
+	struct sx_hdr h;
+	size_t need = c->outlen + sizeof(h) + n;
+
+	if (c->dead)
+		return;
+	if (need > c->outcap) {
+		size_t cap = c->outcap ? c->outcap : 4096;
+		u8 *nb;
+		while (cap < need)
+			cap *= 2;
+		if (cap > (4u << 20)) {	/* a program that stopped reading */
+			c->dead = 1;
+			return;
+		}
+		nb = realloc(c->out, cap);
+		if (!nb) {
+			c->dead = 1;
+			return;
+		}
+		c->out = nb;
+		c->outcap = cap;
+	}
+	h.type = type;
+	h.pad = 0;
+	h.len = sizeof(h) + n;
+	memcpy(c->out + c->outlen, &h, sizeof(h));
+	memcpy(c->out + c->outlen + sizeof(h), data, n);
+	c->outlen += sizeof(h) + n;
+}
+
+void send_event(struct client *c, const GR_EVENT *ev)
+{
+	if (c)
+		put(c, SX_EVENT, ev, sizeof(*ev));
+}
+
+static void reply(struct client *c, const void *data, size_t n)
+{
+	put(c, SX_REPLY, data, n);
+}
+
+void kill_client(struct client *c)
+{
+	c->dead = 1;
+}
+
+/* ---- requests ---- */
+
+static struct win *own_win(struct client *c, GR_WINDOW_ID id)
+{
+	(void)c;
+	return find_win(id);
+}
+
+static void do_newwin(struct client *c, struct sx_req *r, size_t len)
+{
+	struct sx_newwin_x *x = (struct sx_newwin_x *)(r + 1);
+	struct win *parent;
+	char *title = NULL;
+
+	if (len < sizeof(*r) + sizeof(*x))
+		return;
+	if ((r->id >> SX_IDSHIFT) != (uint32_t)c->slot + 1)
+		return;		/* not one of its ids */
+	parent = find_win(r->a[7]);
+	if (!parent)
+		return;
+	if (x->titlelen && sizeof(*r) + sizeof(*x) + x->titlelen <= len) {
+		title = malloc(x->titlelen + 1);
+		if (title) {
+			memcpy(title, x + 1, x->titlelen);
+			title[x->titlelen] = 0;
+		}
+	}
+	new_win(r->id, parent, c, r->a[0], r->a[1], r->a[2], r->a[3], r->a[4],
+		r->a[5], r->a[6], x->props, title, x->inputonly);
+	free(title);
+}
+
+static void do_setprops(struct win *w, struct sx_req *r, size_t len)
+{
+	struct sx_props *p = (struct sx_props *)(r + 1);
+	struct win *f = w->frame;
+
+	if (len < sizeof(*r) + sizeof(*p))
+		return;
+	if (p->flags & GR_WM_FLAGS_PROPS) {
+		w->props = p->props;
+		if (f)
+			f->props = p->props;
+	}
+	if ((p->flags & GR_WM_FLAGS_TITLE) &&
+	    sizeof(*r) + sizeof(*p) + p->titlelen <= len) {
+		free(w->title);
+		w->title = malloc(p->titlelen + 1);
+		if (w->title) {
+			memcpy(w->title, p + 1, p->titlelen);
+			w->title[p->titlelen] = 0;
+		}
+	}
+	if (p->flags & GR_WM_FLAGS_BACKGROUND)
+		w->bgcolor = p->background;
+	if ((p->flags & GR_WM_FLAGS_BORDERSIZE) && !f)
+		w->border = p->bordersize;
+	if (p->flags & GR_WM_FLAGS_BORDERCOLOR)
+		w->bordercolor = p->bordercolor;
+	if (f && (p->flags & (GR_WM_FLAGS_PROPS | GR_WM_FLAGS_TITLE)))
+		wm_draw(f);
+}
+
+static void do_getprops(struct client *c, struct win *w)
+{
+	struct sx_props p;
+	size_t tl = w && w->title ? strlen(w->title) : 0;
+	u8 *buf = malloc(sizeof(p) + tl + 1);
+
+	memset(&p, 0, sizeof(p));
+	if (w) {
+		p.flags = GR_WM_FLAGS_PROPS | GR_WM_FLAGS_TITLE |
+			GR_WM_FLAGS_BACKGROUND | GR_WM_FLAGS_BORDERSIZE |
+			GR_WM_FLAGS_BORDERCOLOR;
+		p.props = w->props;
+		p.background = w->bgcolor;
+		p.bordersize = w->border;
+		p.bordercolor = w->bordercolor;
+		p.titlelen = tl;
+	}
+	if (!buf) {
+		p.titlelen = 0;
+		reply(c, &p, sizeof(p));
+		return;
+	}
+	memcpy(buf, &p, sizeof(p));
+	if (tl)
+		memcpy(buf + sizeof(p), w->title, tl);
+	reply(c, buf, sizeof(p) + tl);
+	free(buf);
+}
+
+static void do_wininfo(struct client *c, struct win *w)
+{
+	GR_WINDOW_INFO i;
+	struct win *s;
+
+	memset(&i, 0, sizeof(i));
+	if (w) {
+		i.wid = w->id;
+		i.parent = w->parent ? w->parent->id : 0;
+		i.child = w->child ? w->child->id : 0;
+		i.sibling = w->sib ? w->sib->id : 0;
+		i.inputonly = w->inputonly;
+		i.mapped = w->mapped;
+		i.realized = realized(w);
+		i.x = w->x;
+		i.y = w->y;
+		i.width = w->w;
+		i.height = w->h;
+		i.bordersize = w->border;
+		i.bordercolor = w->bordercolor;
+		i.background = w->bgcolor;
+		i.eventmask = sel_mask(w, c);
+		i.props = w->props;
+		s = w->client ? w->client : w;
+		i.processid = s->owner ? s->owner->pid : getpid();
+	}
+	reply(c, &i, sizeof(i));
+}
+
+/* a drawing request: the clip list and picture of its window */
+static struct pic *draw_target(GR_WINDOW_ID id, struct rect *clip, int *n,
+	int *ox, int *oy, struct win **tw)
+{
+	struct win *w = find_win(id), *t;
+
+	if (!w || !drawable(w))
+		return NULL;
+	t = top_of(w);
+	if (!t->pic.pl[0]) {
+		struct rect o;
+		o.x0 = t->x - t->border;
+		o.y0 = t->y - t->border;
+		if (pic_alloc(&t->pic, o.x0, o.y0, t->w + 2 * t->border,
+			      t->h + 2 * t->border) < 0)
+			return NULL;
+	}
+	*n = clip_build(w, clip, 128, 0);
+	if (!*n)
+		return NULL;
+	*ox = abs_x(w) - t->pic.bx * 8;
+	*oy = abs_y(w) - t->pic.y;
+	*tw = t;
+	return &t->pic;
+}
+
+/* show the part of top-level t that a drawing request touched */
+static void drawn(struct win *t, int x0, int y0, int x1, int y1)
+{
+	int sx = t->pic.bx * 8, sy = t->pic.y;
+
+	top_damage(t, sx + x0, sy + y0, sx + x1, sy + y1);
+}
+
+static void do_draw(struct client *c, struct sx_draw *d, size_t len)
+{
+	struct rect clip[128], bb;
+	struct win *t;
+	struct pic *p;
+	int n, ox, oy, i;
+	int32_t *a = d->a;
+
+	(void)c;
+	p = draw_target(d->id, clip, &n, &ox, &oy, &t);
+	if (!p)
+		return;
+	/* what can change: the clip list's outline */
+	bb = clip[0];
+	for (i = 1; i < n; i++) {
+		if (clip[i].x0 < bb.x0) bb.x0 = clip[i].x0;
+		if (clip[i].y0 < bb.y0) bb.y0 = clip[i].y0;
+		if (clip[i].x1 > bb.x1) bb.x1 = clip[i].x1;
+		if (clip[i].y1 > bb.y1) bb.y1 = clip[i].y1;
+	}
+	switch (d->h.type) {
+	case SX_POINTS: {
+		int32_t *pt = (int32_t *)(d + 1);
+		int k, np = a[0];
+		if (len < sizeof(*d) + (size_t)np * 8)
+			return;
+		for (k = 0; k < np; k++) {
+			int x = ox + pt[2 * k], y = oy + pt[2 * k + 1];
+			pic_point(p, clip, n, x, y, d->fg, d->mode);
+			drawn(t, x, y, x + 1, y + 1);
+		}
+		return;
+	}
+	case SX_LINE:
+		pic_line(p, clip, n, ox + a[0], oy + a[1], ox + a[2], oy + a[3],
+			 d->fg, d->mode);
+		bb = (struct rect){ ox + (a[0] < a[2] ? a[0] : a[2]),
+			oy + (a[1] < a[3] ? a[1] : a[3]),
+			ox + (a[0] > a[2] ? a[0] : a[2]) + 1,
+			oy + (a[1] > a[3] ? a[1] : a[3]) + 1 };
+		break;
+	case SX_RECT:
+		if (a[2] <= 0 || a[3] <= 0)
+			return;
+		pic_fill(p, clip, n, ox + a[0], oy + a[1], a[2], 1, d->fg, d->mode);
+		if (a[3] > 1)
+			pic_fill(p, clip, n, ox + a[0], oy + a[1] + a[3] - 1, a[2], 1,
+				 d->fg, d->mode);
+		if (a[3] > 2) {
+			pic_fill(p, clip, n, ox + a[0], oy + a[1] + 1, 1, a[3] - 2,
+				 d->fg, d->mode);
+			if (a[2] > 1)
+				pic_fill(p, clip, n, ox + a[0] + a[2] - 1, oy + a[1] + 1,
+					 1, a[3] - 2, d->fg, d->mode);
+		}
+		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
+		break;
+	case SX_FILLRECT:
+		pic_fill(p, clip, n, ox + a[0], oy + a[1], a[2], a[3], d->fg, d->mode);
+		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
+		break;
+	case SX_ELLIPSE:
+		pic_ellipse(p, clip, n, ox + a[0], oy + a[1], a[2], a[3], d->fg,
+			    d->mode, a[4]);
+		bb = (struct rect){ ox + a[0] - a[2], oy + a[1] - a[3],
+			ox + a[0] + a[2] + 1, oy + a[1] + a[3] + 1 };
+		break;
+	case SX_POLY: {
+		int np = a[0], k;
+		int32_t *pt = (int32_t *)(d + 1), *q;
+		if (len < sizeof(*d) + (size_t)np * 8 || np <= 0)
+			return;
+		q = malloc(np * 8);
+		if (!q)
+			return;
+		bb = (struct rect){ 1 << 30, 1 << 30, -(1 << 30), -(1 << 30) };
+		for (k = 0; k < np; k++) {
+			q[2 * k] = ox + pt[2 * k];
+			q[2 * k + 1] = oy + pt[2 * k + 1];
+			if (q[2 * k] < bb.x0) bb.x0 = q[2 * k];
+			if (q[2 * k + 1] < bb.y0) bb.y0 = q[2 * k + 1];
+			if (q[2 * k] + 1 > bb.x1) bb.x1 = q[2 * k] + 1;
+			if (q[2 * k + 1] + 1 > bb.y1) bb.y1 = q[2 * k + 1] + 1;
+		}
+		pic_poly(p, clip, n, q, np, d->fg, d->mode, a[1]);
+		free(q);
+		break;
+	}
+	case SX_TEXT: {
+		const char *s = (const char *)(d + 1);
+		const struct sxfont *f = sx_fonts[d->font ? 1 : 0];
+		int k, w = 0;
+		if (len < sizeof(*d) + (size_t)a[2])
+			return;
+		for (k = 0; k < a[2]; k++)
+			w += sx_charwidth(f, (unsigned char)s[k]);
+		pic_text(p, clip, n, ox + a[0], oy + a[1], s, a[2], d->font, d->fg,
+			 d->bg, d->usebg, d->mode);
+		if (a[3])	/* bold: again, one pixel to the right */
+			pic_text(p, clip, n, ox + a[0] + 1, oy + a[1], s, a[2],
+				 d->font, d->fg, d->bg, 0, d->mode);
+		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + w + 1,
+			oy + a[1] + f->height };
+		break;
+	}
+	case SX_BITMAP:
+		if (a[2] <= 0 || a[3] <= 0 || len < sizeof(*d) +
+		    (size_t)GR_BITMAP_SIZE(a[2], a[3]) * sizeof(GR_BITMAP))
+			return;
+		pic_bitmap(p, clip, n, ox + a[0], oy + a[1], a[2], a[3],
+			   (const GR_BITMAP *)(d + 1), d->fg, d->bg, d->usebg, d->mode);
+		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
+		break;
+	case SX_COPYAREA: {
+		struct win *sw = find_win(a[4]), *st;
+		int sx, sy;
+		if (!sw || sw->inputonly)
+			return;
+		st = top_of(sw);
+		if (!st->pic.pl[0])
+			return;
+		sx = abs_x(sw) - st->pic.bx * 8 + a[5];
+		sy = abs_y(sw) - st->pic.y + a[6];
+		pic_copy(p, clip, n, ox + a[0], oy + a[1], &st->pic, sx, sy, a[2], a[3]);
+		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
+		break;
+	}
+	default:
+		return;
+	}
+	drawn(t, bb.x0, bb.y0, bb.x1, bb.y1);
+}
+
+static void handle(struct client *c, struct sx_hdr *h)
+{
+	struct sx_req *r = (struct sx_req *)h;
+	size_t len = h->len;
+	struct win *w = NULL;
+
+	if (h->type >= SX_POINTS && h->type <= SX_COPYAREA) {
+		if (len >= sizeof(struct sx_draw))
+			do_draw(c, (struct sx_draw *)h, len);
+		return;
+	}
+	if (len < sizeof(*r))
+		return;
+	if (h->type != SX_NEWWIN && h->type != SX_HELLO)
+		w = own_win(c, r->id);
+	switch (h->type) {
+	case SX_HELLO: {
+		uint32_t base = (uint32_t)(c->slot + 1) << SX_IDSHIFT;
+		c->pid = r->a[0];
+		reply(c, &base, sizeof(base));
+		break;
+	}
+	case SX_NEWWIN:
+		do_newwin(c, r, len);
+		break;
+	case SX_DESTROY:
+		if (w)
+			destroy_win(w);
+		break;
+	case SX_MAP:
+		if (w)
+			map_win(w);
+		break;
+	case SX_UNMAP:
+		if (w)
+			unmap_win(w);
+		break;
+	case SX_RAISE:
+		if (w)
+			raise_win(w);
+		break;
+	case SX_LOWER:
+		if (w)
+			lower_win(w);
+		break;
+	case SX_MOVE:
+		if (w)
+			move_win(w, r->a[0], r->a[1]);
+		break;
+	case SX_RESIZE:
+		if (w)
+			resize_win(w, r->a[0], r->a[1]);
+		break;
+	case SX_REPARENT: {
+		struct win *np = find_win(r->a[0]);
+		if (w && np)
+			reparent_win(w, np, r->a[1], r->a[2]);
+		break;
+	}
+	case SX_WININFO:
+		do_wininfo(c, w);
+		break;
+	case SX_SETPROPS:
+		if (w)
+			do_setprops(w, r, len);
+		break;
+	case SX_GETPROPS:
+		do_getprops(c, w);
+		break;
+	case SX_SETBG:
+		if (w)
+			w->bgcolor = r->a[0];
+		break;
+	case SX_SETBORDERCOLOR:
+		if (w)
+			w->bordercolor = r->a[0];
+		break;
+	case SX_CLEAR:
+		if (w)
+			clear_area(w, r->a[0], r->a[1], r->a[2], r->a[3], r->a[4]);
+		break;
+	case SX_CLOSEWIN:
+		if (w)
+			close_req(w);
+		break;
+	case SX_KILLWIN:
+		if (w && w->owner)
+			kill_client(w->owner);
+		break;
+	case SX_SETFOCUS:
+		if (w)
+			set_focus(w);
+		break;
+	case SX_GETFOCUS: {
+		uint32_t id = focus ? focus->id : GR_ROOT_WINDOW_ID;
+		reply(c, &id, sizeof(id));
+		break;
+	}
+	case SX_SELECT:
+		if (w)
+			select_events(w, c, r->a[0]);
+		break;
+	case SX_GRABKEY: {
+		int32_t ok = w ? grab_key(w, c, r->a[0], r->a[1]) : 0;
+		reply(c, &ok, sizeof(ok));
+		break;
+	}
+	case SX_UNGRABKEY:
+		if (w)
+			ungrab_key(w, c, r->a[0]);
+		break;
+	case SX_SCREENINFO: {
+		struct sx_screen s = { ptr_x, ptr_y };
+		reply(c, &s, sizeof(s));
+		break;
+	}
+	case SX_GETSYSCOLOR: {
+		uint32_t col = (r->a[0] >= 0 && r->a[0] < MAXSYSCOLORS) ?
+			syscolor[r->a[0]] : 0;
+		reply(c, &col, sizeof(col));
+		break;
+	}
+	case SX_SETSYSCOLOR:
+		if (r->a[0] >= 0 && r->a[0] < MAXSYSCOLORS) {
+			syscolor[r->a[0]] = r->a[1];
+			sysclr[r->a[0]] = sx_pixel(r->a[1]);
+		}
+		break;
+	case SX_SYNC:
+		reply(c, NULL, 0);
+		break;
+	case SX_BELL:
+		break;
+	case SX_INJECTPTR:
+		mouse_event(r->a[0] < 0 ? 0 : r->a[0] >= SW ? SW - 1 : r->a[0],
+			    r->a[1] < 0 ? 0 : r->a[1] >= SH ? SH - 1 : r->a[1],
+			    r->a[2]);
+		break;
+	case SX_INJECTKEY:
+		key_event(r->id, r->a[0], r->a[1], r->a[2], r->a[3]);
+		break;
+	case SX_SCREENSHOT: {
+		char path[256];
+		size_t n = r->a[0];
+		if (n < sizeof(path) && sizeof(*r) + n <= len) {
+			memcpy(path, r + 1, n);
+			path[n] = 0;
+			screen_update();
+			screen_shot(path);
+		}
+		reply(c, NULL, 0);
+		break;
+	}
+	}
+}
+
+/* ---- connections ---- */
+
+static void new_client(void)
+{
+	int fd = accept(lfd, NULL, NULL), slot;
+	struct client *c;
+
+	if (fd < 0)
+		return;
+	for (slot = 0; slot < 64 && slots_used[slot]; slot++)
+		;
+	c = slot < 64 ? calloc(1, sizeof(*c)) : NULL;
+	if (!c) {
+		close(fd);
+		return;
+	}
+	fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+	fcntl(fd, F_SETFD, FD_CLOEXEC);
+	slots_used[slot] = 1;
+	c->fd = fd;
+	c->slot = slot;
+	c->next = clients;
+	clients = c;
+}
+
+static void read_client(struct client *c)
+{
+	size_t off = 0;
+
+	for (;;) {
+		ssize_t n;
+		if (c->incap - c->inlen < 4096) {
+			size_t cap = c->incap ? c->incap * 2 : 16384;
+			u8 *nb = realloc(c->in, cap);
+			if (!nb) {
+				c->dead = 1;
+				return;
+			}
+			c->in = nb;
+			c->incap = cap;
+		}
+		n = recv(c->fd, c->in + c->inlen, c->incap - c->inlen, MSG_DONTWAIT);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			break;
+		if (n <= 0) {
+			c->dead = 1;
+			break;
+		}
+		c->inlen += n;
+		if ((size_t)n < 4096)
+			break;
+	}
+	while (c->inlen - off >= sizeof(struct sx_hdr)) {
+		struct sx_hdr *h = (struct sx_hdr *)(c->in + off);
+		if (h->len < sizeof(*h) || h->len > (64u << 20)) {
+			c->dead = 1;
+			return;
+		}
+		if (c->inlen - off < h->len)
+			break;
+		handle(c, h);
+		off += h->len;
+		if (c->dead)
+			break;
+	}
+	memmove(c->in, c->in + off, c->inlen - off);
+	c->inlen -= off;
+}
+
+static void drop_dead(void)
+{
+	struct client **pp, *c;
+
+	for (pp = &clients; (c = *pp); ) {
+		if (!c->dead) {
+			pp = &c->next;
+			continue;
+		}
+		*pp = c->next;
+		client_gone(c);
+		close(c->fd);
+		slots_used[c->slot] = 0;
+		free(c->in);
+		free(c->out);
+		free(c);
+	}
+}
+
+/* ---- start and stop ---- */
+
+static void on_signal(int s)
+{
+	got_signal = s;
+}
+
+static void on_child(int s)
+{
+	(void)s;
+	child_done = 1;
+}
+
+static void stop(void)
+{
+	/* text mode back first, then the console: it redraws its text
+	 * only once the VGA is in text mode again */
+	screen_close();
+	input_close();
+	if (lfd >= 0) {
+		close(lfd);
+		unlink(sockpath);
+	}
+}
+
+static void on_crash(int s)
+{
+	/* give the console back even if something went badly wrong */
+	stop();
+	signal(s, SIG_DFL);
+	raise(s);
+}
+
+static int listen_socket(void)
+{
+	struct sockaddr_un sa;
+
+	sockpath = getenv("SXWIN_SOCKET");
+	if (!sockpath)
+		sockpath = SX_SOCKET;
+	lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (lfd < 0)
+		return -1;
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	strncpy(sa.sun_path, sockpath, sizeof(sa.sun_path) - 1);
+	unlink(sockpath);
+	if (bind(lfd, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
+	    listen(lfd, 16) < 0) {
+		perror("sxwin: socket");
+		return -1;
+	}
+	chmod(sockpath, 0777);
+	fcntl(lfd, F_SETFD, FD_CLOEXEC);
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	int i;
+
+	headless = getenv("SXWIN_HEADLESS") != NULL;
+	for (i = 0; i < MAXSYSCOLORS; i++)
+		sysclr[i] = sx_pixel(syscolor[i]);
+	signal(SIGPIPE, SIG_IGN);
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	signal(SIGHUP, on_signal);
+	signal(SIGSEGV, on_crash);
+	signal(SIGBUS, on_crash);
+	signal(SIGFPE, on_crash);
+	signal(SIGABRT, on_crash);
+	signal(SIGCHLD, on_child);
+
+	if (listen_socket() < 0)
+		return 1;
+	/* the console first: on KD_GRAPHICS it saves its text, which must
+	 * still be there (in graphics mode the text memory reads 0xFF) */
+	input_open();
+	if (screen_open() < 0) {
+		stop();
+		return 1;
+	}
+	win_init();
+	screen_paint_all();
+
+	if (argc > 2 && !strcmp(argv[1], "-p")) {
+		child_pid = fork();
+		if (child_pid == 0) {
+			execvp(argv[2], argv + 2);
+			perror(argv[2]);
+			_exit(127);
+		}
+	}
+
+	while (!quit_wanted && !got_signal) {
+		struct pollfd pf[80];
+		struct client *cl[80];
+		int n = 0, k, ifds[4], ni;
+
+		if (child_done) {
+			int st;
+			pid_t p;
+			child_done = 0;
+			while ((p = waitpid(-1, &st, WNOHANG)) > 0)
+				if (p == child_pid)
+					quit_wanted = 1;
+			if (quit_wanted)
+				break;
+		}
+		pf[n].fd = lfd;
+		pf[n].events = POLLIN;
+		cl[n++] = NULL;
+		ni = input_fds(ifds, 4);
+		for (k = 0; k < ni; k++) {
+			pf[n].fd = ifds[k];
+			pf[n].events = POLLIN;
+			cl[n++] = NULL;
+		}
+		{
+			struct client *c;
+			for (c = clients; c && n < 80; c = c->next) {
+				pf[n].fd = c->fd;
+				pf[n].events = POLLIN | (c->outlen ? POLLOUT : 0);
+				cl[n++] = c;
+			}
+		}
+		if (poll(pf, n, -1) < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		for (k = 0; k < n; k++) {
+			if (!pf[k].revents)
+				continue;
+			if (cl[k]) {
+				if (pf[k].revents & (POLLIN | POLLHUP | POLLERR))
+					read_client(cl[k]);
+				if (pf[k].revents & POLLOUT)
+					flush_client(cl[k]);
+			} else if (pf[k].fd == lfd) {
+				new_client();
+			} else {
+				input_read(pf[k].fd);
+			}
+		}
+		drop_dead();
+		screen_update();
+		{
+			struct client *c;
+			for (c = clients; c; c = c->next)
+				flush_client(c);
+		}
+		drop_dead();
+	}
+	if (child_pid > 0)
+		kill(child_pid, SIGHUP);
+	stop();
+	return 0;
+}
