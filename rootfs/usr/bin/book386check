@@ -1,0 +1,26 @@
+#!/bin/sh
+# Checks the Book386's parts under Linux and writes /tmp/check.txt.
+# "book386check net" also asks the router for an address (DHCP).
+{
+echo "== Book386 Linux test, $(date)"
+read up rest < /proc/uptime; echo "Up for $up seconds"
+echo "== CPU"; grep -E "model name|fpu|bogomips" /proc/cpuinfo
+echo "== Memory (KB)"; free
+echo "== Disks"; cat /proc/partitions; dmesg | grep -iE "ata[0-9]|scsi|sd " | head -6
+echo "== Network"; ifconfig eth0 2>&1 | head -2; dmesg | grep -iE "ne\.c|ne2000|eth0" | head -5
+echo "== Mice"; dmesg | grep -iE "mouse|psaux|i8042|serio" | head -6
+echo "== Serial ports"; dmesg | grep -i ttyS | head -4
+echo "== Screen"; dmesg | grep -iE "vga16|fb0" | head -3
+echo "== Kernel command line"; cat /proc/cmdline
+} > /tmp/check.txt 2>&1
+if [ "$1" = net ]; then
+	ifconfig eth0 up && udhcpc -i eth0 -n -q -t 4 -s /usr/share/udhcpc/default.script >> /tmp/check.txt 2>&1
+	ifconfig eth0 | head -2 >> /tmp/check.txt
+fi
+cat /tmp/check.txt
+echo
+echo "Next:  sxdemo         drag windows (q to quit)"
+echo "       sxdemo bench   time it and print the numbers"
+echo "       book386check net   try the network"
+echo "       savelog        save the results to LINUXLOG.TXT"
+echo "       poweroff       then switch off"

@@ -1,0 +1,38 @@
+#!/bin/sh
+# SX-Linux start-up: mount the file systems, start the network and the
+# servers. Runs once, from init.
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o size=2m tmpfs /tmp
+mount -t tmpfs -o size=512k tmpfs /run
+mount -o remount,rw /
+# /boot (the kernel, FAT16) and /data (FAT32, added by flash-card.sh).
+mount -a
+[ -b /dev/sda3 ] && mount -t vfat -o utf8,shortname=mixed /dev/sda3 /data
+hostname -F /etc/hostname
+ifconfig lo 127.0.0.1 up
+
+# The touchpad is a serial mouse on COM2: make it a Linux mouse, so it and
+# the PS/2 mouse both arrive through /dev/input/mice.
+inputattach --daemon -ms /dev/ttyS1
+
+# Network: DHCP in the background, then the clock from the internet.
+if ifconfig eth0 up 2>/dev/null; then
+	udhcpc -b -S -i eth0 -s /usr/share/udhcpc/default.script > /dev/null 2>&1
+	ntpd -p pool.ntp.org
+fi
+# The log lives in RAM (/tmp/messages), so it doesn't wear the card.
+syslogd -O /tmp/messages -s 200 -b 1
+klogd
+telnetd -l /bin/login
+tcpsvd -E 0.0.0.0 21 ftpd -w / 2> /dev/null &
+mkdir -p /etc/dropbear
+dropbear -R -B 2>> /tmp/dropbear.log
+
+read up rest < /proc/uptime
+echo
+echo "SX-Linux started in $up seconds. Ctrl+Alt+F2 gives a spare shell."
+echo

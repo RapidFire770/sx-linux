@@ -1,0 +1,44 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to update the rolling "nightly" release
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # for the version in /etc/sx-version
+
+      - name: packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib flex bison bc autoconf mtools dosfstools syslinux syslinux-common fdisk e2fsprogs fakeroot
+
+      # GCC 4.9 for the kernel comes from the pinned nixpkgs (binary cache).
+      - uses: cachix/install-nix-action@v31
+
+      - name: build
+        run: ./build.sh
+
+      - name: compress
+        run: gzip -9 -k out/sx-linux.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sx-linux.img.gz
+          path: out/sx-linux.img.gz
+
+      - name: publish nightly
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view nightly >/dev/null 2>&1 ||
+            gh release create nightly --prerelease --title "SX-Linux nightly" --notes "Latest build of main. Flash with tools/flash-card.sh."
+          gh release upload nightly out/sx-linux.img.gz out/LINUX --clobber

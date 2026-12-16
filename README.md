@@ -1,0 +1,88 @@
+# SX-Linux
+
+SX-Linux is a small Linux system for the **Book386**, a 386SX/40 laptop
+with 16 MB of RAM and a CF card. It follows
+[SX-ELKS](https://github.com/RapidFire770/sx-elks) and keeps its goal: a
+Windows 95 style desktop that feels quick on this machine.
+
+It is built on [gray386linux](https://github.com/marmolak/gray386linux):
+Linux 3.7.10 (the last kernel that runs on a 386) with an emulator for the
+486 instructions modern compilers use, the musl C library, BusyBox and
+Dropbear.
+
+The plan, the design and the milestones are in the
+[plan document](https://claude.ai/artifact/AecjxvmnCw3xNkhGGzz8CF).
+
+## What works now (milestone 1, the base card)
+
+- Boots from the CF card by itself (SYSLINUX). No DOS needed.
+- Finds the whole laptop: the 386 and 387, the CF card, the RTL8019AS
+  network chip, the keyboard, the PS/2 mouse, the touchpad on COM2, both
+  serial ports and the VGA.
+- Gets an address from the router (DHCP) and sets the clock from the
+  internet (NTP).
+- ssh, telnet and FTP into the laptop. Root has no password.
+- A FAT32 `/data` partition that a PC can read, with long file names.
+- Restart goes back through the BIOS the way DOS's Ctrl+Alt+Del does.
+- `sxdemo`: the window-drag test that decided the move to Linux.
+
+There is no desktop yet; that is milestone 2.
+
+## Putting it on a card
+
+Download `sx-linux.img.gz` from the
+[nightly release](https://github.com/RapidFire770/sx-linux/releases/tag/nightly),
+then on a Linux PC (replace `sdX` with the card, check with `lsblk`):
+
+```sh
+sudo tools/flash-card.sh sx-linux.img.gz /dev/sdX
+```
+
+This replaces everything on the card and adds the `/data` partition on
+the rest of it. Without the script, `gunzip -c sx-linux.img.gz | sudo dd
+of=/dev/sdX bs=1M conv=fsync` writes the system without `/data`.
+
+BIOS settings are the same as for SX-ELKS: **Pri Master LBA Mode Off**.
+
+## Using it
+
+At the `boot:` prompt press Enter, or wait two seconds. You can also type:
+
+| Type | What it does |
+| --- | --- |
+| `kb` | The same system, if the keyboard does not work. |
+| `debug` | Prints every start-up message slowly. Film the screen if it stops. |
+| `shell` | A bare shell with nothing started, to repair the system. |
+
+Once it is up you are root at a `#` prompt. Ctrl+Alt+F2 gives a spare
+shell.
+
+| Command | What it does |
+| --- | --- |
+| `sxdemo` | Drag windows and open a Start menu (q quits). |
+| `sxdemo bench` | Times drags, a full redraw and the menu. |
+| `book386check` | Lists what Linux found on the laptop. |
+| `savelog` | Saves the check, the timings and the kernel log as `LINUXLOG.TXT` on the boot partition. |
+| `reboot`, `poweroff` | Restart, or stop so the laptop can be switched off. |
+
+From a PC on the same network: `ssh root@ADDRESS`, `telnet ADDRESS` or an
+FTP client. The address is in `ifconfig eth0`.
+
+## Building
+
+On Ubuntu 24.04 (what CI uses):
+
+```sh
+sudo apt-get install gcc-multilib flex bison bc autoconf mtools dosfstools \
+    syslinux syslinux-common fdisk e2fsprogs fakeroot
+./build.sh        # about 2 minutes once GCC 4.9 is there
+```
+
+The kernel needs GCC 4.9. `build.sh` gets it from a pinned nixpkgs if
+[nix](https://nixos.org/download) is installed, or uses `KERNEL_CC=/path/to/gcc-4.9`.
+The image is `out/sx-linux.img`. See [AGENTS.md](AGENTS.md) for how the
+project is put together and tested.
+
+## Licence
+
+GPL v2, like Linux and BusyBox. See [LICENSE](LICENSE).

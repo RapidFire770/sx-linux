@@ -1,0 +1,5 @@
+# SX-Linux login shell settings.
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/root TERM=${TERM:-linux}
+PS1='root@book386:\w# '
+cd

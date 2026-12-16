@@ -1,0 +1,3 @@
+# device   mount  type  options              dump pass
+/dev/sda2  /      ext4  rw,noatime           0 0
+/dev/sda1  /boot  vfat  noatime,shortname=mixed 0 0

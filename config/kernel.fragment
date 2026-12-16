@@ -1,0 +1,29 @@
+# SX-Linux changes to gray386linux's kernel config. build.sh appends this
+# to their .config and runs "make olddefconfig"; a later line wins.
+CONFIG_LOCALVERSION="-sx"
+# The root file system is on the card, not built into the kernel.
+CONFIG_INITRAMFS_SOURCE=""
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_TMPFS=y
+# Root is ext4 with a journal, so a power cut needs no fsck tool.
+CONFIG_EXT4_FS=y
+CONFIG_EXT4_USE_FOR_EXT23=y
+# RTL8019AS (NE2000) at 0x300, IRQ 9. The 3Com EL3 probe is not needed.
+CONFIG_NET_VENDOR_NATSEMI=y
+CONFIG_NET_VENDOR_8390=y
+CONFIG_NE2000=y
+# CONFIG_EL3 is not set
+# ISA Plug and Play made ne.c find the RTL8019AS a second time at 0x220.
+# CONFIG_ISAPNP is not set
+# 640x480x16 planar framebuffer for the desktop; the text console stays
+# in VGA text mode.
+CONFIG_FB=y
+CONFIG_FB_VGA16=y
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+# CONFIG_LOGO is not set
+# Start-up messages on the screen before the console (boot: debug).
+CONFIG_EARLY_PRINTK=y
+CONFIG_DEBUG_KERNEL=y
+CONFIG_BOOT_PRINTK_DELAY=y
+CONFIG_PRINTK_TIME=y

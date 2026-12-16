@@ -1,0 +1,7 @@
+#!/bin/sh
+# SX-Linux shut down: stop everything, then unmount so the card is clean.
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+killall5 -15 2>/dev/null || kill -15 -1
+sleep 1
+sync
+umount -a -r

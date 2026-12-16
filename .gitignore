@@ -1,0 +1,5 @@
+/work/
+/out/
+/src/*/*.o
+/src/sxdemo/sxdemo
+/src/inputattach/inputattach

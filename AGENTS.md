@@ -1,0 +1,187 @@
+# AGENTS.md
+
+Read this before changing SX-Linux, whether you are a person or an AI agent.
+`README.md` is the user manual. This file covers the layout, the build,
+testing, the hardware and the mistakes that already cost time.
+
+**Keep this file current.** When a change adds a directory, a tool, a build
+step, a rule, a hardware fact or a lesson learned the hard way, update
+AGENTS.md in the same pull request. Write down the rule or the fact, not
+the story of the PR.
+
+## What SX-Linux is
+
+Linux 3.7.10 with musl, BusyBox, Dropbear and (from milestone 2) a
+Windows 95 style Nano-X desktop, for the **Book386** laptop (386SX/40,
+16 MB). It replaces [SX-ELKS](https://github.com/RapidFire770/sx-elks),
+whose AGENTS.md holds more hardware history. It is built from one pinned
+upstream tree:
+
+- gray386linux: <https://github.com/marmolak/gray386linux> (Linux 3.7.10
+  with a trap emulator for CMPXCHG/XADD/BSWAP, musl 1.2.6, BusyBox 1.36.1,
+  Dropbear). Mainline Linux dropped the 386 in 3.8.
+
+Plan and milestones: <https://claude.ai/artifact/AecjxvmnCw3xNkhGGzz8CF>.
+The repo is meant to be public. Our files are GPL v2.
+
+## Repository layout
+
+| Path | What |
+| --- | --- |
+| `build.sh` | The whole build: `fetch` (gray386linux at the pinned commit, our patches), `userland` (kernel headers, musl, BusyBox, Dropbear, `src/*`), `kernel`, `image`. No argument = all four. |
+| `versions.env` | Pinned gray386linux and nixpkgs commits. |
+| `config/kernel.fragment` | Our kernel options, merged over gray386linux's `.config` (`merge_config` in `build.sh`). |
+| `config/busybox.fragment` | Our BusyBox applets, merged the same way. |
+| `config/dropbear-localoptions.h` | Dropbear options (password logins on). |
+| `patches/linux/NNNN-*.patch` | Our kernel changes, `patch -p1` in `linux-3.7.10`. Preamble first, then `diff --git a/... b/...`. |
+| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin`. |
+| `boot/syslinux.cfg` | The `boot:` menu and the kernel command lines. |
+| `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
+| `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
+| `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
+| `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. |
+| `tools/flash-card.sh` | Writes the image to a card on Linux and adds the FAT32 `/data` partition. |
+| `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
+| `.github/workflows/build.yml` | CI: builds the image on every push; on `main` publishes `sx-linux.img.gz` and `LINUX` to the `nightly` release. |
+| `work/`, `out/` | Build tree and output. Git-ignored. |
+
+## Building
+
+```sh
+sudo apt-get install gcc-multilib flex bison bc autoconf mtools dosfstools \
+    syslinux syslinux-common fdisk e2fsprogs fakeroot
+./build.sh               # everything, about 2 minutes after the first run
+./build.sh userland      # after changing rootfs/, src/ or the BusyBox config
+./build.sh kernel        # after changing the kernel config or patches
+./build.sh image         # only the card image
+```
+
+- The kernel needs **GCC 4.9**; newer GCCs can't build Linux 3.7. Set
+  `KERNEL_CC`, or have nix: `build.sh` git-fetches the pinned nixpkgs and
+  runs `nix-build -A gcc49` (from the binary cache). GitHub archive
+  tarballs are blocked in cloud containers; git fetches of a commit work.
+- Everything that runs on the laptop is built with the host GCC and
+  `-m32 -march=i386 -mtune=i386 -fcf-protection=none -fno-pic -Os` against
+  musl. `build.sh` writes `musl-*` wrapper scripts (`as --32`,
+  `ld -m elf_i386`) and patches `musl-gcc` (`-m32`) and its specs
+  (`-m elf_i386`). Write wrappers as new files: writing through a symlink
+  to `/usr/bin/as` once replaced the host assembler with a script that
+  called itself.
+- `merge_config` replaces a symbol's line instead of appending, because
+  BusyBox's kconfig ignores a second assignment ("trying to reassign").
+- Programs are static for now. `build.sh` passes `-static` through each
+  `src/*/Makefile`.
+- The root file system is ext4 made by `mke2fs -d` (needs e2fsprogs 1.43+)
+  with the features Linux 3.7 can't mount turned off (`metadata_csum`,
+  `metadata_csum_seed`, `orphan_file`, `64bit`, `huge_file`). The files
+  must belong to root: `mkimage.sh` uses `fakeroot` when not run as root.
+
+## Card layout
+
+16 heads, 63 sectors a track, as the Book386 BIOS sees the card with LBA
+off.
+
+| Sectors | What |
+| --- | --- |
+| 0 | MBR with SYSLINUX's `mbr.bin` |
+| 63 - 65519 | Partition 1, FAT16 `SXBOOT`, `/boot`: `LINUX` (the kernel), `SYSLINUX.CFG`, `ldlinux.*` |
+| 65520 - 524159 | Partition 2, ext4 `sxroot`, `/` |
+| 524160 - end | Partition 3, FAT32 `SXDATA`, `/data` (added by `flash-card.sh`) |
+
+The BIOS (and so SYSLINUX) only reaches the first 504 MB with LBA off;
+keep `/boot` there. Linux reads the whole card through `pata_legacy`.
+
+## How the system starts and stops
+
+- SYSLINUX loads `LINUX` with `root=/dev/sda2 rw`. `devtmpfs` is mounted
+  on `/dev` by the kernel; there is no initramfs.
+- BusyBox init runs `rcS`: `/proc`, `/sys`, devpts, tmpfs on `/tmp`
+  (2 MB) and `/run`, `mount -a` (`/boot`), `/data` if present,
+  `inputattach` for the touchpad, `udhcpc -b`, `ntpd`, `syslogd` (to
+  `/tmp/messages`, so the card isn't written), `telnetd -l /bin/login`,
+  FTP through `tcpsvd`, `dropbear -R -B`.
+- Root logs in on tty1 with no password (Josh's choice, as on SX-ELKS);
+  tty2 is a spare shell (Ctrl+Alt+F2).
+- `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
+  The kernel restarts with `reboot=bios,warm`: back into the BIOS like
+  DOS's Ctrl+Alt+Del. Every hard reset tried so far (keyboard controller,
+  the M6117 watchdog, a triple fault) left the BIOS hanging after
+  "Pri Master" on the next boot. `poweroff` ends at "System halted"; the
+  laptop is then switched off by hand.
+
+## Testing
+
+Nothing is done until it has been seen working.
+
+1. **QEMU.** `qemu-system-i386 -m 16 -cpu 486 -vga cirrus -drive
+   file=out/sx-linux.img,format=raw,if=ide -netdev user,id=n0,hostfwd=tcp::2222-:22,hostfwd=tcp::2323-:23
+   -device ne2k_isa,netdev=n0,iobase=0x300,irq=9 -chardev msmouse,id=ms0
+   -device isa-serial,chardev=ms0,index=1 -monitor unix:mon.sock,server,nowait
+   -no-reboot`. ssh/telnet go through the forwarded ports; `-no-reboot`
+   makes QEMU exit on a working restart. A card bigger than 64 MB with
+   `/data` needs `-device ide-hd,...,cyls=N,heads=16,secs=63,bios-chs-trans=none`
+   (see SX-ELKS's AGENTS.md). `tests/qemu-run.py` drives a bare kernel.
+   - QEMU's oldest CPU is a 486, so the 486-instruction emulator never
+     runs there. QEMU sends mouse events to the last mouse added.
+2. **86Box** (Josh's VM, a real 386SX instruction set): the check for
+   missing-instruction crashes before a card goes to the laptop.
+3. **The Book386** (only Josh): speed, the CF card, the BIOS restart, the
+   touchpad. Hardware items are only confirmed when Josh says so.
+
+Check before calling a PR ready: CI is green; the image boots in QEMU to
+a prompt with the network up; `e2fsck -fn` on partition 2 is clean after a
+`poweroff`.
+
+## Book386 hardware under Linux 3.7
+
+Confirmed on the laptop on 2026-12-15 (test card, `savelog`).
+
+| Part | Facts that matter |
+| --- | --- |
+| CPU | 386SX/40 in an ALi M6117. Linux: "CPU: 386", 6.30 BogoMIPS. |
+| FPU | 387SX present (`fpu: yes`). `CONFIG_MATH_EMULATION` is on for machines without one. |
+| RAM | 16 MB; 13.6 MB total and about 11.4 MB free at a prompt. |
+| BIOS | AMIBIOS HiFlex 1.16. **Pri Master LBA Mode Off.** Starting Linux from DOS with LOADLIN resets the laptop while loading (with or without HIMEM/EMM386), so the system boots with SYSLINUX from its own card. Hard resets hang the next boot after "Pri Master" (see above). The RTC was at 2001-01-01 on the test laptop; NTP sets the clock. |
+| Disk | CF "CF 2GB" on the primary IDE port, `pata_legacy` at 0x1F0 IRQ 14, PIO. Without PCI, `pata_legacy` also probed 0x1E0/IRQ 8 and 0x160/IRQ 12 and stole the PS/2 mouse's IRQ: `patches/linux/0001`. |
+| Network | RTL8019AS (NE2000) at 0x300 IRQ 9 (`netdev=9,0x300,eth0`), MAC `52:54:4c:...`. It is also ISA Plug and Play ("TOPSTAR Plug & Play Ethernet Card"): with `CONFIG_ISAPNP` on, `ne.c` activated it a second time at 0x220 IRQ 5. |
+| Keyboard, PS/2 mouse | i8042 at 0x60/0x64, keyboard IRQ 1, mouse IRQ 12 (ImPS/2 wheel mouse). `i8042.dumbkbd=1` (`boot: kb`) if the keyboard ever stops working. |
+| Touchpad | Microsoft serial mouse on COM2 (`/dev/ttyS1`, IRQ 3), 1200 baud 7N1. `inputattach -ms /dev/ttyS1` makes it a Linux mouse, merged into `/dev/input/mice`. |
+| Serial | ttyS0 0x3F8 IRQ 4 and ttyS1 0x2F8 IRQ 3, both 16550A. |
+| Video | Cirrus GD542x on ISA. Linux 3.7's `cirrusfb` is PCI/Zorro only, so the desktop uses `vga16fb` (640x480, 16 colours, planar) plus the VGA registers directly. Laptop timings from `sxdemo bench`: a 320x224 window drag 27 ms a step (35 a second), a full-screen fill 77 ms, Start menu open 33 ms / close 18 ms. |
+| Sound | OPL3 FM at 0x388 (no driver yet; SX-ELKS's `sxopl.h` wrote the ports directly). |
+| USB | CH375B at 0x260, no Linux driver yet (SX-ELKS has one to port). |
+| Floppy | The BIOS needs drive A set to 1.44 MB; Linux finds an 82077 controller. |
+
+## Coding standards
+
+- C: Linux kernel style (tabs, K&R braces, `/* */`), `static` for
+  everything file-local. Each file starts with a comment saying what it
+  is and why. Comments explain why, in plain English.
+- Shell on the laptop: BusyBox `ash`. Host scripts: `set -euo pipefail`
+  (bash) and no tools beyond those listed in their header.
+- Text the user sees (README, messages, commit titles): plain language,
+  short sentences, what the user notices. Commit titles look like
+  `Network: get an address by DHCP at start-up`.
+
+## Workflow rules
+
+- **Josh merges PRs himself, usually fast.** Before pushing more commits
+  to a branch, check whether its PR is already merged; if so, start a new
+  branch from `main`.
+- Small, focused PRs with what changed and how it was tested (QEMU, 86Box,
+  laptop). Wait for CI before calling a PR ready.
+- Design decisions Josh has made (don't reverse without asking): Linux
+  3.7 from gray386linux instead of ELKS; boot from the card with SYSLINUX,
+  not DOS; root has no password; SX-ELKS is archived once SX-Linux covers
+  daily use.
+- Don't put private details (home network addresses, router setup,
+  accounts) in the repo.
+
+## Notes for AI agents in cloud containers
+
+- `nix` may be installed (`/nix/var/nix/profiles/default/bin`); the
+  binary cache works, GitHub archive downloads don't.
+- `apt-get install qemu-system-x86` for QEMU. ssh isn't installed; talk to
+  the guest over the forwarded telnet port with a few lines of Python.
+- A cloud session can't create GitHub repos or launch 86Box.
+- Leave this file better than you found it.

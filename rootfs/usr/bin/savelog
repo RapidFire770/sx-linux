@@ -1,0 +1,10 @@
+#!/bin/sh
+# Saves the check results, the benchmark and the kernel log to LINUXLOG.TXT
+# on /boot (the card's FAT partition), so the PC can read it.
+[ -f /tmp/check.txt ] || book386check > /dev/null
+echo "Running the benchmark (the screen will change for a few seconds)..."
+sxdemo bench > /tmp/bench.txt 2>&1
+{ cat /tmp/check.txt; echo; cat /tmp/bench.txt; echo; echo "== Kernel log"; dmesg; } | unix2dos > /boot/LINUXLOG.TXT
+sync
+cat /tmp/bench.txt
+echo "Saved as LINUXLOG.TXT on the card's boot partition."

@@ -1,0 +1,19 @@
+SX-Linux: pata_legacy took the PS/2 mouse's IRQ 12 and the RTC's IRQ 8.
+
+Without PCI, pata_legacy probes six ISA IDE ports, including 0x1E0/IRQ 8
+and 0x160/IRQ 12. On the Book386 that made i8042 fail ("genirq: Flags
+mismatch irq 12"), so the PS/2 mouse never appeared. Probe the extra
+ports only when asked (pata_legacy.all=1).
+
+diff --git a/drivers/ata/pata_legacy.c b/drivers/ata/pata_legacy.c
+--- a/drivers/ata/pata_legacy.c
++++ b/drivers/ata/pata_legacy.c
+@@ -1217,7 +1217,7 @@
+ 	if (secondary == 0 || all)
+ 		legacy_probe_add(0x170, 15, UNKNOWN, 0);
+ 
+-	if (probe_all || !pci_present) {
++	if (probe_all) {	/* Book386: the extra ISA ports took IRQ 8 and 12 (RTC, PS/2 mouse) */
+ 		/* ISA/VLB extra ports */
+ 		legacy_probe_add(0x1E8, 11, UNKNOWN, 0);
+ 		legacy_probe_add(0x168, 10, UNKNOWN, 0);
