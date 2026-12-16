@@ -49,7 +49,10 @@ def cmd(c, pause=0.15):
         pass
 
 KEYMAP = {' ': 'spc', '\n': 'ret', '-': 'minus', '.': 'dot', '/': 'slash',
-          '_': 'shift-minus', '=': 'equal', ',': 'comma', ':': 'shift-semicolon'}
+          '_': 'shift-minus', '=': 'equal', ',': 'comma', ':': 'shift-semicolon',
+          ';': 'semicolon', '|': 'shift-backslash', '"': 'shift-apostrophe',
+          "'": 'apostrophe', '>': 'shift-dot', '<': 'shift-comma', '&': 'shift-7',
+          '$': 'shift-4', '*': 'shift-8', '~': 'shift-grave_accent'}
 
 def keys(t):
     for ch in t:

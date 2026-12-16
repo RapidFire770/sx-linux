@@ -30,17 +30,24 @@ There is no desktop yet; that is milestone 2.
 
 ## Putting it on a card
 
-Download `sx-linux.img.gz` from the
-[nightly release](https://github.com/RapidFire770/sx-linux/releases/tag/nightly),
-then on a Linux PC (replace `sdX` with the card, check with `lsblk`):
+On a Linux PC, put the card in the reader and run from this repo:
 
 ```sh
-sudo tools/flash-card.sh sx-linux.img.gz /dev/sdX
+tools/flash-card.sh
 ```
 
-This replaces everything on the card and adds the `/data` partition on
-the rest of it. Without the script, `gunzip -c sx-linux.img.gz | sudo dd
-of=/dev/sdX bs=1M conv=fsync` writes the system without `/data`.
+It downloads the newest image from the
+[nightly release](https://github.com/RapidFire770/sx-linux/releases/tag/nightly),
+finds the card (only removable or USB disks, never the PC's own disk),
+asks you to type the card's name, unmounts it, writes and checks it, adds
+the FAT32 `/data` partition on the rest of the card and ejects it. It
+asks for your password (sudo) when it writes.
+
+- `tools/flash-card.sh my.img.gz` writes an image you already have.
+- `--device /dev/sdX` picks the card; `--no-data` leaves out `/data`.
+
+Without the script, `gunzip -c sx-linux.img.gz | sudo dd of=/dev/sdX
+bs=1M conv=fsync` writes the system without `/data`.
 
 BIOS settings are the same as for SX-ELKS: **Pri Master LBA Mode Off**.
 
