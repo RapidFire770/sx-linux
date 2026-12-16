@@ -12,8 +12,9 @@
  * - minimize unmaps the frame only (the program's window stays mapped:
  *   that is how the taskbar tells minimized from hidden); maximize fills
  *   the screen above the 28-pixel taskbar.
- * Windows are moved whole, in steps of 8 pixels sideways (so the copy is
- * whole bytes), and resized with an outline from any edge.
+ * Windows are moved with an outline from the title bar (in steps of 8
+ * pixels sideways, so the final copy is whole bytes), and resized with an
+ * outline from any edge.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -39,7 +40,8 @@ static struct {
 	int gx, gy;		/* where the button went down */
 	int ox, oy, ow, oh;	/* frame then */
 	int edges;		/* SIZE: 1 left, 2 right, 4 top, 8 bottom */
-	int nx, ny, nw, nh;	/* SIZE: the outline */
+	int nx, ny, nw, nh;	/* MOVE and SIZE: the outline */
+	int shown;		/* MOVE: the outline is on screen */
 	int box;
 } drag;
 
@@ -418,8 +420,10 @@ int wm_button_down(struct win *f, int x, int y, int b)
 		drag.f = f;
 		drag.gx = x;
 		drag.gy = y;
-		drag.ox = f->x;
-		drag.oy = f->y;
+		drag.ox = drag.nx = f->x;
+		drag.oy = drag.ny = f->y;
+		drag.shown = 0;
+		/* no outline yet: a plain click on the title must not flash one */
 		return 1;
 	}
 	if ((p & GR_WM_PROPS_APPFRAME) && !(p & GR_WM_PROPS_NORESIZE) &&
@@ -445,13 +449,32 @@ int wm_button_down(struct win *f, int x, int y, int b)
 	return 1;
 }
 
+/*
+ * A title-bar drag moves an XOR outline and the window jumps there when
+ * the button comes up, as on SX-ELKS. Moving the whole window at every
+ * step looked smeared on the laptop's slow LCD panel. SXWIN_FULLDRAG=1
+ * brings the full-contents drag back.
+ */
+static int full_drag(void)
+{
+	static int v = -1;
+	if (v < 0) {
+		const char *e = getenv("SXWIN_FULLDRAG");
+		v = e && *e == '1';
+	}
+	return v;
+}
+
 void wm_motion(int x, int y)
 {
 	struct win *f = drag.f;
 	int dx = x - drag.gx, dy = y - drag.gy;
 
 	if (!f || !find_win(f->id)) {
+		/* the window went away under the drag */
+		scr_outline(0, 0, 0, 0);
 		drag.mode = NONE;
+		drag.f = NULL;
 		return;
 	}
 	if (drag.mode == MOVE) {
@@ -466,8 +489,16 @@ void wm_motion(int x, int y)
 			nx += ((40 - f->w - nx + 7) / 8) * 8;
 		if (nx > SW - 40)
 			nx -= ((nx - (SW - 40) + 7) / 8) * 8;
-		if (nx != f->x || ny != f->y)
-			move_win(f, nx, ny);
+		if (full_drag()) {
+			if (nx != f->x || ny != f->y)
+				move_win(f, nx, ny);
+		} else if (nx != drag.nx || ny != drag.ny ||
+			   (!drag.shown && (dx || dy))) {
+			drag.shown = 1;
+			drag.nx = nx;
+			drag.ny = ny;
+			scr_outline(nx, ny, f->w, f->h);
+		}
 	} else if (drag.mode == SIZE) {
 		int nx = drag.ox, ny = drag.oy, nw = drag.ow, nh = drag.oh;
 		if (drag.edges & 1) {
@@ -517,9 +548,15 @@ void wm_button_up(int x, int y)
 
 	drag.mode = NONE;
 	drag.f = NULL;
+	if (mode == MOVE || mode == SIZE)
+		scr_outline(0, 0, 0, 0);
 	if (!f || !find_win(f->id))
 		return;
-	if (mode == SIZE) {
+	if (mode == MOVE) {
+		/* the window jumps to where the outline was */
+		if (drag.nx != f->x || drag.ny != f->y)
+			move_win(f, drag.nx, drag.ny);
+	} else if (mode == SIZE) {
 		scr_outline(0, 0, 0, 0);
 		set_frame(f, drag.nx, drag.ny, drag.nw, drag.nh);
 		wm_draw(f);

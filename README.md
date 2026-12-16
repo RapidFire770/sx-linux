@@ -37,7 +37,9 @@ moved over to SX-Linux's own display server, `sxwin`:
   Help, Run... and Shut Down (shut down, restart, or leave the desktop for
   the `#` prompt).
 - Windows you can drag, resize, maximize, minimize and close, with the
-  touchpad, the PS/2 mouse (and its wheel) and the keyboard. Alt+F4 closes
+  touchpad, the PS/2 mouse (and its wheel) and the keyboard. Dragging a
+  window by its title bar moves an outline; the window follows when you
+  let go of the button. Alt+F4 closes
   a window. Ctrl+Alt+Backspace leaves the desktop at once.
 
 The programs (Terminal, Files, Text Editor, Settings, ...) come over from
