@@ -1,0 +1,21 @@
+#!/bin/sh
+# rtinit: the restart test's whole system. The boot labels r0-r3 start
+# the kernel with this as init (and the root read-only): it shows which
+# drivers sxskip= kept from starting, waits, and restarts at once with
+# reboot -f. No services run, so a hang on the way back through the BIOS
+# comes from the kernel and the drivers that did start
+# (patches/linux/0003-skip-drivers.patch).
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+mount -t proc proc /proc
+skip=none
+for w in $(cat /proc/cmdline); do
+	case $w in
+	sxskip=*) skip=${w#sxskip=} ;;
+	esac
+done
+echo
+echo "Restart test. Drivers not started: $skip"
+echo "Restarting in 8 seconds. If the BIOS then stops after"
+echo "\"Pri Master\", that counts as a hang."
+sleep 8
+reboot -f

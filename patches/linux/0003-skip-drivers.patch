@@ -1,0 +1,213 @@
+SX-Linux: sxskip= keeps chosen drivers from starting
+
+On the Book386 the BIOS hangs after "Pri Master" on most restarts once
+the laptop is in its bad mood, but never when Ctrl+Alt+Del is pressed at
+SYSLINUX's boot: prompt, and also with init=/bin/sh, so something the
+kernel or one of its drivers leaves behind is needed for the hang.
+
+sxskip=NAME,... on the command line stops these from starting, so a test
+can bisect them on the laptop: floppy, parport, rtc (rtc-cmos), eisa
+(the EISA bus and its virtual root), i8042, ne (both probes), fb
+(vga16fb), serial (8250) and ata2 (pata_legacy's probe of 0x170/IRQ 15,
+a second IDE channel the laptop doesn't have). sx_skipped() in
+init/main.c prints "sxskip: NAME not started".
+
+diff --git a/drivers/block/floppy.c b/drivers/block/floppy.c
+index ca08ea87..211234b7 100644
+--- a/drivers/block/floppy.c
++++ b/drivers/block/floppy.c
+@@ -4355,6 +4355,8 @@ static __init void floppy_async_init(void *data, async_cookie_t cookie)
+ 
+ static int __init floppy_init(void)
+ {
++	if (sx_skipped("floppy"))
++		return -ENODEV;
+ #ifdef MODULE
+ 	return do_floppy_init();
+ #else
+diff --git a/drivers/eisa/eisa-bus.c b/drivers/eisa/eisa-bus.c
+index 806c77bf..85142203 100644
+--- a/drivers/eisa/eisa-bus.c
++++ b/drivers/eisa/eisa-bus.c
+@@ -450,6 +450,8 @@ static int __init eisa_init(void)
+ {
+ 	int r;
+ 	
++	if (sx_skipped("eisa"))
++		return -ENODEV;
+ 	r = bus_register(&eisa_bus_type);
+ 	if (r)
+ 		return r;
+diff --git a/drivers/eisa/virtual_root.c b/drivers/eisa/virtual_root.c
+index 535e4f9c..e7eae18a 100644
+--- a/drivers/eisa/virtual_root.c
++++ b/drivers/eisa/virtual_root.c
+@@ -51,6 +51,8 @@ static int __init virtual_eisa_root_init (void)
+ {
+ 	int r;
+ 	
++	if (sx_skipped("eisa"))
++		return -ENODEV;
+         if ((r = platform_device_register (&eisa_root_dev))) {
+                 return r;
+         }
+diff --git a/drivers/input/serio/i8042.c b/drivers/input/serio/i8042.c
+index 86564414..883f8d61 100644
+--- a/drivers/input/serio/i8042.c
++++ b/drivers/input/serio/i8042.c
+@@ -1464,6 +1464,8 @@ static int __init i8042_init(void)
+ 	struct platform_device *pdev;
+ 	int err;
+ 
++	if (sx_skipped("i8042"))
++		return -ENODEV;
+ 	dbg_init();
+ 
+ 	err = i8042_platform_init();
+diff --git a/drivers/net/ethernet/8390/ne.c b/drivers/net/ethernet/8390/ne.c
+index 47618e50..5372e34b 100644
+--- a/drivers/net/ethernet/8390/ne.c
++++ b/drivers/net/ethernet/8390/ne.c
+@@ -950,7 +950,11 @@ int __init init_module(void)
+ #else /* MODULE */
+ static int __init ne_init(void)
+ {
+-	int retval = platform_driver_probe(&ne_driver, ne_drv_probe);
++	int retval;
++
++	if (sx_skipped("ne"))
++		return -ENODEV;
++	retval = platform_driver_probe(&ne_driver, ne_drv_probe);
+ 
+ 	/* Unregister unused platform_devices. */
+ 	ne_loop_rm_unreg(0);
+@@ -963,6 +967,8 @@ struct net_device * __init ne_probe(int unit)
+ 	int this_dev;
+ 	struct net_device *dev;
+ 
++	if (sx_skipped("ne"))
++		return ERR_PTR(-ENODEV);
+ 	/* Find an empty slot, that is no net_device and zero io port. */
+ 	this_dev = 0;
+ 	while ((pdev_ne[this_dev] && platform_get_drvdata(pdev_ne[this_dev])) ||
+diff --git a/drivers/parport/parport_pc.c b/drivers/parport/parport_pc.c
+index 5abffe58..44fdd258 100644
+--- a/drivers/parport/parport_pc.c
++++ b/drivers/parport/parport_pc.c
+@@ -3285,6 +3285,8 @@ static int __init parport_pc_init(void)
+ {
+ 	int err;
+ 
++	if (sx_skipped("parport"))
++		return -ENODEV;
+ 	if (parse_parport_params())
+ 		return -EINVAL;
+ 
+diff --git a/drivers/rtc/rtc-cmos.c b/drivers/rtc/rtc-cmos.c
+index 4267789c..639fd429 100644
+--- a/drivers/rtc/rtc-cmos.c
++++ b/drivers/rtc/rtc-cmos.c
+@@ -1156,6 +1156,8 @@ static int __init cmos_init(void)
+ {
+ 	int retval = 0;
+ 
++	if (sx_skipped("rtc"))
++		return -ENODEV;
+ #ifdef	CONFIG_PNP
+ 	retval = pnp_register_driver(&cmos_pnp_driver);
+ 	if (retval == 0)
+diff --git a/drivers/tty/serial/8250/8250.c b/drivers/tty/serial/8250/8250.c
+index 2c09e64e..f6e9a7be 100644
+--- a/drivers/tty/serial/8250/8250.c
++++ b/drivers/tty/serial/8250/8250.c
+@@ -3256,6 +3256,8 @@ static int __init serial8250_init(void)
+ {
+ 	int ret;
+ 
++	if (sx_skipped("serial"))
++		return -ENODEV;
+ 	serial8250_isa_init_ports();
+ 
+ 	printk(KERN_INFO "Serial: 8250/16550 driver, "
+diff --git a/drivers/video/vga16fb.c b/drivers/video/vga16fb.c
+index 0267acd8..5c398109 100644
+--- a/drivers/video/vga16fb.c
++++ b/drivers/video/vga16fb.c
+@@ -1418,6 +1418,9 @@ static struct platform_device *vga16fb_device;
+ static int __init vga16fb_init(void)
+ {
+ 	int ret;
++
++	if (sx_skipped("fb"))
++		return -ENODEV;
+ #ifndef MODULE
+ 	char *option = NULL;
+ 
+diff --git a/include/linux/init.h b/include/linux/init.h
+index e59041e2..27a9cba2 100644
+--- a/include/linux/init.h
++++ b/include/linux/init.h
+@@ -144,6 +144,8 @@
+ #define __REFCONST       .section       ".ref.rodata", "a"
+ 
+ #ifndef __ASSEMBLY__
++/* SX-Linux: true if sxskip= on the command line names this driver */
++extern int sx_skipped(const char *name);
+ /*
+  * Used for initialization calls..
+  */
+diff --git a/init/main.c b/init/main.c
+index 857166fb..9a8ed7c3 100644
+--- a/init/main.c
++++ b/init/main.c
+@@ -141,6 +141,38 @@ static char *ramdisk_execute_command;
+ unsigned int reset_devices;
+ EXPORT_SYMBOL(reset_devices);
+ 
++/*
++ * SX-Linux: sxskip=floppy,parport,... keeps the named drivers from
++ * starting, so a test on the laptop can find which driver leaves the
++ * hardware in a state that hangs the BIOS on the next restart.
++ */
++static char sx_skip[128];
++
++static int __init sx_skip_setup(char *str)
++{
++	strlcpy(sx_skip, str, sizeof(sx_skip));
++	return 1;
++}
++__setup("sxskip=", sx_skip_setup);
++
++int sx_skipped(const char *name)
++{
++	const char *p = sx_skip;
++	size_t n = strlen(name);
++
++	while (*p) {
++		if (!strncmp(p, name, n) && (p[n] == ',' || p[n] == '\0')) {
++			printk(KERN_INFO "sxskip: %s not started\n", name);
++			return 1;
++		}
++		p = strchr(p, ',');
++		if (!p)
++			break;
++		p++;
++	}
++	return 0;
++}
++
+ static int __init set_reset_devices(char *str)
+ {
+ 	reset_devices = 1;
+diff --git a/drivers/ata/pata_legacy.c b/drivers/ata/pata_legacy.c
+--- a/drivers/ata/pata_legacy.c
++++ b/drivers/ata/pata_legacy.c
+@@ -1214,7 +1214,7 @@
+ 
+ 	if (primary == 0 || all)
+ 		legacy_probe_add(0x1F0, 14, UNKNOWN, 0);
+-	if (secondary == 0 || all)
++	if ((secondary == 0 || all) && !sx_skipped("ata2"))
+ 		legacy_probe_add(0x170, 15, UNKNOWN, 0);
+ 
+ 	if (probe_all) {	/* Book386: the extra ISA ports took IRQ 8 and 12 (RTC, PS/2 mouse) */

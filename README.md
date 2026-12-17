@@ -117,6 +117,7 @@ Central time, then restart.
 | `savelog` | Saves the check, the timings and the kernel log as `LINUXLOG.TXT` on the boot partition. |
 | `reboot`, `poweroff` | Restart, or stop so the laptop can be switched off. |
 | `restarttest start 10 now all` | Restarts the laptop 20 times by itself, by turns as today (`now`) and with the chips put back the way the BIOS expects them (`all`), and counts the restarts that hang. After a hang, switch off and on and press H when it asks; any other key stops the test. `restarttest` shows the results, also in `restlog.txt` on the boot partition. |
+| `r0` ... `r3` at the `boot:` prompt | Restart tests for the BIOS hang: only the kernel starts, without the drivers that label leaves out, and the laptop restarts by itself 8 seconds later. `r0` starts every driver, `r1` none of the optional ones, `r2` and `r3` half each. More can be typed after the label, such as `r0 sxskip=floppy`. |
 
 Kernel messages also go out of COM1 at 115200 baud. With a null-modem
 cable, `tools/serial-log.sh /dev/ttyUSB0` on a Linux PC shows and saves

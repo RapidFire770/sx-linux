@@ -34,7 +34,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `config/busybox.fragment` | Our BusyBox applets, merged the same way. |
 | `config/dropbear-localoptions.h` | Dropbear options (password logins on). |
 | `patches/linux/NNNN-*.patch` | Our kernel changes, `patch -p1` in `linux-3.7.10`. Preamble first, then `diff --git a/... b/...`. |
-| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop, `restarttest` the automatic restart test). |
+| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop, `restarttest` the automatic restart test), `sbin/rtinit` (init for the `r0`-`r3` restart-test boot labels). |
 | `boot/syslinux.cfg` | The `boot:` menu and the kernel command lines. |
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
@@ -149,6 +149,15 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   memory on a `reboot=bios,warm` restart too (a mark left at 14 MB was
   gone every time, 2026-12-17), so the warm flag doesn't skip its
   memory test.
+- The hang needs Linux to have run: Ctrl+Alt+Del at SYSLINUX's `boot:`
+  prompt never hung (about 15 tries), while `boot: shell` (init=/bin/sh,
+  no services) with `reboot -f` hung 9 of 10, and the `restarttest` steps
+  (`all`) didn't help (10 of 10 hung) (Josh, 2026-12-17).
+  `patches/linux/0003` adds `sxskip=` (floppy, parport, rtc, eisa,
+  i8042, ne, fb, serial, ata2 = pata_legacy's 0x170/IRQ 15 probe) to keep
+  drivers from starting; the boot labels `r0`-`r3` start the kernel with
+  `init=/sbin/rtinit` (read-only root, restarts with `reboot -f` after
+  8 s) and different `sxskip=` sets, to bisect the drivers on the laptop.
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
   `console=` wins). The BIOS prints nothing to the serial port.
