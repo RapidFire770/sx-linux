@@ -78,6 +78,10 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <termios.h>
+#if SXLINUX
+#include <poll.h>
+#include <time.h>
+#endif
 #endif
 
 /*
@@ -248,6 +252,34 @@ static GR_COLOR sh_cols[SH_NCOL];
 static int sh_ncols;
 static GR_COLOR sh_fg, sh_bg;
 static int sh_xor;
+#if SXLINUX
+/*
+ * SX-Linux: what the window shows now, cell by cell, in the same form as
+ * the copy. While a piece of output is handled (sh_defer), drawing only
+ * changes the copy, and sh_sync() then draws just the cells that differ
+ * from what is shown. top clears the screen and writes all of it again at
+ * every refresh: only the numbers that changed get drawn, and the window
+ * never shows the cleared screen.
+ */
+static unsigned char sh_sch[MAXROW][MAXCOL];
+static unsigned char sh_sat[MAXROW][MAXCOL];
+static int sh_defer;            /* in a piece of output: draw at the end */
+static int sh_pending;          /* the copy may differ from the window */
+static int sh_erased;           /* cells erased in this piece of output */
+static void sh_sync(void);
+
+/* the window now shows cells c0..c1-1 of row r as they are in the copy */
+static void
+sh_shown(int r, int c0, int c1)
+{
+    if (r < 0 || r >= MAXROW || c0 >= c1)
+        return;
+    if (c0 < 0) c0 = 0;
+    if (c1 > MAXCOL) c1 = MAXCOL;
+    memcpy(&sh_sch[r][c0], &sh_ch[r][c0], c1 - c0);
+    memcpy(&sh_sat[r][c0], &sh_at[r][c0], c1 - c0);
+}
+#endif
 
 static int
 sh_colour(GR_COLOR c)
@@ -291,6 +323,11 @@ static void
 sh_setmode(GR_GC_ID gc, int mode)
 {
     sh_xor = (mode == GR_MODE_XOR);
+#if SXLINUX
+    if (sh_xor && sh_pending)   /* XOR (cursor, selection) needs the
+                                 * real pixels underneath */
+        sh_sync();
+#endif
     GrSetGCMode(gc, mode);
 }
 
@@ -304,13 +341,28 @@ sh_text(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, void *str, int n,
     int     r = y / fonh, c = x / fonw, i;
 
 #if SXLINUX
-    if (!sh_dirty || sh_xor)    /* dirty: painted from the copy later */
-#endif
+    if (sh_xor) {
+        GrText(w, gc, x, y, str, n, flags);
+        return;
+    }
+    if (r >= 0 && r < MAXROW && c >= 0 && c < MAXCOL) {
+        i = c + n > MAXCOL ? MAXCOL - c : n;
+        memcpy(&sh_ch[r][c], s, i);
+        memset(&sh_at[r][c], sh_colour(sh_fg) | (sh_colour(sh_bg) << 4), i);
+    }
+    if (sh_defer) {
+        sh_pending = 1;
+        return;
+    }
+    GrText(w, gc, x, y, str, n, flags);
+    sh_shown(r, c, c + n);
+#else
     GrText(w, gc, x, y, str, n, flags);
     if (sh_xor)
         return;
     for (i = 0; i < n; i++)
         sh_set(r, c + i, s[i], sh_fg, sh_bg);
+#endif
 }
 
 /* cells a pixel rectangle covers (more than half of a cell counts) */
@@ -333,8 +385,28 @@ sh_fill(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, int wd, int ht)
     int     c0, r0, c1, r1, r, c;
 
 #if SXLINUX
-    if (!sh_dirty || sh_xor)
-#endif
+    if (sh_xor) {
+        GrFillRect(w, gc, x, y, wd, ht);
+        return;
+    }
+    sh_cells(x, y, wd, ht, &c0, &r0, &c1, &r1);
+    if (c1 > c0) {
+        c = sh_colour(sh_fg) * 17;              /* fg on fg */
+        for (r = r0; r < r1; r++) {
+            memset(&sh_ch[r][c0], ' ', c1 - c0);
+            memset(&sh_at[r][c0], c, c1 - c0);
+        }
+    }
+    if (sh_defer) {
+        sh_pending = 1;
+        if (r1 > r0 && c1 > c0)
+            sh_erased += (r1 - r0) * (c1 - c0);
+        return;
+    }
+    GrFillRect(w, gc, x, y, wd, ht);
+    for (r = r0; r < r1; r++)
+        sh_shown(r, c0, c1);
+#else
     GrFillRect(w, gc, x, y, wd, ht);
     if (sh_xor)
         return;
@@ -342,6 +414,7 @@ sh_fill(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, int wd, int ht)
     for (r = r0; r < r1; r++)
         for (c = c0; c < c1; c++)
             sh_set(r, c, ' ', sh_fg, sh_fg);
+#endif
 }
 
 /*
@@ -357,10 +430,10 @@ static int sh_dirty;
 #if SXLINUX
 /*
  * Jump scroll: after JUMP_SCROLL scrolls in one piece of output, the
- * rest of it only goes into the screen copy, and the whole terminal is
- * painted from the copy once at the end (sh_dirty), instead of moving
- * the window's pixels up for every line. A long listing then costs one
- * repaint per piece instead of one copy of the window per line.
+ * scrolls only move the screen copy, and sh_sync() draws the changed
+ * cells once at the end, instead of moving the window's pixels up for
+ * every line. A long listing then costs one repaint per piece instead of
+ * one copy of the window per line.
  */
 #ifndef JUMP_SCROLL
 #define JUMP_SCROLL 8
@@ -416,18 +489,24 @@ sh_copy(GR_WINDOW_ID d, GR_GC_ID gc, int x, int y, int wd, int ht,
     GR_WINDOW_ID s, int sx, int sy, int op)
 {
     int     c0, r0, c1, r1, dc, dr, r, n;
-
 #if SXLINUX
-    if (++batch_scrolls > JUMP_SCROLL)
-        sh_dirty = 1;
-    if (sh_dirty)
-        ;
+    int     jump = sh_defer && ++batch_scrolls > JUMP_SCROLL;
+
+    /*
+     * The window's pixels move, so what it shows moves with them; cells
+     * still waiting to be drawn stay different from it and are drawn at
+     * the end. Past JUMP_SCROLL only the copy moves.
+     */
+    if (!jump)
+        GrCopyArea(d, gc, x, y, wd, ht, s, sx, sy, op);
     else
-#endif
+        sh_pending = 1;
+#else
     if (term_covered())
         sh_dirty = 1;
     else
         GrCopyArea(d, gc, x, y, wd, ht, s, sx, sy, op);
+#endif
     sh_cells(sx, sy, wd, ht, &c0, &r0, &c1, &r1);
     dc = (x - sx) / fonw;
     dr = (y - sy) / fonh;
@@ -443,11 +522,23 @@ sh_copy(GR_WINDOW_ID d, GR_GC_ID gc, int x, int y, int wd, int ht,
         for (r = r0; r < r1; r++) {
             memmove(&sh_ch[r + dr][c0 + dc], &sh_ch[r][c0], n);
             memmove(&sh_at[r + dr][c0 + dc], &sh_at[r][c0], n);
+#if SXLINUX
+            if (!jump) {
+                memmove(&sh_sch[r + dr][c0 + dc], &sh_sch[r][c0], n);
+                memmove(&sh_sat[r + dr][c0 + dc], &sh_sat[r][c0], n);
+            }
+#endif
         }
     } else {
         for (r = r1 - 1; r >= r0; r--) {
             memmove(&sh_ch[r + dr][c0 + dc], &sh_ch[r][c0], n);
             memmove(&sh_at[r + dr][c0 + dc], &sh_at[r][c0], n);
+#if SXLINUX
+            if (!jump) {
+                memmove(&sh_sch[r + dr][c0 + dc], &sh_sch[r][c0], n);
+                memmove(&sh_sat[r + dr][c0 + dc], &sh_sat[r][c0], n);
+            }
+#endif
         }
     }
 }
@@ -457,10 +548,24 @@ sh_clear(GR_WINDOW_ID w, int exposures)
 {
     int     r, c;
 
+#if SXLINUX
+    memset(sh_ch, ' ', sizeof(sh_ch));
+    memset(sh_at, sh_colour(stdforeground) | (sh_colour(stdbackground) << 4),
+           sizeof(sh_at));
+    if (sh_defer) {             /* top: cleared, then written again */
+        sh_pending = 1;
+        sh_erased += MAXROW * MAXCOL;
+        return;
+    }
+    GrClearWindow(w, exposures);
+    for (r = 0; r < MAXROW; r++)
+        sh_shown(r, 0, MAXCOL);
+#else
     GrClearWindow(w, exposures);
     for (r = 0; r < MAXROW; r++)
         for (c = 0; c < MAXCOL; c++)
             sh_set(r, c, ' ', stdforeground, stdbackground);
+#endif
 }
 
 /*
@@ -543,6 +648,11 @@ sh_expose(int x, int y, int w, int h)
             GrSetGCBackground(gc1, stdbackground);
             GrText(w1, gc1, c0 * fonw, r * fonh, disp_chars(r) + c0, c1 - c0,
                    GR_TFTOP);
+#if SXLINUX
+            memcpy(&sh_sch[r][c0], disp_chars(r) + c0, c1 - c0);
+            memset(&sh_sat[r][c0], sh_colour(stdforeground) |
+                   (sh_colour(stdbackground) << 4), c1 - c0);
+#endif
             continue;
         }
         for (c = c0; c < c1; c = start) {
@@ -554,10 +664,106 @@ sh_expose(int x, int y, int w, int h)
             GrSetGCBackground(gc1, sh_cols[at >> 4]);
             GrText(w1, gc1, c * fonw, r * fonh, &sh_ch[sr][c], start - c, GR_TFTOP);
         }
+#if SXLINUX
+        memcpy(&sh_sch[r][c0], &sh_ch[sr][c0], c1 - c0);
+        memcpy(&sh_sat[r][c0], &sh_at[sr][c0], c1 - c0);
+#endif
     }
     GrSetGCForeground(gc1, sh_fg);
     GrSetGCBackground(gc1, sh_bg);
 }
+
+#if SXLINUX
+/* does cell (r, c) look on the window as it is in the copy? */
+static inline int
+sh_same(int r, int c)
+{
+    if (sh_ch[r][c] != sh_sch[r][c])
+        return 0;
+    if (sh_ch[r][c] == ' ')     /* a space shows only its background */
+        return (sh_at[r][c] >> 4) == (sh_sat[r][c] >> 4);
+    return sh_at[r][c] == sh_sat[r][c];
+}
+
+/*
+ * Draw the cells that differ from what the window shows. Changed cells
+ * close together go in one GrText (each request has its own cost), cut
+ * where the colours change.
+ */
+static void
+sh_sync(void)
+{
+    int     r, c, e, last, k;
+
+    sh_pending = 0;
+    if (view)                   /* history shown: set_view(0) syncs */
+        return;
+    for (r = 0; r < row; r++) {
+        if (!memcmp(sh_ch[r], sh_sch[r], col) &&
+            !memcmp(sh_at[r], sh_sat[r], col))
+            continue;
+        for (c = 0; c < col;) {
+            if (sh_same(r, c)) {
+                c++;
+                continue;
+            }
+            for (last = c, e = c + 1; e < col && e - last <= 4; e++)
+                if (!sh_same(r, e))
+                    last = e;
+            e = last + 1;
+            for (; c < e; c = k) {
+                unsigned char at = sh_at[r][c];
+
+                for (k = c; k < e && sh_at[r][k] == at; k++)
+                    continue;
+                GrSetGCForeground(gc1, sh_cols[at & 15]);
+                GrSetGCBackground(gc1, sh_cols[at >> 4]);
+                GrText(w1, gc1, c * fonw, r * fonh, &sh_ch[r][c], k - c,
+                       GR_TFTOP);
+                sh_shown(r, c, k);
+            }
+        }
+    }
+    GrSetGCForeground(gc1, sh_fg);
+    GrSetGCBackground(gc1, sh_bg);
+}
+
+static long
+ms_now(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000;
+}
+
+/*
+ * The pty is empty. A program that erased much of the screen (top,
+ * clear, a full-screen editor) is usually still writing the new screen,
+ * a line at a time; drawing now would show the erased screen for a
+ * moment. So wait for more while it keeps coming within 20 ms, for at
+ * most 150 ms after the erase. Typing never waits.
+ */
+static long sh_since;           /* the first wait in this piece, or 0 */
+
+static int
+more_output(void)
+{
+    struct pollfd p;
+    long    now;
+
+    if (sh_erased < row * col / 4)
+        return 0;
+    now = ms_now();
+    if (!sh_since)
+        sh_since = now;
+    if (now - sh_since >= 150)
+        return 0;
+    p.fd = termfd;
+    p.events = POLLIN;
+    return poll(&p, 1, 20) > 0;
+}
+#endif
 
 #define GrText(w, g, x, y, s, n, f)         sh_text(w, g, x, y, s, n, f)
 #define GrFillRect(w, g, x, y, wd, ht)      sh_fill(w, g, x, y, wd, ht)
@@ -1910,11 +2116,18 @@ sb_thumb(int *ty, int *th)
     *ty = SB_W + (long)(track - *th) * (hcount - view) / hcount;
 }
 
+/*
+ * SX-Linux: each pixel of the scroll bar is drawn once, in its final
+ * colour. The server may paint the screen between two requests, so a
+ * thumb drawn as a grey block and then its edges, or a track cleared and
+ * then the thumb drawn on it, flickered (the thumb vanished) while the
+ * wheel scrolled.
+ */
 static void
 sb_raised(int x, int y, int w, int h)
 {
     (GrSetGCForeground)(sgc, MWRGB(192, 192, 192));
-    (GrFillRect)(sbar, sgc, x, y, w, h);
+    (GrFillRect)(sbar, sgc, x + 1, y + 1, w - 3, h - 3);
     (GrSetGCForeground)(sgc, MWRGB(255, 255, 255));
     GrLine(sbar, sgc, x, y, x + w - 2, y);
     GrLine(sbar, sgc, x, y, x, y + h - 2);
@@ -1930,8 +2143,8 @@ sb_raised(int x, int y, int w, int h)
 static void
 sb_draw(int force)
 {
-    static int last_ty = -1, last_th = -1;
-    int     ty, th, k, c = SB_W / 2 - 1;
+    static int last_ty = -1, last_th = -1, last_on = -1;
+    int     ty, th, k, c = SB_W / 2 - 1, bot = sb_h - SB_W;
 
     if (!sbar || sb_h < 2 * SB_W)
         return;
@@ -1940,17 +2153,28 @@ sb_draw(int force)
         return;
     last_ty = ty;
     last_th = th;
+    /* the track around the thumb */
     (GrSetGCForeground)(sgc, MWRGB(224, 224, 224));
-    (GrFillRect)(sbar, sgc, 0, SB_W, SB_W, sb_h - 2 * SB_W);
+    if (!th)
+        (GrFillRect)(sbar, sgc, 0, SB_W, SB_W, bot - SB_W);
+    else {
+        if (ty > SB_W)
+            (GrFillRect)(sbar, sgc, 0, SB_W, SB_W, ty - SB_W);
+        if (ty + th < bot)
+            (GrFillRect)(sbar, sgc, 0, ty + th, SB_W, bot - ty - th);
+        sb_raised(0, ty, SB_W, th);
+    }
+    /* the arrows only change when the history starts */
+    if (!force && last_on == (hcount != 0))
+        return;
+    last_on = hcount != 0;
     sb_raised(0, 0, SB_W, SB_W);
-    sb_raised(0, sb_h - SB_W, SB_W, SB_W);
+    sb_raised(0, bot, SB_W, SB_W);
     (GrSetGCForeground)(sgc, hcount ? MWRGB(0, 0, 0) : MWRGB(128, 128, 128));
     for (k = 0; k < 4; k++) {
         GrLine(sbar, sgc, c - k, 6 + k, c + k, 6 + k);
         GrLine(sbar, sgc, c - k, sb_h - 7 - k, c + k, sb_h - 7 - k);
     }
-    if (th)
-        sb_raised(0, ty, SB_W, th);
 }
 
 /* show the text 'v' lines back in the history (0: the live screen) */
@@ -1976,14 +2200,26 @@ set_view(int v)
     else if (d > 0 && d < row) {     /* down by d rows, then the new top rows */
         (GrCopyArea)(w1, gc1, 0, d * fonh, winw, (row - d) * fonh,
                      w1, 0, 0, MWROP_COPY);
+#if SXLINUX
+        memmove(sh_sch[d], sh_sch[0], (row - d) * MAXCOL);
+        memmove(sh_sat[d], sh_sat[0], (row - d) * MAXCOL);
+#endif
         sh_expose(0, 0, winw, d * fonh);
     } else if (d < 0 && -d < row) {
         d = -d;
         (GrCopyArea)(w1, gc1, 0, 0, winw, (row - d) * fonh,
                      w1, 0, d * fonh, MWROP_COPY);
+#if SXLINUX
+        memmove(sh_sch[0], sh_sch[d], (row - d) * MAXCOL);
+        memmove(sh_sat[0], sh_sat[d], (row - d) * MAXCOL);
+#endif
         sh_expose(0, (row - d) * fonh, winw, d * fonh);
     } else
         sh_expose(0, 0, winw, winh);
+#if SXLINUX
+    if (!view)                  /* rows moved back may be out of date */
+        sh_sync();
+#endif
     sb_draw(0);
 }
 
@@ -2246,18 +2482,25 @@ term(void)
                 cov_state = -1;
 #if SXLINUX
                 batch_scrolls = 0;
+                sh_defer = 1;
                 /*
                  * Whatever more is waiting goes into the same piece (up
                  * to 32 KB, so Ctrl+C still gets through a flood): fast
                  * output then jump-scrolls instead of moving the window
                  * once per line.
                  */
+                sh_erased = 0;
+                sh_since = 0;
                 for (bufflen = 0;;) {
                     for (l = 0; l < in; l++)
                         printc(buf[l]);
                     bufflen += in;
-                    if (bufflen >= 32768 ||
-                        (in = read(termfd, buf, sizeof(buf))) <= 0)
+                    if (bufflen >= 32768)
+                        break;
+                    if ((in = read(termfd, buf, sizeof(buf))) <= 0 &&
+                        !more_output())
+                        break;
+                    if (in <= 0 && (in = read(termfd, buf, sizeof(buf))) <= 0)
                         break;
                 }
 #else
@@ -2268,11 +2511,14 @@ term(void)
                 sflush();
 #if SXLINUX
                 batch_scrolls = 0;
-#endif
+                sh_defer = 0;
+                sh_sync();
+#else
                 if (sh_dirty) {         /* scrolled while covered */
                     sh_dirty = 0;
                     sh_expose(0, 0, winw, winh);
                 }
+#endif
                 sb_draw(0);
             }
             break;
