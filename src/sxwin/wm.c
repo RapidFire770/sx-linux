@@ -20,9 +20,14 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "sxwin.h"
 #include "common.h"
+
+/* the Settings file for the drag (sxconf.h has the same name) */
+#define DRAG_FILE	"/etc/sxwin.drag"
 
 #define CXBORDER	3
 #define CYCAPTION	18
@@ -42,8 +47,33 @@ static struct {
 	int edges;		/* SIZE: 1 left, 2 right, 4 top, 8 bottom */
 	int nx, ny, nw, nh;	/* MOVE and SIZE: the outline */
 	int shown;		/* MOVE: the outline is on screen */
+	int full;		/* MOVE: the whole window moves (full_drag) */
 	int box;
 } drag;
+
+/*
+ * A title-bar drag moves an XOR outline and the window jumps there when
+ * the button comes up, as on SX-ELKS. Moving the whole window at every
+ * step looked smeared on the laptop's slow LCD panel. Settings can bring
+ * the full-contents drag back: /etc/sxwin.drag says "full" (read at the
+ * start of each drag, so a change counts at once). SXWIN_FULLDRAG=1 or 0
+ * in the environment wins over the file.
+ */
+static int full_drag(void)
+{
+	const char *e = getenv("SXWIN_FULLDRAG");
+	char buf[8];
+	int fd, n;
+
+	if (e && *e)
+		return *e == '1';
+	fd = open(DRAG_FILE, O_RDONLY);
+	if (fd < 0)
+		return 0;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	return n >= 4 && !memcmp(buf, "full", 4);
+}
 
 static GR_WINDOW_ID next_id = 2;
 static long last_click;
@@ -423,6 +453,7 @@ int wm_button_down(struct win *f, int x, int y, int b)
 		drag.ox = drag.nx = f->x;
 		drag.oy = drag.ny = f->y;
 		drag.shown = 0;
+		drag.full = full_drag();
 		/* no outline yet: a plain click on the title must not flash one */
 		return 1;
 	}
@@ -449,21 +480,6 @@ int wm_button_down(struct win *f, int x, int y, int b)
 	return 1;
 }
 
-/*
- * A title-bar drag moves an XOR outline and the window jumps there when
- * the button comes up, as on SX-ELKS. Moving the whole window at every
- * step looked smeared on the laptop's slow LCD panel. SXWIN_FULLDRAG=1
- * brings the full-contents drag back.
- */
-static int full_drag(void)
-{
-	static int v = -1;
-	if (v < 0) {
-		const char *e = getenv("SXWIN_FULLDRAG");
-		v = e && *e == '1';
-	}
-	return v;
-}
 
 void wm_motion(int x, int y)
 {
@@ -489,7 +505,7 @@ void wm_motion(int x, int y)
 			nx += ((40 - f->w - nx + 7) / 8) * 8;
 		if (nx > SW - 40)
 			nx -= ((nx - (SW - 40) + 7) / 8) * 8;
-		if (full_drag()) {
+		if (drag.full) {
 			if (nx != f->x || ny != f->y)
 				move_win(f, nx, ny);
 		} else if (nx != drag.nx || ny != drag.ny ||

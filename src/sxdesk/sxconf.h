@@ -14,6 +14,12 @@
  *   /bootopts           the mouse (changed by the setmouse script) and the
  *                       time zone (TZ= line, e.g. TZ=EST5; ELKS's libc
  *                       reads only the hours, so no automatic summer time)
+ * On SX-Linux instead of /bootopts:
+ *   /etc/TZ             the time zone (e.g. EST5), read by /etc/profile
+ *   /etc/sxdesk.mouse   both|touchpad|ps2, read by rcS at start-up
+ *   /etc/sxwin.drag     outline|full: what a title-bar drag moves (read
+ *                       by the display server at each drag)
+ * and /etc/sxdesk.nettime says whether rcS starts ntpd.
  *
  * sxdesk puts its process id in the SXDESK_PID environment variable, so
  * programs started from the desktop can tell it to read the files again
@@ -29,6 +35,12 @@
 #define THEME_FILE	"/etc/sxdesk.theme"
 #define NETTIME_FILE	"/etc/sxdesk.nettime"
 #define BOOTOPTS	"/bootopts"
+#ifdef SXLINUX
+#define TZ_FILE		"/etc/TZ"
+#define MOUSE_FILE	"/etc/sxdesk.mouse"
+#define DRAG_FILE	"/etc/sxwin.drag"
+#define NTP_SERVER	"pool.ntp.org"	/* as in rcS */
+#endif
 #ifdef SXLINUX
 #define WALL_DIR	"/usr/share/sxdesk/"
 #else
@@ -130,6 +142,11 @@ static void set_theme_colors(int t)
 /* the TZ= value in /bootopts into buf ("" if there is none) */
 static void load_tz(char *buf, int size)
 {
+#ifdef SXLINUX
+	/* SX-Linux: the first word of /etc/TZ */
+	buf[0] = '\0';
+	load_word(TZ_FILE, buf, size);
+#else
 	static char opts[1024];
 	char *p;
 	int fd = open(BOOTOPTS, O_RDONLY), n, i;
@@ -154,6 +171,7 @@ static void load_tz(char *buf, int size)
 		if (*p)
 			p++;
 	}
+#endif
 }
 
 #endif

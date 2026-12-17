@@ -16,13 +16,24 @@ hostname -F /etc/hostname
 ifconfig lo 127.0.0.1 up
 
 # The touchpad is a serial mouse on COM2: make it a Linux mouse, so it and
-# the PS/2 mouse both arrive through /dev/input/mice.
-inputattach --daemon -ms /dev/ttyS1
+# the PS/2 mouse both arrive through /dev/input/mice. Settings > Mouse can
+# leave out one of them (/etc/sxdesk.mouse: both, touchpad or ps2).
+mouse=$(cat /etc/sxdesk.mouse 2>/dev/null)
+[ "$mouse" != ps2 ] && inputattach --daemon -ms /dev/ttyS1
+if [ "$mouse" = touchpad ]; then
+	for d in /sys/bus/serio/devices/serio*; do
+		case "$(cat $d/description)" in
+		*AUX*) echo -n none > $d/drvctl ;;
+		esac
+	done
+fi
 
-# Network: DHCP in the background, then the clock from the internet.
+# Network: DHCP in the background, then the clock from the internet
+# unless Settings turned that off (/etc/sxdesk.nettime).
 if ifconfig eth0 up 2>/dev/null; then
 	udhcpc -b -S -i eth0 -s /usr/share/udhcpc/default.script > /dev/null 2>&1
-	ntpd -p pool.ntp.org
+	[ "$(cat /etc/sxdesk.nettime 2>/dev/null)" != off ] &&
+		ntpd -p pool.ntp.org
 fi
 # The log lives in RAM (/tmp/messages), so it doesn't wear the card.
 syslogd -O /tmp/messages -s 200 -b 1

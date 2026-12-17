@@ -508,7 +508,14 @@ static void handle(struct client *c, struct sx_hdr *h)
 			w->bordercolor = r->a[0];
 		break;
 	case SX_CLEAR:
-		if (w)
+		/*
+		 * A frame is the server's: clearing it means "draw it again"
+		 * (Settings does that after a new colour scheme), not filling
+		 * it with its background, which would wipe the title bar.
+		 */
+		if (w && w->client)
+			wm_draw(w);
+		else if (w)
 			clear_area(w, r->a[0], r->a[1], r->a[2], r->a[3], r->a[4]);
 		break;
 	case SX_CLOSEWIN:
