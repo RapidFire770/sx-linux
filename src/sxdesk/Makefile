@@ -1,6 +1,7 @@
 # sxdesk: the desktop (taskbar, Start menu, icons, wallpaper), sxmsg,
-# its message box, sxfiles, Files, sxset, Settings, and sxfract, the
-# Fractal demo of the 387. They came from SX-ELKS (src/sxdesk there) and use the
+# its message box, sxfiles, Files, sxset, Settings, sxfract, the
+# Fractal demo of the 387, sxstore, the Store, and
+# sxbackup, Backup. They came from SX-ELKS (src/sxdesk there) and use the
 # Nano-X style library of ../sxwin, which build.sh builds first. build.sh
 # passes CC (musl-gcc), CFLAGS and DESTDIR.
 # icons.h is made by gen_icons.py and the wallpapers by mkwall.py and
@@ -18,7 +19,7 @@ WARN = -Wall -Wno-unused-function -Wno-unused-result -Wno-format-truncation
 LIBS = $(SXWIN)/libnano-X.a
 WALLPAPERS = earth.sxw mountains.sxw logo.sxw
 
-all: sxdesk sxmsg sxfiles sxset sxfract
+all: sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup
 
 sxdesk: sxdesk.c icons.h sxconf.h sxcpu.h sxcat.h sxopl.h sxfield.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxdesk.c $(LIBS)
@@ -35,12 +36,19 @@ sxset: sxset.c sxconf.h sxpaint.h sxopl.h sxradio.h $(LIBS)
 sxfract: sxfract.c $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxfract.c $(LIBS)
 
+sxstore: sxstore.c fileicons.h sxcat.h sxfield.h sxpaint.h sxnet.h sxscroll.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxstore.c $(LIBS)
+
+sxbackup: sxbackup.c sxnet.h sxradio.h sxusb.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxbackup.c $(LIBS)
+
 install: all
 	install -d $(DESTDIR)/usr/bin $(DESTDIR)/usr/share/sxdesk
-	install -m 755 sxdesk sxmsg sxfiles sxset sxfract $(DESTDIR)/usr/bin/
+	install -m 755 sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup $(DESTDIR)/usr/bin/
 	strip $(DESTDIR)/usr/bin/sxdesk $(DESTDIR)/usr/bin/sxmsg \
-		$(DESTDIR)/usr/bin/sxfiles $(DESTDIR)/usr/bin/sxset $(DESTDIR)/usr/bin/sxfract
+		$(DESTDIR)/usr/bin/sxfiles $(DESTDIR)/usr/bin/sxset $(DESTDIR)/usr/bin/sxfract \
+		$(DESTDIR)/usr/bin/sxstore $(DESTDIR)/usr/bin/sxbackup
 	install -m 644 $(WALLPAPERS) $(DESTDIR)/usr/share/sxdesk/
 
 clean:
-	rm -f sxdesk sxmsg sxfiles sxset sxfract
+	rm -f sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup

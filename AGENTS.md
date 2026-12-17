@@ -39,16 +39,20 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
 | `src/sxwin/` | The display server and its library (see "The display server" below): `sxwin` (server: `server.c` requests and clients, `win.c` the window tree and events, `wm.c` the Win95 frames, `pic.c` drawing into pictures, `screen.c` the VGA, `input.c` mouse and keyboard), `libnano-X.a` + `nano-X.h` (`lib.c`, Nano-X names), `proto.h` (the protocol), `common.h` (palette, fonts), `fonts.h` (generated), `sxwtest` (test app and benchmark). Built before the other programs. |
-| `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down), `sxmsg` (message box, used for Help), `sxfract` (Fractal: the 387 against 32-bit fixed point, since gcc makes x87 code of C doubles and libgcc has no soft float for the 386), `sxset` (Settings; on SX-Linux its files are `/etc/TZ`, `/etc/sxdesk.mouse` and `/etc/sxwin.drag` instead of `/bootopts`, see `sxconf.h`) and `sxfiles` (Files; its Trash is `/trash` and `/data/trash`; menu items whose program isn't ported yet, such as the Text Editor, Print, packages and the USB stick, are greyed out with `have_prog()`). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`, `sxradio.h` radio button); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
+| `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down), `sxmsg` (message box, used for Help), `sxfract` (Fractal: the 387 against 32-bit fixed point, since gcc makes x87 code of C doubles and libgcc has no soft float for the 386), `sxstore` (Store; downloads go to `/var/store.tar` on the root, so the System Update needs no `/data`), `sxbackup` (Backup; server only, no USB; leaves out the start-up scripts and version files in `/etc`), `sxset` (Settings; on SX-Linux its files are `/etc/TZ`, `/etc/sxdesk.mouse` and `/etc/sxwin.drag` instead of `/bootopts`, see `sxconf.h`) and `sxfiles` (Files; its Trash is `/trash` and `/data/trash`; menu items whose program isn't ported yet, such as the Text Editor, Print, packages and the USB stick, are greyed out with `have_prog()`). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`, `sxradio.h` radio button, `sxnet.h` HTTP to the store server, `sxscroll.h` scroll bar); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
 | `src/nxterm/` | The Terminal: SX-ELKS's (Microwindows' `nxterm` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0016, 0019, 0022), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX`. The name stays `nxterm` because sxdesk starts it by that name. |
 | `src/nxedit/` | The Text Editor: SX-ELKS's (Microwindows' `nxedit` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0018, 0024, 0025), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX` (16,000 lines, 64 cached lines, Print only when `sxprint` is there). It keeps edited lines in a swap file `/tmp/NX<pid>.SWP`, so `/tmp` (2 MB) limits the size of a file it can open. |
+| `src/sxpkg/` | `sxpkg`, the package installer (from SX-ELKS): Store packages go to `/data/bin`, `/data/lib/<id>`, `/data/apps/<id>.app` (8.3 lower-case names, as on SX-ELKS); a `system=yes` package is the System Update, whose `sys/<path>` files replace `/<path>` (written beside, then renamed; names keep their case on SX-Linux) and whose `sys/boot/LINUX.NEW` becomes `/boot/LINUX` last, after the old kernel is copied to `/boot/LINUX.OLD` (FAT has no links; `boot: old` starts it). Version in `/etc/sxsys.ver`. Plain files only, so new BusyBox links need a written card. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
 | `tools/mkfonts.py` | Writes `src/sxwin/fonts.h` from Microwindows' compiled fonts (`tools/mkfonts.py MICROWINDOWS_SRC > src/sxwin/fonts.h`). The output is kept in git. |
-| `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. |
+| `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. Writes `/etc/sx-version` (git describe) and `/etc/sxsys.ver` (the System Update version: commit time, UTC, `yymmdd.HHMM`). |
+| `tools/mksysupdate.sh` | Run by `build.sh image`: `out/sxsys.tar`, the System Update (every plain file of the staged root except `/etc`, plus `rcS`, `rcK`, `inittab`, `profile`, the kernel as `sys/boot/LINUX.NEW` and `SYSLINUX.CFG`), and `out/sx-linux-store.tar.gz` holding it, which CI uploads to the nightly release. |
+| `tools/store-server.py` | The store server for a PC (from SX-ELKS): serves the Store's packages (`index.txt`), keeps backups (`PUT /backup/NAME.tar`, `backups.txt`), `--github` fetches `sx-linux-store.tar.gz` from the nightly, `--print` prints. Port 8386. |
+| `tools/mkpkg.sh` | Makes a Store package (`app.txt`, `bin/`, `lib/`) for sxpkg. |
 | `tools/flash-card.sh` | Josh's card writer: downloads the nightly (or takes an image), finds removable cards (never a system disk), asks for the card's name, unmounts, writes, reads back with `cmp`, adds FAT32 `/data`, ejects. A plain file as `--device` stands in for a card in tests. |
 | `tools/serial-log.sh` | Shows and saves the laptop's COM1 output (kernel messages, 115200 baud) on a PC with a USB null-modem cable, a time in front of each line. |
 | `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
-| `.github/workflows/build.yml` | CI: builds the image on every push; on `main` publishes `sx-linux.img.gz` and `LINUX` to the `nightly` release. |
+| `.github/workflows/build.yml` | CI: builds the image on every push; on `main` publishes `sx-linux.img.gz`, `LINUX` and `sx-linux-store.tar.gz` (the System Update) to the `nightly` release. |
 | `work/`, `out/` | Build tree and output. Git-ignored. |
 
 ## Building
@@ -318,6 +322,14 @@ Nothing is done until it has been seen working.
      15) between builds rather than how fast the screen looks.
    - QEMU's oldest CPU is a 486, so the 486-instruction emulator never
      runs there. QEMU sends mouse events to the last mouse added.
+   - Store and Backup: run `tools/store-server.py FOLDER` on the host;
+     the guest reaches it as `10.0.2.2:8386` (write that to
+     `/etc/sxstore.conf`). To try a System Update, make one newer than
+     the image's `/etc/sxsys.ver`: `tools/mksysupdate.sh work/rootfs
+     out/LINUX 991231.2359 FOLDER`. sxpkg built on the host with
+     `CFLAGS='-O2 -DSYSROOT=\"/tmp/sysroot\" -DHOSTTEST'` installs into
+     a test folder instead of `/`. Don't run Backup headless on a PC: it
+     walks the PC's own `/etc` and `/root`.
    - Restart steps: `restarttest start 2 now all` at a `boot: text`
      prompt runs four restarts (the QEMU harness's `-no-reboot` must be
      off); the `reboot: before/after` lines are in the serial log.

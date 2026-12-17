@@ -38,6 +38,7 @@ chmod 1777 "$STAGE/tmp"
 chmod 700 "$STAGE/root"
 chmod 600 "$STAGE/etc/shadow"
 echo "${SX_VERSION:-unknown}" > "$STAGE/etc/sx-version"
+echo "${SX_SYSVER:-0}" > "$STAGE/etc/sxsys.ver"	# the Store's System Update
 
 # ext4 features Linux 3.7 can mount (newer mke2fs turns on more).
 FEATURES=^metadata_csum,^metadata_csum_seed,^orphan_file,^64bit,^huge_file
