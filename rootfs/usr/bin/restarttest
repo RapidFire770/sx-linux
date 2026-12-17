@@ -12,51 +12,17 @@
 # a list of the kernel's steps such as "pic" or "ide,pic".
 #
 # Each round restarts once in each way. The first login shell runs
-# "restarttest next" after every boot: it notes whether the last restart
-# worked, waits 15 seconds (any key stops the test),
-# opens the desktop's screen for a moment and restarts the next way.
-# Before each restart it leaves a mark in memory that Linux doesn't use
-# (memmap= in syslinux.cfg). A restart keeps the memory; switching the
-# laptop off and on after a hang loses it, so the next boot counts a
-# hang. (The clock can't tell: the Book386's clock starts again at 2001
-# whenever it is switched off.) The results are in /boot/restlog.txt
-# (readable on a PC: the card's first partition).
+# "restarttest next" after every boot. It asks whether the last restart
+# hung: after a hang you switch the laptop off and on, then press H
+# within 15 seconds. Nothing pressed means the restart was fine. Any
+# other key stops the test. It then opens the desktop's screen for a
+# moment and restarts the next way. (The laptop can't tell by itself:
+# its clock starts again at 2001 whenever it is switched off, and its
+# BIOS clears all memory on a restart too.) The results are in
+# /boot/restlog.txt (readable on a PC: the card's first partition).
 CFG=/boot/resttest.cfg
 LOG=/boot/restlog.txt
 PARAM=/sys/module/reboot/parameters/steps
-MARK=0x00E00000		# reserved by memmap=4K$0xE00000
-MAGIC=0x53585254	# "SXRT"
-
-# mark_ok: the mark is there, so memmap= reserved the page
-mark_ok() {
-	grep -q 'memmap=4K\$0xE00000' /proc/cmdline && [ -c /dev/mem ]
-}
-
-# set_mark N: leave the mark with N (the restart's time) in memory
-set_mark() {
-	mark_ok || return 0
-	devmem $MARK 32 $MAGIC && devmem $((MARK + 4)) 32 "$1"
-}
-
-# get_mark TIME: prints "kept", "lost" or "none" (no memmap= on the
-# kernel line, so no mark)
-get_mark() {
-	mark_ok || { echo none; return; }
-	m=$(devmem $MARK 32)
-	t=$(devmem $((MARK + 4)) 32)
-	devmem $MARK 32 0
-	if [ $((m)) -eq $((MAGIC)) ] && [ $((t)) -eq $(($1)) ]; then
-		echo kept
-	else
-		echo lost
-	fi
-}
-
-# a number for the mark that differs from one restart to the next
-rtc() {
-	cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null || date +%s
-}
-
 steps_of() {
 	case $1 in
 	now) echo none ;;
@@ -86,11 +52,10 @@ finish() {
 	report
 }
 
-# restart_now WAY TIME
+# restart_now WAY
 restart_now() {
 	steps=$(steps_of "$1")
 	echo "$steps" > "$PARAM" || { echo "restarttest: this kernel has no restart steps"; exit 1; }
-	set_mark "$2"
 	echo "Restarting ($1: $steps)..."
 	sync
 	reboot
@@ -105,31 +70,38 @@ start)
 	set -- $ways
 	{
 		echo "# restart test started $(date), $rounds rounds of: $ways"
-		echo "# restart way result mark"
+		echo "# restart way result"
 	} >> "$LOG"
 	echo "ROUNDS=$rounds" > "$CFG"
 	echo "WAYS=\"$ways\"" >> "$CFG"
 	echo "COUNT=1" >> "$CFG"
 	echo "WAY=$1" >> "$CFG"
-	now=$(rtc)
-	echo "TIME=$now" >> "$CFG"
-	restart_now "$1" "$now"
+	restart_now "$1"
 	;;
 next)
 	[ -f "$CFG" ] || exit 0
 	. "$CFG"
-	mark=$(get_mark "$TIME")
-	case $mark in
-	kept) result=ok ;;
-	lost) result=HUNG ;;
-	*) result=unknown ;;
-	esac
-	echo "$COUNT $WAY $result $mark" >> "$LOG"
-	sync
 	set -- $WAYS
 	total=$(( ROUNDS * $# ))
 	echo
-	echo "Restart test: restart $COUNT of $total ($WAY): $result."
+	echo "Restart test: restart $COUNT of $total ($WAY) is done."
+	echo "If it hung and you switched the laptop off and on, press H now."
+	echo "Any other key stops the test. Nothing in 15 seconds: it was fine."
+	result=ok
+	if read -t 15 -n 1 key; then
+		echo
+		case $key in
+		h|H)
+			result=HUNG
+			echo "Noted: restart $COUNT hung." ;;
+		*)
+			echo "$COUNT $WAY $result" >> "$LOG"
+			finish
+			exit 0 ;;
+		esac
+	fi
+	echo "$COUNT $WAY $result" >> "$LOG"
+	sync
 	if [ "$COUNT" -ge "$total" ]; then
 		finish
 		exit 0
@@ -139,24 +111,21 @@ next)
 	i=$(( COUNT % $# + 1 ))
 	eval next=\${$i}
 	echo
-	echo "Next: restart $(( COUNT + 1 )) of $total ($next) in 15 seconds."
-	echo "Press any key to stop the test."
-	if read -t 15 -n 1 key; then
+	echo "Next: restart $(( COUNT + 1 )) of $total ($next) in 10 seconds. Any key stops the test."
+	if read -t 10 -n 1 key; then
 		echo
 		finish
 		exit 0
 	fi
 	# the desktop's screen, as when restarting from the desktop
 	[ -x /usr/bin/sxwin ] && sxwin -p sleep 3 2>/dev/null
-	now=$(rtc)
 	{
 		echo "ROUNDS=$ROUNDS"
 		echo "WAYS=\"$WAYS\""
 		echo "COUNT=$(( COUNT + 1 ))"
 		echo "WAY=$next"
-		echo "TIME=$now"
 	} > "$CFG"
-	restart_now "$next" "$now"
+	restart_now "$next"
 	;;
 stop)
 	[ -f "$CFG" ] && finish || echo "No restart test is running."
