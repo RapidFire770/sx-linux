@@ -36,6 +36,7 @@ typedef int		GR_COORD;
 typedef int		GR_SIZE;
 typedef uint32_t	GR_COLOR;	/* 0xAABBGGRR */
 typedef uint32_t	GR_PIXELVAL;
+typedef GR_COLOR		MWCOLORVAL;	/* Microwindows' name for a colour */
 typedef unsigned short	GR_BITMAP;	/* 16 pixels, leftmost in bit 15 */
 typedef unsigned char	GR_CHAR;
 typedef uint32_t	GR_TEXTFLAGS;
