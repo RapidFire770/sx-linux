@@ -903,11 +903,19 @@ static struct field dlg_f;
 static int dlg_warn;		/* the dialog is the System Update warning */
 
 static const char *const warn_text[] = {
+#ifdef SXLINUX
+	"This update replaces the system's programs, and",
+	"its kernel when that has changed. If the power",
+	"goes off or the laptop stops while it does, the",
+	"card may not start again and must be written",
+	"from a PC, which can wipe your files on it.",
+#else
 	"This update replaces the system's kernel as well",
 	"as its programs. If the power goes off or the",
 	"laptop stops while it does, the card may not",
 	"start again and must be written from a PC,",
 	"which can wipe your files on it.",
+#endif
 	"Copy your files somewhere safe first.",
 };
 #define WARN_LINES	(int)(sizeof(warn_text) / sizeof(warn_text[0]))
