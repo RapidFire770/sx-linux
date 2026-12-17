@@ -9,6 +9,12 @@
  *
  *   msg = usb_mount();    NULL when /usb is the stick, else why not
  *   msg = usb_eject();    NULL when it can be pulled out
+ *
+ * SX-Linux (#ifdef SXLINUX): the driver is patches/linux/0005. /dev/usba
+ * is only there when the kernel found the chip (usb_present()). Opening
+ * it starts the stick and reads its partitions, which makes
+ * /dev/usba1.. appear, so usb_mount() holds it open while it tries them.
+ * The file systems are mounted as vfat.
  */
 #ifndef SXUSB_H
 #define SXUSB_H
@@ -16,17 +22,30 @@
 #include <errno.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#ifdef __ia16__
+#if defined(__ia16__) || (defined(SXLINUX) && defined(__i386__))
 #include <sys/mount.h>
 #else			/* host preview: no stick */
 #define FST_MSDOS	2
+#ifdef SXLINUX
+static int mount(const char *d, const char *m, const char *t, unsigned long f,
+		 const void *o)
+{
+	(void)d; (void)m; (void)t; (void)f; (void)o;
+	errno = ENODEV;
+	return -1;
+}
+#else
 static int mount(const char *d, const char *m, int t, int f)
 {
 	(void)d; (void)m; (void)t; (void)f;
 	errno = ENODEV;
 	return -1;
 }
+#endif
 static int umount(const char *m) { (void)m; return 0; }
+#endif
+#ifdef SXLINUX
+#include <fcntl.h>
 #endif
 
 #define USB_DIR		"/usb"
@@ -37,6 +56,14 @@ static const char *const usb_dev[] = {
 	"/dev/usba",		/* a stick with no partition table */
 	NULL
 };
+
+#ifdef SXLINUX
+/* is there a USB chip (the kernel made /dev/usba for it) */
+static int usb_present(void)
+{
+	return access("/dev/usba", F_OK) == 0;
+}
+#endif
 
 /* is the stick mounted on /usb (a different device from the root) */
 static int usb_mounted(void)
@@ -66,6 +93,34 @@ static void usb_nodes(void)
 		}
 }
 
+#ifdef SXLINUX
+static const char *usb_mount(void)
+{
+	int i, fd;
+
+	if (usb_mounted())
+		return NULL;
+	mkdir(USB_DIR, 0755);
+	fd = open("/dev/usba", O_RDONLY);	/* starts the stick */
+	if (fd < 0) {
+		switch (errno) {
+		case ENOMEDIUM:
+			return "No USB stick found. Plug one in and try again.";
+		case EIO:
+			return "The USB stick doesn't answer. Take it out, put it back in and try again.";
+		}
+		return "There is no USB chip (or no USB driver) on this computer.";
+	}
+	for (i = 0; usb_dev[i]; i++)
+		if (mount(usb_dev[i], USB_DIR, "vfat", 0, NULL) == 0) {
+			close(fd);
+			return NULL;
+		}
+		/* no such partition, or not FAT: try the next */
+	close(fd);
+	return "The USB stick has no FAT or FAT32 part that this computer can read.";
+}
+#else
 static const char *usb_mount(void)
 {
 	int i;
@@ -89,6 +144,7 @@ static const char *usb_mount(void)
 	}
 	return "The USB stick has no FAT or FAT32 part that this computer can read.";
 }
+#endif
 
 static const char *usb_eject(void)
 {

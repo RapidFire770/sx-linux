@@ -27,3 +27,7 @@ CONFIG_EARLY_PRINTK=y
 CONFIG_DEBUG_KERNEL=y
 CONFIG_BOOT_PRINTK_DELAY=y
 CONFIG_PRINTK_TIME=y
+# The CH375B USB chip at 0x260 (patches/linux/0005): /dev/usba, usba1..
+# Sticks have a GPT more often than an MBR.
+CONFIG_BLK_DEV_CH375=y
+CONFIG_EFI_PARTITION=y

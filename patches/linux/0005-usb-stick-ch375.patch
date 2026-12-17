@@ -1,0 +1,475 @@
+SX-Linux: a driver for the Book386's CH375B USB chip, so a USB stick can
+be mounted (/dev/usba, /dev/usba1..)
+
+The CH375B sits at port 0x260 (data 0x260, commands 0x261; bit 7 of
+0x261 is its INT# line, polled; no IRQ). It does USB mass storage by
+itself: a sector moves in 64-byte pieces with DISK_READ / DISK_WRITE.
+ch375.c is SX-ELKS's driver (its patches/elks/0020) as a Linux block
+driver: a make_request function does each bio at once, like PIO, with
+the chip's start-up order and one sector per command as on SX-ELKS,
+where they worked on the laptop.
+
+/dev/usba is made only when the chip answers CHECK_EXIST at boot.
+Nothing touches the stick at boot. The first open (when nothing has
+it open) starts the stick, sets the size and has the kernel's partition
+code read the GPT or MBR, so /dev/usba1.. appear then; a stick can be
+swapped while unmounted. No stick: ENOMEDIUM. A reboot notifier resets
+the chip (RESET_ALL) at restart and power off once a stick was used, so
+the BIOS finds it as after power on. sxskip=usb keeps it from starting.
+CONFIG_BLK_DEV_CH375 and CONFIG_EFI_PARTITION are set in
+config/kernel.fragment.
+
+diff --git a/drivers/block/Kconfig b/drivers/block/Kconfig
+index 824e09c4..10eb0ece 100644
+--- a/drivers/block/Kconfig
++++ b/drivers/block/Kconfig
+@@ -354,6 +354,14 @@ config BLK_DEV_SX8
+ 
+ 	  Use devices /dev/sx8/$N and /dev/sx8/$Np$M.
+ 
++config BLK_DEV_CH375
++	tristate "CH375B USB stick (Book386)"
++	depends on ISA
++	help
++	  The CH375B USB host chip at port 0x260 on the Book386 laptop, which
++	  does USB mass storage by itself. /dev/usba is the stick and
++	  /dev/usba1.. its partitions.
++
+ config BLK_DEV_RAM
+ 	tristate "RAM block device support"
+ 	---help---
+diff --git a/drivers/block/Makefile b/drivers/block/Makefile
+index 17e82df3..f8622ab1 100644
+--- a/drivers/block/Makefile
++++ b/drivers/block/Makefile
+@@ -14,6 +14,7 @@ obj-$(CONFIG_PS3_VRAM)		+= ps3vram.o
+ obj-$(CONFIG_ATARI_FLOPPY)	+= ataflop.o
+ obj-$(CONFIG_AMIGA_Z2RAM)	+= z2ram.o
+ obj-$(CONFIG_BLK_DEV_RAM)	+= brd.o
++obj-$(CONFIG_BLK_DEV_CH375)	+= ch375.o
+ obj-$(CONFIG_BLK_DEV_LOOP)	+= loop.o
+ obj-$(CONFIG_BLK_DEV_XD)	+= xd.o
+ obj-$(CONFIG_BLK_CPQ_DA)	+= cpqarray.o
+diff --git a/drivers/block/ch375.c b/drivers/block/ch375.c
+new file mode 100644
+index 00000000..b43586c5
+--- /dev/null
++++ b/drivers/block/ch375.c
+@@ -0,0 +1,417 @@
++/*
++ * SX-Linux: USB stick driver for the CH375B USB host chip.
++ *
++ * The Book386 has a CH375B at port 0x260: data at 0x260, commands at
++ * 0x261, and bit 7 of 0x261 is the chip's INT# line (0 = it has news,
++ * read it with GET_STATUS). The chip speaks USB mass storage by itself:
++ * a sector is read with DISK_READ and comes in 64-byte pieces. There is
++ * no IRQ, so everything is polled, as SX-ELKS's driver and the laptop's
++ * DOS driver (XTUSB.SYS @260) do.
++ *
++ * /dev/usba is the whole stick and /dev/usba1.. its partitions, which
++ * the kernel's own partition code finds (GPT or MBR; a stick with no
++ * table at all is used as /dev/usba). Nothing touches the stick at boot.
++ * The chip and the stick are set up again on every open when nothing
++ * else has the stick open, and the partitions are read again then (so
++ * /dev/usba1.. appear after the first open of /dev/usba), so a stick can
++ * be swapped while it is not mounted. Opening with no stick in fails
++ * with ENOMEDIUM.
++ *
++ * The start-up order is SX-ELKS's (from WCH's examples, tried on the
++ * laptop with usbinfo): host mode, wait for CONNECT, reset the bus (mode
++ * 7, then 6), wait, DISK_INIT (a few tries), DISK_SIZE. One sector per
++ * command, as there; it worked on the laptop.
++ *
++ * At a restart or power off the chip is reset, if a stick was used, so
++ * the BIOS finds it as it does after power on: on the laptop the BIOS
++ * has hung on restarts after Linux, and chips left as Linux set them up
++ * are suspects.
++ *
++ * sxskip=usb (patch 0003) keeps the driver from starting.
++ */
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/fs.h>
++#include <linux/genhd.h>
++#include <linux/blkdev.h>
++#include <linux/bio.h>
++#include <linux/highmem.h>
++#include <linux/mutex.h>
++#include <linux/delay.h>
++#include <linux/jiffies.h>
++#include <linux/ioport.h>
++#include <linux/string.h>
++#include <linux/sched.h>
++#include <linux/notifier.h>
++#include <linux/reboot.h>
++#include <asm/io.h>
++
++#define CH_PORT		0x260
++#define CH_DATA		CH_PORT
++#define CH_CMD		(CH_PORT + 1)
++#define NUM_MINORS	8		/* usba, usba1..usba7 */
++
++/* commands */
++#define CMD_RESET_ALL	0x05
++#define CMD_CHECK_EXIST	0x06
++#define CMD_SET_USB_MODE 0x15
++#define CMD_GET_STATUS	0x22
++#define CMD_RD_USB_DATA	0x28
++#define CMD_WR_USB_DATA7 0x2b
++#define CMD_DISK_INIT	0x51
++#define CMD_DISK_SIZE	0x53
++#define CMD_DISK_READ	0x54
++#define CMD_DISK_RD_GO	0x55
++#define CMD_DISK_WRITE	0x56
++#define CMD_DISK_WR_GO	0x57
++
++/* answers */
++#define CMD_RET_SUCCESS	0x51
++#define USB_INT_SUCCESS	0x14
++#define USB_INT_CONNECT	0x15
++#define USB_INT_DISCONNECT 0x16
++#define USB_INT_DISK_READ 0x1d
++#define USB_INT_DISK_WRITE 0x1e
++
++static int ch_major;
++static struct gendisk *ch_disk;
++static struct request_queue *ch_queue;
++static DEFINE_MUTEX(ch_lock);		/* the chip: one command at a time */
++static int ch_users;			/* opens of the stick */
++static sector_t nsect;			/* sectors on the stick, 0 = not ready */
++static int ch_used;			/* a stick was started since boot */
++static unsigned char secbuf[512];
++
++static void cmd(unsigned char c)
++{
++	outb(c, CH_CMD);
++	udelay(10);
++}
++
++static void wr(unsigned char v)
++{
++	outb(v, CH_DATA);
++	udelay(2);
++}
++
++static unsigned char rd(void)
++{
++	unsigned char v = inb(CH_DATA);
++
++	udelay(2);
++	return v;
++}
++
++/*
++ * Wait for INT#, then return its status; -1 after ms milliseconds. A
++ * sector moves in 8 pieces, each a wait of microseconds, so the first
++ * 2 ms are polled without sleeping; longer waits (the stick starting)
++ * sleep between looks.
++ */
++static int wait_int(unsigned int ms)
++{
++	unsigned long end = jiffies + msecs_to_jiffies(ms) + 1;
++	int n = 0;
++
++	for (;;) {
++		if (!(inb(CH_CMD) & 0x80)) {
++			cmd(CMD_GET_STATUS);
++			return rd();
++		}
++		if (time_after(jiffies, end))
++			return -1;
++		if (++n < 2000)
++			udelay(1);
++		else
++			msleep(1);
++	}
++}
++
++/* throw away statuses left from before */
++static void drain(void)
++{
++	int k;
++
++	for (k = 0; k < 8 && !(inb(CH_CMD) & 0x80); k++) {
++		cmd(CMD_GET_STATUS);
++		rd();
++	}
++}
++
++static int set_mode(int mode)
++{
++	cmd(CMD_SET_USB_MODE);
++	wr(mode);
++	udelay(50);
++	return rd();
++}
++
++static int chip_there(void)
++{
++	cmd(CMD_CHECK_EXIST);
++	wr(0x5a);
++	return rd() == 0xa5;
++}
++
++static u32 get_be32(const unsigned char *p)
++{
++	return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3];
++}
++
++/* start the stick and learn its size; 0 = ready */
++static int ch_start(void)
++{
++	int st = -1, tries, i, n;
++	unsigned char b[8];
++
++	nsect = 0;
++	if (!chip_there())
++		return -ENODEV;
++	ch_used = 1;
++	drain();
++	if (set_mode(6) != CMD_RET_SUCCESS)
++		return -EIO;
++	st = wait_int(1000);
++	if (st == USB_INT_DISCONNECT)
++		return -ENOMEDIUM;
++	set_mode(7);			/* reset the USB bus */
++	msleep(20);
++	set_mode(6);
++	wait_int(1000);
++	msleep(300);
++	for (tries = 0; tries < 5; tries++) {
++		drain();
++		cmd(CMD_DISK_INIT);
++		st = wait_int(5000);
++		if (st == USB_INT_SUCCESS || st == USB_INT_DISCONNECT)
++			break;
++		msleep(300);
++	}
++	if (st != USB_INT_SUCCESS) {
++		if (st == USB_INT_DISCONNECT)
++			return -ENOMEDIUM;
++		printk(KERN_INFO "usb: the stick didn't start (%x)\n", st);
++		return -EIO;
++	}
++	cmd(CMD_DISK_SIZE);
++	if (wait_int(3000) != USB_INT_SUCCESS)
++		return -EIO;
++	cmd(CMD_RD_USB_DATA);
++	n = rd();
++	for (i = 0; i < n; i++) {
++		unsigned char c = rd();
++
++		if (i < 8)
++			b[i] = c;
++	}
++	if (n < 8 || get_be32(b + 4) != 512) {
++		printk(KERN_INFO "usb: the stick's sectors aren't 512 bytes\n");
++		return -EIO;
++	}
++	nsect = (sector_t)get_be32(b) + 1;	/* the last LBA, plus one */
++	printk(KERN_INFO "usb: %lu KB stick\n", (unsigned long)(nsect / 2));
++	return 0;
++}
++
++/* send DISK_READ / DISK_WRITE for one sector */
++static void rw_cmd(unsigned char c, u32 lba)
++{
++	cmd(c);
++	wr(lba);
++	wr(lba >> 8);
++	wr(lba >> 16);
++	wr(lba >> 24);
++	wr(1);
++}
++
++/* read sector lba into secbuf; 0 = ok */
++static int ch_read(u32 lba)
++{
++	int st, n, i, got = 0;
++
++	rw_cmd(CMD_DISK_READ, lba);
++	for (;;) {
++		st = wait_int(3000);
++		if (st == USB_INT_SUCCESS)
++			return got == 512 ? 0 : -EIO;
++		if (st != USB_INT_DISK_READ)
++			return -EIO;
++		cmd(CMD_RD_USB_DATA);
++		n = rd();
++		for (i = 0; i < n; i++) {
++			unsigned char c = rd();
++
++			if (got < 512)
++				secbuf[got++] = c;
++		}
++		cmd(CMD_DISK_RD_GO);
++	}
++}
++
++/* write secbuf to sector lba; 0 = ok */
++static int ch_write(u32 lba)
++{
++	int st, i, put = 0;
++
++	rw_cmd(CMD_DISK_WRITE, lba);
++	for (;;) {
++		st = wait_int(3000);
++		if (st == USB_INT_SUCCESS)
++			return put == 512 ? 0 : -EIO;
++		if (st != USB_INT_DISK_WRITE || put >= 512)
++			return -EIO;
++		cmd(CMD_WR_USB_DATA7);
++		wr(64);
++		for (i = 0; i < 64; i++)
++			wr(secbuf[put++]);
++		cmd(CMD_DISK_WR_GO);
++	}
++}
++
++/*
++ * Every bio is done at once, in the caller's time, like a PIO disk: the
++ * CPU moves each byte anyway, and there is no IRQ to wait for.
++ */
++static void ch_make_request(struct request_queue *q, struct bio *bio)
++{
++	struct bio_vec *bvec;
++	sector_t sector = bio->bi_sector;
++	int write = bio_data_dir(bio) == WRITE;
++	int i, err = 0;
++	unsigned int off;
++	char *p;
++
++	mutex_lock(&ch_lock);
++	if (!nsect || sector + (bio->bi_size >> 9) > nsect)
++		err = -EIO;
++	bio_for_each_segment(bvec, bio, i) {
++		if (err)
++			break;
++		p = kmap(bvec->bv_page) + bvec->bv_offset;
++		for (off = 0; off + 512 <= bvec->bv_len; off += 512, sector++) {
++			if (write) {
++				memcpy(secbuf, p + off, 512);
++				err = ch_write(sector);
++			} else {
++				err = ch_read(sector);
++				if (!err)
++					memcpy(p + off, secbuf, 512);
++			}
++			if (err) {
++				printk(KERN_INFO "usb: %s of sector %lu failed\n",
++				       write ? "write" : "read",
++				       (unsigned long)sector);
++				break;
++			}
++		}
++		kunmap(bvec->bv_page);
++		cond_resched();
++	}
++	mutex_unlock(&ch_lock);
++	bio_endio(bio, err);
++}
++
++static int ch_open(struct block_device *bdev, fmode_t mode)
++{
++	int err = 0;
++
++	mutex_lock(&ch_lock);
++	if (ch_users == 0) {		/* (re)start: it may be another stick */
++		err = ch_start();
++		set_capacity(ch_disk, nsect);
++		if (!err)
++			bdev->bd_invalidated = 1;	/* read the partitions */
++	}
++	if (!err)
++		ch_users++;
++	mutex_unlock(&ch_lock);
++	return err;
++}
++
++static int ch_release(struct gendisk *disk, fmode_t mode)
++{
++	mutex_lock(&ch_lock);
++	if (ch_users > 0)
++		ch_users--;
++	mutex_unlock(&ch_lock);
++	return 0;
++}
++
++/* the chip back as it is at power on, for the BIOS */
++static int ch_reboot(struct notifier_block *nb, unsigned long what, void *p)
++{
++	if (ch_used && mutex_trylock(&ch_lock)) {
++		cmd(CMD_RESET_ALL);
++		mdelay(50);		/* the data sheet's 40 ms, and some */
++		mutex_unlock(&ch_lock);
++	}
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block ch_reboot_nb = {
++	.notifier_call = ch_reboot,
++};
++
++static const struct block_device_operations ch_fops = {
++	.owner		= THIS_MODULE,
++	.open		= ch_open,
++	.release	= ch_release,
++};
++
++static int __init ch375_init(void)
++{
++	if (sx_skipped("usb"))
++		return -ENODEV;
++	if (!request_region(CH_PORT, 2, "ch375"))
++		return -EBUSY;
++	if (!chip_there()) {
++		release_region(CH_PORT, 2);
++		return -ENODEV;
++	}
++	printk(KERN_INFO "usb: CH375 USB chip at 0x%x\n", CH_PORT);
++	ch_major = register_blkdev(0, "usb");
++	if (ch_major <= 0)
++		goto out_region;
++	ch_queue = blk_alloc_queue(GFP_KERNEL);
++	if (!ch_queue)
++		goto out_major;
++	blk_queue_make_request(ch_queue, ch_make_request);
++	blk_queue_logical_block_size(ch_queue, 512);
++	ch_disk = alloc_disk(NUM_MINORS);
++	if (!ch_disk)
++		goto out_queue;
++	ch_disk->major = ch_major;
++	ch_disk->first_minor = 0;
++	ch_disk->fops = &ch_fops;
++	ch_disk->queue = ch_queue;
++	ch_disk->flags |= GENHD_FL_REMOVABLE;
++	strcpy(ch_disk->disk_name, "usba");
++	set_capacity(ch_disk, 0);
++	add_disk(ch_disk);
++	register_reboot_notifier(&ch_reboot_nb);
++	return 0;
++
++out_queue:
++	blk_cleanup_queue(ch_queue);
++out_major:
++	unregister_blkdev(ch_major, "usb");
++out_region:
++	release_region(CH_PORT, 2);
++	return -ENOMEM;
++}
++
++static void __exit ch375_exit(void)
++{
++	unregister_reboot_notifier(&ch_reboot_nb);
++	del_gendisk(ch_disk);
++	put_disk(ch_disk);
++	blk_cleanup_queue(ch_queue);
++	unregister_blkdev(ch_major, "usb");
++	release_region(CH_PORT, 2);
++}
++
++module_init(ch375_init);
++module_exit(ch375_exit);
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("CH375B USB stick (Book386)");
