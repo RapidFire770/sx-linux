@@ -39,7 +39,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
 | `src/sxwin/` | The display server and its library (see "The display server" below): `sxwin` (server: `server.c` requests and clients, `win.c` the window tree and events, `wm.c` the Win95 frames, `pic.c` drawing into pictures, `screen.c` the VGA, `input.c` mouse and keyboard), `libnano-X.a` + `nano-X.h` (`lib.c`, Nano-X names), `proto.h` (the protocol), `common.h` (palette, fonts), `fonts.h` (generated), `sxwtest` (test app and benchmark). Built before the other programs. |
-| `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down), `sxmsg` (message box, used for Help) and `sxfiles` (Files; its Trash is `/trash` and `/data/trash`; menu items whose program isn't ported yet, such as the Text Editor, Print, packages and the USB stick, are greyed out with `have_prog()`). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
+| `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down), `sxmsg` (message box, used for Help), `sxset` (Settings; on SX-Linux its files are `/etc/TZ`, `/etc/sxdesk.mouse` and `/etc/sxwin.drag` instead of `/bootopts`, see `sxconf.h`) and `sxfiles` (Files; its Trash is `/trash` and `/data/trash`; menu items whose program isn't ported yet, such as the Text Editor, Print, packages and the USB stick, are greyed out with `have_prog()`). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`, `sxradio.h` radio button); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
 | `src/nxterm/` | The Terminal: SX-ELKS's (Microwindows' `nxterm` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0016, 0019, 0022), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX`. The name stays `nxterm` because sxdesk starts it by that name. |
 | `src/nxedit/` | The Text Editor: SX-ELKS's (Microwindows' `nxedit` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0018, 0024, 0025), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX` (16,000 lines, 64 cached lines, Print only when `sxprint` is there). It keeps edited lines in a swap file `/tmp/NX<pid>.SWP`, so `/tmp` (2 MB) limits the size of a file it can open. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
@@ -108,7 +108,10 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   on `/dev` by the kernel; there is no initramfs.
 - BusyBox init runs `rcS`: `/proc`, `/sys`, devpts, tmpfs on `/tmp`
   (2 MB) and `/run`, `mount -a` (`/boot`), `/data` if present,
-  `inputattach` for the touchpad, `udhcpc -b`, `ntpd`, `syslogd` (to
+  `inputattach` for the touchpad (not when `/etc/sxdesk.mouse` says
+  `ps2`; `touchpad` unbinds the i8042 AUX port through its serio
+  `drvctl`), `udhcpc -b`, `ntpd` (not when `/etc/sxdesk.nettime` says
+  `off`), `syslogd` (to
   `/tmp/messages`, so the card isn't written), `telnetd -l /bin/login`,
   FTP through `tcpsvd`, `dropbear -R -B`.
 - Root logs in on tty1 with no password (Josh's choice, as on SX-ELKS);
@@ -122,7 +125,9 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
 - Shut Down in the desktop runs `poweroff` / `reboot`; init's TERM ends
   sxwin, which puts the text console back before `rcK` prints.
 - The clock is UTC. `/etc/TZ` (a POSIX TZ string, read by `profile`) sets
-  the local time for the shell and the desktop.
+  the local time for the shell and the desktop. Settings writes it (e.g.
+  `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
+  zone changes; SX-ELKS moved UTC instead, to keep the clock face.
 - `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
   The kernel restarts with `reboot=bios,warm`: back into the BIOS like
   DOS's Ctrl+Alt+Del. Every hard reset tried so far (keyboard controller,
@@ -184,8 +189,13 @@ SX-ELKS programs port with small changes; the server underneath is new.
   and the window jumps there on release, as on SX-ELKS. Moving the whole
   window at every step smeared on the laptop's LCD panel (its pixels
   change slowly), which Josh found hard to look at (2026-12-16).
-  `SXWIN_FULLDRAG=1` in sxwin's environment brings the live drag back;
-  `sxwtest bench` measures live moves either way.
+  Settings > Mouse brings the live drag back: it writes `full` (or
+  `outline`) to `/etc/sxwin.drag`, which sxwin reads at the start of each
+  drag. `SXWIN_FULLDRAG=1` (or `0`) in sxwin's environment wins over the
+  file; `sxwtest bench` measures live moves either way.
+- `GrClearArea` on a frame redraws the frame (`wm_draw`) instead of
+  filling it: Settings does that to every window after a new colour
+  scheme (`GrSetSysColor`), as Nano-X's window manager did.
 - Clients choose their own window ids (`(slot+1) << 20` upwards, from the
   HELLO reply); the server's frames start at 2. GCs and fonts live in the
   client, and each drawing request carries its colours and font, so

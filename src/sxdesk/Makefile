@@ -1,5 +1,5 @@
 # sxdesk: the desktop (taskbar, Start menu, icons, wallpaper), sxmsg,
-# its message box, and sxfiles, Files. They came from SX-ELKS (src/sxdesk there) and use the
+# its message box, sxfiles, Files, and sxset, Settings. They came from SX-ELKS (src/sxdesk there) and use the
 # Nano-X style library of ../sxwin, which build.sh builds first. build.sh
 # passes CC (musl-gcc), CFLAGS and DESTDIR.
 # icons.h is made by gen_icons.py and the wallpapers by mkwall.py and
@@ -17,7 +17,7 @@ WARN = -Wall -Wno-unused-function -Wno-unused-result -Wno-format-truncation
 LIBS = $(SXWIN)/libnano-X.a
 WALLPAPERS = earth.sxw mountains.sxw logo.sxw
 
-all: sxdesk sxmsg sxfiles
+all: sxdesk sxmsg sxfiles sxset
 
 sxdesk: sxdesk.c icons.h sxconf.h sxcpu.h sxcat.h sxopl.h sxfield.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxdesk.c $(LIBS)
@@ -28,12 +28,15 @@ sxmsg: sxmsg.c $(LIBS)
 sxfiles: sxfiles.c fileicons.h sxfield.h sxpaint.h sxopl.h sxusb.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxfiles.c $(LIBS)
 
+sxset: sxset.c sxconf.h sxpaint.h sxopl.h sxradio.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxset.c $(LIBS)
+
 install: all
 	install -d $(DESTDIR)/usr/bin $(DESTDIR)/usr/share/sxdesk
-	install -m 755 sxdesk sxmsg sxfiles $(DESTDIR)/usr/bin/
+	install -m 755 sxdesk sxmsg sxfiles sxset $(DESTDIR)/usr/bin/
 	strip $(DESTDIR)/usr/bin/sxdesk $(DESTDIR)/usr/bin/sxmsg \
-		$(DESTDIR)/usr/bin/sxfiles
+		$(DESTDIR)/usr/bin/sxfiles $(DESTDIR)/usr/bin/sxset
 	install -m 644 $(WALLPAPERS) $(DESTDIR)/usr/share/sxdesk/
 
 clean:
-	rm -f sxdesk sxmsg sxfiles
+	rm -f sxdesk sxmsg sxfiles sxset

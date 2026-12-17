@@ -63,9 +63,18 @@ moved over to SX-Linux's own display server, `sxwin`:
   selecting with the mouse, the scroll bars and the wheel, and long lines
   that scroll sideways. Files of up to 16,000 lines. It shares its
   clipboard with the Terminal. Print waits for printing to come over.
+- Settings (Start > Settings, or right-click the desktop > Properties):
+  the wallpaper and desktop colour, desktop sounds, the colour scheme of
+  title bars, the Terminal's colours, the mouse, and the date, time and
+  time zone. On the Mouse page, "Dragging a window by its title bar
+  shows" picks an outline (the default, quicker) or the whole window. "Use
+  for pointing" can leave out the touchpad or the PS/2 mouse from the next
+  restart. On the Date & Time page, "Set the clock from the internet"
+  keeps the clock right while the network is up, and Set now asks once.
+  Left and Right change the page, Up and Down the choice, Enter is OK.
 
-The other programs (Settings, ...) come over from SX-ELKS next; each gets
-its Start menu entry and desktop icon when it arrives.
+The other programs (Store, Backup, ...) come over from SX-ELKS next; each
+gets its Start menu entry and desktop icon when it arrives.
 
 While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
 ssh or telnet from a PC, or leave the desktop first.

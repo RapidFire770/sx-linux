@@ -1,0 +1,2131 @@
+/*
+ * sxset - the SX-ELKS and SX-Linux Settings program.
+ *
+ * One window with four pages (tabs):
+ *   Desktop    wallpaper and desktop colour, with a small picture of
+ *              the screen
+ *   Colors     colour scheme of title bars and highlights, with a preview
+ *   Terminal   the colours new Terminal windows use
+ *   Mouse      touchpad, PS/2 mouse or both (from the next restart);
+ *              on SX-Linux also what a window drag shows (outline or the
+ *              whole window, /etc/sxwin.drag)
+ *   Date & Time  date, time, time zone, and setting the clock from the
+ *              internet (nettime on SX-ELKS, ntpd on SX-Linux) at start
+ *              or now
+ *
+ * OK saves and closes, Apply saves and stays open, Cancel closes without
+ * saving. The settings are files described in sxconf.h. After saving,
+ * sxset tells the desktop (sxdesk) to read them again, and repaints the
+ * window frames when the colour scheme changed.
+ *
+ *   sxset [desktop|colors|terminal|mouse|datetime]   opens at that page
+ *
+ * Keys: Left/Right change page, Up/Down change the choice on the page,
+ * Enter is OK, Esc is Cancel. On the Date & Time page the month and the
+ * time zone are drop-down lists, the other numbers can be typed (click
+ * one, or Tab), and an arrow held down repeats.
+ *
+ * SX-Linux differences are under #ifdef SXLINUX: the files of sxconf.h
+ * take the place of /bootopts, the clock stays in UTC when the zone
+ * changes (ntpd keeps it right), and a test run under a headless sxwin
+ * never sets the PC's clock.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <dirent.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <sys/time.h>
+#include <time.h>
+#include "nano-X.h"
+#include "sxconf.h"
+#include "sxpaint.h"
+#include "sxopl.h"
+#include "sxradio.h"
+
+#ifndef BINDIR
+#ifdef SXLINUX
+#define BINDIR		"/usr/bin/"
+#else
+#define BINDIR		"/bin/"
+#endif
+#endif
+
+#define C_BLACK		GR_RGB(0, 0, 0)
+#define C_DKGRAY	GR_RGB(128, 128, 128)
+#define C_FACE		GR_RGB(192, 192, 192)
+#define C_WHITE		GR_RGB(255, 255, 255)
+
+#define WIN_W		380
+#define WIN_H		300
+#define TAB_Y		6
+#define TAB_H		20
+#define PANEL_X		6
+#define PANEL_Y		(TAB_Y + TAB_H)
+#define PANEL_W		(WIN_W - 12)
+#define PANEL_H		232
+#define BTN_Y		(PANEL_Y + PANEL_H + 8)
+#define BTN_W		75
+#define BTN_H		23
+#define ROW_H		14		/* list box line */
+
+/* Desktop page: the screen picture, 1/5 size */
+#define MON_SX		126
+#define MON_SY		40
+#define MON_SW		128
+#define MON_SH		96
+#define WALL_LX		16		/* wallpaper list */
+#define WALL_LY		176
+#define WALL_LW		150
+#define SW_X		196		/* colour swatches */
+#define SW_Y		176
+#define SW_PITCH	20
+#define AUTO_Y		222		/* "wallpaper's colour" check box */
+#define SND_Y		240		/* "play sounds" check box */
+
+/* Colors page */
+#define TH_Y		160		/* scheme radio buttons */
+#define TH_ROW		20
+#define TH_COL2		196
+
+enum { P_DESKTOP, P_COLORS, P_TERMINAL, P_MOUSE, P_DATETIME, NPAGES };
+static const char *const page_names[NPAGES] = {
+	"desktop", "colors", "terminal", "mouse", "datetime" };
+static const char *const tab_labels[NPAGES] = {
+	"Desktop", "Colors", "Terminal", "Mouse", "Date & Time" };
+
+/*
+ * Time zones. TZ in /bootopts is "<name><hours west>", e.g. EST5, CET-1.
+ * ELKS's libc reads only the hours, so summer time is a check box that
+ * picks the zone's summer name and one hour less, e.g. EDT4.
+ */
+struct zone {
+	const char *std, *dst;		/* TZ names */
+	signed char east;		/* hours east of UTC */
+	const char *label;
+};
+static const struct zone zones[] = {
+	{ "HST",  "HDT",  -10, "Hawaii" },
+	{ "AKST", "AKDT",  -9, "Alaska" },
+	{ "PST",  "PDT",   -8, "Pacific (Vancouver, Los Angeles)" },
+	{ "MST",  "MDT",   -7, "Mountain (Calgary, Denver)" },
+	{ "CST",  "CDT",   -6, "Central (Winnipeg, Chicago)" },
+	{ "EST",  "EDT",   -5, "Eastern (Toronto, New York)" },
+	{ "AST",  "ADT",   -4, "Atlantic (Halifax)" },
+	{ "BRT",  "BRST",  -3, "Buenos Aires, Sao Paulo" },
+	{ "UTC",  "BST",    0, "UTC, London" },
+	{ "CET",  "CEST",   1, "Central Europe (Paris, Berlin)" },
+	{ "EET",  "EEST",   2, "Eastern Europe (Athens, Kyiv)" },
+	{ "MSK",  "MSD",    3, "Moscow, Istanbul" },
+	{ "GST",  "GDT",    4, "Dubai" },
+	{ "PKT",  "PKST",   5, "Pakistan" },
+	{ "ICT",  "ICST",   7, "Bangkok, Jakarta" },
+	{ "AWST", "AWDT",   8, "China, Singapore, Perth" },
+	{ "JST",  "JDT",    9, "Japan, Korea" },
+	{ "AEST", "AEDT",  10, "Sydney, Melbourne" },
+	{ "NZST", "NZDT",  12, "New Zealand" },
+};
+#define NZONES		((int)(sizeof(zones) / sizeof(zones[0])))
+#define ZONE_UTC	8
+
+static const char *const mon_names[12] = {
+	"January", "February", "March", "April", "May", "June", "July",
+	"August", "September", "October", "November", "December" };
+
+static const char *const looks[3] = { "white", "black", "green" };
+static const char *const look_labels[3] = {
+	"Black text on white", "White text on black", "Green text on black" };
+static const GR_COLOR look_fg[3] = { GR_RGB(0, 0, 0), GR_RGB(255, 255, 255), GR_RGB(0, 255, 0) };
+static const GR_COLOR look_bg[3] = { GR_RGB(255, 255, 255), GR_RGB(0, 0, 0), GR_RGB(0, 0, 0) };
+
+static const char *const mice[3] = { "both", "touchpad", "ps2" };
+static const char *const mouse_labels[3] = {
+	"Touchpad and PS/2 mouse", "Touchpad only", "PS/2 mouse only" };
+
+enum { B_OK, B_CANCEL, B_APPLY };
+static const char *const btn_labels[3] = { "OK", "Cancel", "Apply" };
+
+#define MAXWALLS	5
+static char walls[MAXWALLS][12];	/* walls[0] is "none" */
+static int nwalls;
+
+/* the choices on screen, and as last saved */
+struct choice {
+	int wall, color, theme, look, mouse;
+	int zone, dst, net;
+	int sound;		/* desktop sounds (sxopl.h) */
+	int drag;		/* SX-Linux: 1 = a drag moves the whole window */
+};
+static struct choice cur, saved;
+
+/* the date and time on the Date & Time page; they follow the clock
+ * until the user changes one */
+static int dt_year, dt_mon, dt_day, dt_hour, dt_min;
+static int dt_edited;
+static char dt_status[48];
+
+static GR_WINDOW_ID win;
+static GR_GC_ID gc;
+static int page;
+static int btn_down = -1;		/* button held down */
+static int scr_w = 640, scr_h = 480;
+
+/* ---------- drawing helpers ---------- */
+
+static void fill(GR_COLOR col, int x, int y, int w, int h)
+{
+	GrSetGCForeground(gc, col);
+	GrFillRect(win, gc, x, y, w, h);
+}
+
+static void hline(GR_COLOR col, int x0, int x1, int y)
+{
+	GrSetGCForeground(gc, col);
+	GrLine(win, gc, x0, y, x1, y);
+}
+
+static void vline(GR_COLOR col, int x, int y0, int y1)
+{
+	GrSetGCForeground(gc, col);
+	GrLine(win, gc, x, y0, x, y1);
+}
+
+static void box3d(int x, int y, int w, int h, GR_COLOR tl, GR_COLOR br)
+{
+	hline(tl, x, x + w - 2, y);
+	vline(tl, x, y, y + h - 2);
+	hline(br, x, x + w - 1, y + h - 1);
+	vline(br, x + w - 1, y, y + h - 1);
+}
+
+static void raised(int x, int y, int w, int h)
+{
+	box3d(x, y, w, h, C_FACE, C_BLACK);
+	box3d(x + 1, y + 1, w - 2, h - 2, C_WHITE, C_DKGRAY);
+}
+
+static void sunken(int x, int y, int w, int h)
+{
+	box3d(x, y, w, h, C_DKGRAY, C_WHITE);
+	box3d(x + 1, y + 1, w - 2, h - 2, C_BLACK, C_FACE);
+}
+
+static int text_width(const char *s)
+{
+	GR_SIZE w, h, b;
+
+	GrGetGCTextSize(gc, (void *)s, -1, GR_TFASCII, &w, &h, &b);
+	return w;
+}
+
+static void text(GR_COLOR col, int x, int y, const char *s)
+{
+	GrSetGCForeground(gc, col);
+	GrText(win, gc, x, y, (void *)s, -1, GR_TFASCII | GR_TFTOP);
+}
+
+static int in_rect(int x, int y, int rx, int ry, int rw, int rh)
+{
+	return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
+
+/* 12x12 radio button (sxradio.h) */
+static void radio(int x, int y, int on)
+{
+	sx_radio(win, gc, x, y, on);
+}
+
+/* a radio button and its label; returns the row's height */
+static void radio_item(int x, int y, const char *label, int on)
+{
+	radio(x, y + 1, on);
+	text(C_BLACK, x + 18, y, label);
+}
+
+/* 13x13 check box */
+static void checkbox(int x, int y, int on)
+{
+	int k;
+
+	sunken(x, y, 13, 13);
+	fill(C_WHITE, x + 2, y + 2, 9, 9);
+	if (on) {
+		for (k = 0; k < 3; k++)
+			vline(C_BLACK, x + 3 + k, y + 5 + k, y + 7 + k);
+		for (k = 0; k < 4; k++)
+			vline(C_BLACK, x + 6 + k, y + 6 - k, y + 8 - k);
+	}
+}
+
+/* ---------- settings files ---------- */
+
+static int word_index(const char *word, const char *const *list, int n)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		if (!strcmp(word, list[i]))
+			return i;
+	return 0;
+}
+
+static void find_walls(void)
+{
+	DIR *d;
+	struct dirent *e;
+	int n;
+
+	strcpy(walls[0], "none");
+	nwalls = 1;
+	d = opendir(WALL_DIR);
+	if (!d)
+		return;
+	while ((e = readdir(d)) != NULL && nwalls < MAXWALLS) {
+		n = strlen(e->d_name);
+		if (n > 4 && n - 4 < (int)sizeof(walls[0]) &&
+		    !strcmp(e->d_name + n - 4, ".sxw")) {
+			char name[12];
+			int k;
+			memcpy(name, e->d_name, n - 4);
+			name[n - 4] = '\0';
+			/* keep them in alphabetical order */
+			for (k = nwalls; k > 1 && strcmp(walls[k - 1], name) > 0; k--)
+				strcpy(walls[k], walls[k - 1]);
+			strcpy(walls[k], name);
+			nwalls++;
+		}
+	}
+	closedir(d);
+}
+
+/* which mouse /bootopts asks for, as setmouse writes it */
+static int read_mouse(void)
+{
+#ifdef SXLINUX
+	char word[12] = "both";
+
+	load_word(MOUSE_FILE, word, sizeof(word));
+	return word_index(word, mice, 3);
+#else
+	static char buf[1024];
+	char *p;
+	int fd = open("/bootopts", O_RDONLY), n, m = 0;
+
+	if (fd < 0)
+		return 0;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0)
+		return 0;
+	buf[n] = '\0';
+	for (p = buf; *p; ) {
+		if (!strncmp(p, "MOUSE_PS2=none", 14))
+			m = 1;
+		else if (!strncmp(p, "MOUSE_TYPE=ps2", 14))
+			m = 2;
+		while (*p && *p != '\n')
+			p++;
+		if (*p)
+			p++;
+	}
+	return m;
+#endif
+}
+
+/* which zone the TZ= in /bootopts is; UTC when there is none */
+static void load_zone(void)
+{
+	char tz[24], name[8];
+	int i, n, k;
+
+	cur.zone = ZONE_UTC;
+	cur.dst = 0;
+	load_tz(tz, sizeof(tz));
+	if (!tz[0])
+		return;
+	{
+		/* show times in it, whoever started us */
+		static char env[28];
+		snprintf(env, sizeof(env), "TZ=%s", tz);
+		putenv(env);
+		tzset();
+	}
+	for (k = 0; k < 7 && ((tz[k] >= 'A' && tz[k] <= 'Z') || (tz[k] >= 'a' && tz[k] <= 'z')); k++)
+		name[k] = tz[k];
+	name[k] = '\0';
+	n = atoi(tz + k);
+	for (i = 0; i < NZONES; i++) {
+		if (!strcmp(name, zones[i].std) && n == -zones[i].east) {
+			cur.zone = i;
+			return;
+		}
+		if (!strcmp(name, zones[i].dst) && n == -zones[i].east - 1) {
+			cur.zone = i;
+			cur.dst = 1;
+			return;
+		}
+	}
+	for (i = 0; i < NZONES; i++)	/* a name we don't know: by the hours */
+		if (n == -zones[i].east)
+			cur.zone = i;
+}
+
+static void zone_tz(const struct choice *c, char *buf, int size)
+{
+	const struct zone *z = &zones[c->zone];
+
+	if (c->dst)
+		snprintf(buf, size, "%s%d", z->dst, -z->east - 1);
+	else
+		snprintf(buf, size, "%s%d", z->std, -z->east);
+}
+
+/* replace (or add) the TZ= line in /bootopts */
+static int save_tz(const char *tz)
+{
+#ifdef SXLINUX
+	save_word(TZ_FILE, tz);		/* /etc/profile reads it */
+	return 0;
+#else
+	static char in[1024], out[1100];
+	char *p, *e;
+	int fd, n, len = 0, done = 0;
+
+	fd = open(BOOTOPTS, O_RDONLY);
+	if (fd < 0)
+		return -1;
+	n = read(fd, in, sizeof(in) - 1);
+	close(fd);
+	if (n < 0)
+		return -1;
+	in[n] = '\0';
+	for (p = in; *p; p = e) {
+		e = strchr(p, '\n');
+		e = e ? e + 1 : p + strlen(p);
+		if (!done && (!strncmp(p, "TZ=", 3) || !strncmp(p, "#TZ=", 4))) {
+			len += snprintf(out + len, sizeof(out) - len, "TZ=%s\n", tz);
+			done = 1;
+			continue;
+		}
+		if (!strncmp(p, "TZ=", 3))
+			continue;		/* only one */
+		memcpy(out + len, p, e - p);
+		len += e - p;
+	}
+	if (!done)
+		len += snprintf(out + len, sizeof(out) - len, "TZ=%s\n", tz);
+	if (len > 1023)			/* the kernel reads at most 1023 bytes */
+		return -1;
+	fd = open(BOOTOPTS, O_WRONLY | O_TRUNC);
+	if (fd < 0)
+		return -1;
+	write(fd, out, len);
+	close(fd);
+	sync();
+	return 0;
+#endif
+}
+
+static void set_tz_env(const struct choice *c)
+{
+	static char env[28];
+
+	strcpy(env, "TZ=");
+	zone_tz(c, env + 3, sizeof(env) - 3);
+	putenv(env);
+	tzset();
+}
+
+/* the date and time fields from the clock */
+static void dt_from_clock(void)
+{
+	time_t now = time(NULL);
+	struct tm *tm = localtime(&now);
+
+	dt_year = tm->tm_year + 1900;
+	dt_mon = tm->tm_mon;
+	dt_day = tm->tm_mday;
+	dt_hour = tm->tm_hour;
+	dt_min = tm->tm_min;
+}
+
+static int days_in(int y, int m)
+{
+	static const char d[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+
+	if (m == 1 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0))
+		return 29;
+	return d[m];
+}
+
+/*
+ * set the system clock (and the hardware clock, in UTC). Only on ELKS:
+ * a test build on a PC must not change the PC's clock.
+ */
+static int run_wait(const char *path, const char *a1, const char *a2);
+static void set_system_time(long t)
+{
+#ifdef ELKS
+	struct timeval tv;
+
+	tv.tv_sec = t;
+	tv.tv_usec = 0;
+	if (settimeofday(&tv, NULL) == 0)
+		run_wait("/bin/clock", "-w", "-u");
+#elif defined(SXLINUX)
+	struct timeval tv;
+
+	if (getenv("SXWIN_HEADLESS")) {	/* a test run on a PC */
+		fprintf(stderr, "sxset: would set the clock to %ld\n", t);
+		return;
+	}
+	tv.tv_sec = t;
+	tv.tv_usec = 0;
+	if (settimeofday(&tv, NULL) == 0)
+		run_wait("/sbin/hwclock", "-w", "-u");
+#else
+	fprintf(stderr, "sxset: would set the clock to %ld\n", t);
+#endif
+}
+
+/* days from 1970-01-01 to y-m-d, m 1-12 */
+static long days_from_civil(int y, int m, int d)
+{
+	long era, yoe, doy, doe;
+
+	y -= m <= 2;
+	era = (y >= 0 ? y : y - 399) / 400;
+	yoe = y - era * 400;
+	doy = (153L * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+	doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return era * 146097L + doe - 719468L;
+}
+
+/* run a program and wait for it; its output goes nowhere */
+static int run_wait(const char *path, const char *a1, const char *a2)
+{
+	int pid = vfork(), st = -1;
+
+	if (pid == 0) {
+		int fd = open("/dev/null", O_WRONLY);
+		if (fd >= 0) {
+			dup2(fd, 1);
+			dup2(fd, 2);
+		}
+		execl(path, path, a1, a2, (char *)NULL);
+		_exit(127);
+	}
+	if (pid < 0)
+		return -1;
+	if (waitpid(pid, &st, 0) < 0)
+		return -1;
+	return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+/* set the clock to the date and time fields, in the chosen zone */
+static void set_clock(void)
+{
+	int east = zones[cur.zone].east + (cur.dst ? 1 : 0);
+
+	set_system_time(days_from_civil(dt_year, dt_mon + 1, dt_day) * 86400L +
+		dt_hour * 3600L + dt_min * 60L - east * 3600L);
+}
+
+static void load(void)
+{
+	char word[12];
+	int i;
+
+	find_walls();
+	strcpy(word, WALL_DEFAULT);
+	load_word(WALL_FILE, word, sizeof(word));
+	cur.wall = 0;
+	for (i = 0; i < nwalls; i++)
+		if (!strcmp(word, walls[i]))
+			cur.wall = i;
+	strcpy(word, "auto");
+	load_word(COLOR_FILE, word, sizeof(word));
+	cur.color = parse_color(word);
+	strcpy(word, "standard");
+	load_word(THEME_FILE, word, sizeof(word));
+	cur.theme = find_theme(word);
+	strcpy(word, "white");
+	load_word(LOOK_FILE, word, sizeof(word));
+	cur.look = word_index(word, looks, 3);
+	cur.mouse = read_mouse();
+	load_zone();
+	strcpy(word, "on");
+	load_word(NETTIME_FILE, word, sizeof(word));
+	cur.net = strcmp(word, "off") != 0;
+	cur.sound = snd_on();
+#ifdef SXLINUX
+	strcpy(word, "outline");
+	load_word(DRAG_FILE, word, sizeof(word));
+	cur.drag = !strcmp(word, "full");
+#endif
+	saved = cur;
+}
+
+static int changed(void)
+{
+	return memcmp(&cur, &saved, sizeof(cur)) != 0 || dt_edited;
+}
+
+/* frames are drawn by the window manager: make it paint them again */
+static void repaint_frames(void)
+{
+	GR_WINDOW_INFO ri, ci;
+	GR_WINDOW_ID w;
+
+	GrGetWindowInfo(GR_ROOT_WINDOW_ID, &ri);
+	for (w = ri.child; w; w = ci.sibling) {
+		GrGetWindowInfo(w, &ci);
+		if (ci.mapped && ci.child)
+			GrClearArea(w, 0, 0, 0, 0, GR_TRUE);
+	}
+}
+
+#ifdef SXLINUX
+static void redraw_time_fields(void);
+#endif
+
+static void apply(void)
+{
+	char num[8];
+	char *pid;
+
+	if (!dt_edited)
+		dt_from_clock();	/* in the zone that was in use */
+
+	if (cur.wall != saved.wall)
+		save_word(WALL_FILE, walls[cur.wall]);
+	if (cur.color != saved.color) {
+		if (cur.color < 0)
+			save_word(COLOR_FILE, "auto");
+		else {
+			snprintf(num, sizeof(num), "%d", cur.color);
+			save_word(COLOR_FILE, num);
+		}
+	}
+	if (cur.look != saved.look)
+		save_word(LOOK_FILE, looks[cur.look]);
+#ifdef SXLINUX
+	if (cur.mouse != saved.mouse)
+		save_word(MOUSE_FILE, mice[cur.mouse]);	/* rcS reads it */
+	if (cur.drag != saved.drag)	/* sxwin reads it at each drag */
+		save_word(DRAG_FILE, cur.drag ? "full" : "outline");
+#else
+	if (cur.mouse != saved.mouse) {
+		/* setmouse is a script: the kernel can't exec it, sh can */
+		int pidm = vfork();
+		if (pidm == 0) {
+			int fd = open("/dev/null", O_WRONLY);
+			if (fd >= 0) {
+				dup2(fd, 1);
+				dup2(fd, 2);
+			}
+			execl("/bin/sh", "sh", BINDIR "setmouse", mice[cur.mouse], (char *)NULL);
+			_exit(1);
+		}
+		if (pidm > 0)
+			waitpid(pidm, NULL, 0);
+	}
+#endif
+	if (cur.theme != saved.theme) {
+		save_word(THEME_FILE, themes[cur.theme].name);
+		set_theme_colors(cur.theme);
+		repaint_frames();
+	}
+	if (cur.net != saved.net) {
+		save_word(NETTIME_FILE, cur.net ? "on" : "off");
+#ifdef SXLINUX
+		/* ntpd keeps the clock right while it runs: start or stop it */
+		if (!getenv("SXWIN_HEADLESS")) {
+			if (cur.net)
+				run_wait("/usr/sbin/ntpd", "-p", NTP_SERVER);
+			else
+				run_wait("/usr/bin/killall", "ntpd", NULL);
+		}
+#endif
+	}
+	if (cur.sound != saved.sound) {
+		save_word(SOUND_FILE, cur.sound ? "on" : "off");
+		if (cur.sound)
+			snd_play("ding");	/* so the user hears it works */
+	}
+	if (cur.zone != saved.zone || cur.dst != saved.dst) {
+		char tz[16];
+		zone_tz(&cur, tz, sizeof(tz));
+		save_tz(tz);
+		set_tz_env(&cur);
+	}
+	/*
+	 * A new time, or a new zone: the clock is set so that the time shown
+	 * (which the user sees and may have changed) is right in the zone.
+	 */
+	if (dt_edited)
+		set_clock();
+#ifndef SXLINUX			/* SX-Linux's clock is UTC, kept right by ntpd */
+	else if (cur.zone != saved.zone || cur.dst != saved.dst) {
+		/* same time on the clock face: move UTC by the zone change */
+		int old_east = zones[saved.zone].east + saved.dst;
+		int new_east = zones[cur.zone].east + cur.dst;
+		set_system_time(time(NULL) + (old_east - new_east) * 3600L);
+	}
+#endif
+	dt_edited = 0;
+#ifdef SXLINUX
+	/* the same UTC in another zone: show the new local time */
+	if (page == P_DATETIME) {
+		dt_from_clock();
+		redraw_time_fields();
+	}
+#endif
+	/* the desktop reads the files again */
+	pid = getenv(PID_ENV);
+	if (pid && atoi(pid) > 1)
+		kill(atoi(pid), SIGUSR1);
+	saved = cur;
+}
+
+/* ---------- Desktop page ---------- */
+
+/* a wallpaper's header: size, background colour, flags; 0 if none */
+static int wall_header(int i, int *w, int *h, int *bg, int *flags)
+{
+	char path[40];
+	unsigned char hdr[10];
+	int fd, ok = 0;
+
+	*bg = 3;			/* teal, as the desktop uses */
+	*flags = 0;
+	if (i <= 0)
+		return -1;
+	snprintf(path, sizeof(path), WALL_DIR "%s.sxw", walls[i]);
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return -1;
+	if (read(fd, hdr, 10) == 10 && !memcmp(hdr, "SXW1", 4)) {
+		*w = hdr[4] | (hdr[5] << 8);
+		*h = hdr[6] | (hdr[7] << 8);
+		*bg = hdr[8] & 15;
+		*flags = hdr[9];
+		ok = 1;
+	}
+	if (!ok) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+/* the desktop colour number a choice gives */
+static int desk_color_num(const struct choice *c)
+{
+	int w, h, bg, flags, fd;
+
+	if (c->color >= 0)
+		return c->color;
+	fd = wall_header(c->wall, &w, &h, &bg, &flags);
+	if (fd >= 0)
+		close(fd);
+	return bg;
+}
+
+static GR_COLOR desk_color_of(const struct choice *c)
+{
+	return ega_cols[desk_color_num(c)];
+}
+
+/*
+ * the wallpaper at 1/5 size: every 5th pixel of every 5th row (of a
+ * wallpaper drawn 2x2, every 5th half pixel)
+ */
+#define PIC_WORDS	(MON_SW / 16)
+static void draw_screen_picture(void)
+{
+	static unsigned char row[160];
+	static GR_BITMAP bits[16][8 * PIC_WORDS];
+	int w, h, bg, flags, fd, sc;
+	int scale = scr_w / MON_SW;
+	int pw, ph, px0, py0, rb, y, n, r, x, c;
+	unsigned int seen;
+
+	if (scale < 1)
+		scale = 1;
+	fill(desk_color_of(&cur), MON_SX, MON_SY, MON_SW, MON_SH);
+	fd = wall_header(cur.wall, &w, &h, &bg, &flags);
+	if (fd >= 0) {
+		/* stars, as sxdesk draws them, when the background is the wallpaper's */
+		if ((flags & 1) && (cur.color < 0 || cur.color == bg)) {
+			unsigned int rr = 12345;
+			int i, sx, sy;
+			for (i = 0; i < 90; i++) {
+				rr = rr * 25173U + 13849U;
+				sx = (rr >> 4) % scr_w;
+				rr = rr * 25173U + 13849U;
+				sy = (rr >> 4) % (scr_h - 28);
+				GrSetGCForeground(gc, (i & 3) ? C_DKGRAY : C_WHITE);
+				GrPoint(win, gc, MON_SX + sx / scale, MON_SY + sy / scale);
+			}
+		}
+		sc = (flags & 2) ? 2 : 1;
+		pw = w * sc / scale;
+		ph = h * sc / scale;
+		rb = (w + 1) / 2;
+		px0 = MON_SX + (scr_w - w * sc) / 2 / scale;
+		py0 = MON_SY + (scr_h - 28 - h * sc) / 2 / scale;
+		if (pw > MON_SW)
+			pw = MON_SW;
+		if (rb > (int)sizeof(row))
+			ph = 0;
+		for (y = 0; y < ph; y += n) {
+			n = ph - y < 8 ? ph - y : 8;
+			seen = 0;
+			for (r = 0; r < n; r++) {
+				lseek(fd, 10L + (long)((y + r) * scale / sc) * rb, SEEK_SET);
+				if (read(fd, row, rb) != rb)
+					break;
+				for (x = 0; x < pw; x++) {
+					int sx = x * scale / sc;
+					int v = (sx & 1) ? (row[sx >> 1] & 15) : (row[sx >> 1] >> 4);
+					if (!(seen & (1U << v))) {
+						seen |= 1U << v;
+						memset(bits[v], 0, sizeof(bits[0]));
+					}
+					bits[v][r * PIC_WORDS + (x >> 4)] |= 0x8000 >> (x & 15);
+				}
+			}
+			seen &= ~(1U << bg);	/* the desktop colour shows there */
+			for (c = 0; c < 16; c++) {
+				if (!(seen & (1U << c)))
+					continue;
+				GrSetGCForeground(gc, ega_cols[c]);
+				GrBitmap(win, gc, px0, py0 + y, MON_SW, n, bits[c]);
+			}
+		}
+		close(fd);
+	}
+	/* the taskbar and its Start button */
+	fill(C_FACE, MON_SX, MON_SY + MON_SH - 6, MON_SW, 6);
+	hline(C_WHITE, MON_SX, MON_SX + MON_SW - 1, MON_SY + MON_SH - 6);
+	fill(C_DKGRAY, MON_SX + 1, MON_SY + MON_SH - 4, 11, 3);
+}
+
+static void draw_monitor(void)
+{
+	/* case, screen, stand */
+	raised(MON_SX - 10, MON_SY - 8, MON_SW + 20, MON_SH + 18);
+	sunken(MON_SX - 2, MON_SY - 2, MON_SW + 4, MON_SH + 4);
+	fill(C_FACE, MON_SX + MON_SW / 2 - 20, MON_SY + MON_SH + 10, 40, 4);
+	raised(MON_SX + MON_SW / 2 - 34, MON_SY + MON_SH + 14, 68, 6);
+	draw_screen_picture();
+}
+
+static void draw_wall_list(void)
+{
+	int i, y;
+	char label[12];
+	GR_COLOR hl = themes[saved.theme].active;
+
+	sunken(WALL_LX, WALL_LY, WALL_LW, MAXWALLS * ROW_H + 4);
+	fill(C_WHITE, WALL_LX + 2, WALL_LY + 2, WALL_LW - 4, MAXWALLS * ROW_H);
+	for (i = 0; i < nwalls; i++) {
+		y = WALL_LY + 2 + i * ROW_H;
+		strcpy(label, i ? walls[i] : "(None)");
+		if (label[0] >= 'a' && label[0] <= 'z')
+			label[0] -= 'a' - 'A';
+		if (i == cur.wall)
+			fill(hl, WALL_LX + 2, y, WALL_LW - 4, ROW_H);
+		text(i == cur.wall ? C_WHITE : C_BLACK, WALL_LX + 5, y, label);
+	}
+}
+
+static void draw_swatches(void)
+{
+	int c, x, y;
+
+	for (c = 0; c < 16; c++) {
+		x = SW_X + (c & 7) * SW_PITCH;
+		y = SW_Y + (c >> 3) * SW_PITCH;
+		/* the chosen one has a black frame round it */
+		box3d(x - 2, y - 2, 20, 20, c == cur.color ? C_BLACK : C_FACE,
+			c == cur.color ? C_BLACK : C_FACE);
+		sunken(x, y, 16, 16);
+		fill(ega_cols[c], x + 2, y + 2, 12, 12);
+	}
+	checkbox(SW_X, AUTO_Y, cur.color < 0);
+	text(C_BLACK, SW_X + 19, AUTO_Y, "Wallpaper's own colour");
+}
+
+static void draw_sound_box(void)
+{
+	checkbox(SW_X, SND_Y, cur.sound);
+	text(C_BLACK, SW_X + 19, SND_Y, "Play desktop sounds");
+}
+
+static void draw_desktop_page(void)
+{
+	draw_monitor();
+	text(C_BLACK, WALL_LX, WALL_LY - 16, "Wallpaper:");
+	draw_wall_list();
+	text(C_BLACK, SW_X - 2, SW_Y - 16, "Background colour:");
+	draw_swatches();
+	draw_sound_box();
+}
+
+/* ---------- Colors page ---------- */
+
+static void mini_window(int x, int y, int w, int h, GR_COLOR cap, GR_COLOR capt,
+	const char *title)
+{
+	raised(x, y, w, h);
+	fill(C_FACE, x + 2, y + 2, w - 4, h - 4);
+	fill(cap, x + 3, y + 3, w - 6, 16);
+	text(capt, x + 6, y + 4, title);
+	text(capt, x + 7, y + 4, title);
+}
+
+#define PV_Y		(PANEL_Y + 10)	/* the preview */
+#define PV_H		100
+
+static void draw_colors_preview(void)
+{
+	const struct theme *t = &themes[cur.theme];
+
+	sunken(16, PV_Y, PANEL_W - 20, PV_H);
+	fill(desk_color_of(&saved), 18, PV_Y + 2, PANEL_W - 24, PV_H - 4);
+	mini_window(30, PV_Y + 8, 200, 56, t->inactive, C_FACE, "Inactive window");
+	mini_window(110, PV_Y + 30, 230, 64, t->active, C_WHITE, "Active window");
+	sunken(116, PV_Y + 50, 218, 40);
+	fill(C_WHITE, 118, PV_Y + 52, 214, 36);
+	text(C_BLACK, 122, PV_Y + 54, "Normal text");
+	fill(t->active, 118, PV_Y + 70, 214, 15);
+	text(C_WHITE, 122, PV_Y + 71, "Selected item");
+}
+
+static void draw_theme_list(void)
+{
+	int i, x, y;
+
+	fill(C_FACE, 16, TH_Y - 2, PANEL_W - 20, 4 * TH_ROW);
+	for (i = 0; i < NTHEMES; i++) {
+		x = i < 4 ? 24 : TH_COL2;
+		y = TH_Y + (i < 4 ? i : i - 4) * TH_ROW;
+		/* a chip of the scheme's colour, then its name */
+		radio(x, y + 1, i == cur.theme);
+		sunken(x + 18, y, 14, 14);
+		fill(themes[i].active, x + 20, y + 2, 10, 10);
+		text(C_BLACK, x + 38, y, themes[i].label);
+	}
+}
+
+static void draw_colors_page(void)
+{
+	draw_colors_preview();
+	text(C_BLACK, 16, TH_Y - 19, "Colour scheme:");
+	draw_theme_list();
+}
+
+/* ---------- Terminal and Mouse pages ---------- */
+
+#define LOOK_Y		(PANEL_Y + 20)
+#define LOOK_ROW	50
+
+static void draw_terminal_page(void)
+{
+	int i, y;
+
+	for (i = 0; i < 3; i++) {
+		y = LOOK_Y + i * LOOK_ROW;
+		radio_item(24, y + 10, look_labels[i], i == cur.look);
+		sunken(210, y, 140, 36);
+		fill(look_bg[i], 212, y + 2, 136, 32);
+		text(look_fg[i], 216, y + 4, "# ls /bin");
+		text(look_fg[i], 216, y + 18, "cat  cp  date  ls");
+	}
+	text(C_BLACK, 24, PANEL_Y + PANEL_H - 50, "Terminal windows opened from now on");
+	text(C_BLACK, 24, PANEL_Y + PANEL_H - 34, "use the colours you pick.");
+}
+
+#define MOUSE_Y		(PANEL_Y + 24)
+#define MOUSE_ROW	26
+
+#ifdef SXLINUX
+#define DRAG_Y		(MOUSE_Y + 150)	/* "Dragging a window shows" choices */
+#define DRAG_ROW	22
+static const char *const drag_labels[2] = {
+	"An outline (quicker)", "The whole window" };
+#endif
+
+static void draw_mouse_page(void)
+{
+	int i;
+
+	text(C_BLACK, 24, MOUSE_Y, "Use for pointing:");
+	for (i = 0; i < 3; i++)
+		radio_item(32, MOUSE_Y + 26 + i * MOUSE_ROW, mouse_labels[i], i == cur.mouse);
+#ifdef SXLINUX
+	text(C_BLACK, 24, MOUSE_Y + 100, "The pointing choice counts from the next restart.");
+	hline(C_DKGRAY, 16, PANEL_X + PANEL_W - 12, DRAG_Y - 34);
+	hline(C_WHITE, 16, PANEL_X + PANEL_W - 12, DRAG_Y - 33);
+	text(C_BLACK, 24, DRAG_Y - 22, "Dragging a window by its title bar shows:");
+	for (i = 0; i < 2; i++)
+		radio_item(32, DRAG_Y + i * DRAG_ROW, drag_labels[i], i == cur.drag);
+#else
+	text(C_BLACK, 24, MOUSE_Y + 120, "The mouse setting is used from the next");
+	text(C_BLACK, 24, MOUSE_Y + 136, "restart (Start > Shut Down... > Restart).");
+	text(C_BLACK, 24, MOUSE_Y + 160, "\"Touchpad only\" frees the PS/2 port.");
+#endif
+}
+
+/* ---------- Date & Time page ---------- */
+
+#define DT_Y0		(PANEL_Y + 16)
+#define SPIN_H		20
+#define NSPINS		7
+enum { S_MON, S_DAY, S_YEAR, S_HOUR, S_MIN, S_AMPM, S_ZONE };
+static const short spin_x[NSPINS] = { 70, 180, 226, 70, 124, 174, 20 };
+static const short spin_y[NSPINS] = { 0, 0, 0, 30, 30, 30, 84 };
+static const short spin_w[NSPINS] = { 104, 40, 60, 46, 46, 50, 330 };
+#define IS_LIST(i)	((i) == S_MON || (i) == S_ZONE)	/* drop-down lists */
+#define DST_Y		(DT_Y0 + 112)
+#define NET_Y		(DT_Y0 + 150)
+#define NOW_X		268
+#define NOW_W		80
+#define SB_W		16		/* drop-down list scroll bar */
+#define REP_SCROLL	NSPINS		/* rep_f: a scroll bar arrow held */
+
+/* the events the window gets; the mouse moves too while a list is open */
+#define EVMASK	(GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN | GR_EVENT_MASK_WHEEL | \
+	GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_KEY_DOWN | GR_EVENT_MASK_CLOSE_REQ)
+
+/* a number being typed into a field */
+static int edit_f = -1;			/* the field, -1 none */
+static char edit_buf[6];
+static int edit_fresh;			/* the next digit replaces the number */
+
+/* the open drop-down list */
+static int drop_f = -1;			/* S_MON or S_ZONE, -1 closed */
+static int drop_top;			/* first item shown */
+static int drop_hl;			/* highlighted item */
+static int drop_drag = -1;		/* dragging the thumb: offset in it */
+
+/* an arrow held down repeats */
+static int rep_f = -1, rep_dir, rep_count;
+
+static int apply_drawn = -1;		/* Apply drawn enabled (1) or grey */
+
+static void draw_page(void);
+static void draw_button(int b);
+
+/* Apply turns grey or black only when that changes */
+static void update_apply(void)
+{
+	if (changed() != apply_drawn)
+		draw_button(B_APPLY);
+}
+
+static void zone_label(int z, char *buf, int size)
+{
+	int east = zones[z].east;
+
+	snprintf(buf, size, "(UTC%c%02d:00) %s", east < 0 ? '-' : '+',
+		east < 0 ? -east : east, zones[z].label);
+}
+
+static void field_string(int i, char *buf, int size)
+{
+	switch (i) {
+	case S_MON:	snprintf(buf, size, "%s", mon_names[dt_mon]); break;
+	case S_DAY:	snprintf(buf, size, "%d", dt_day); break;
+	case S_YEAR:	snprintf(buf, size, "%d", dt_year); break;
+	case S_HOUR:	snprintf(buf, size, "%d", dt_hour % 12 ? dt_hour % 12 : 12); break;
+	case S_MIN:	snprintf(buf, size, "%02d", dt_min); break;
+	case S_AMPM:	snprintf(buf, size, "%s", dt_hour < 12 ? "AM" : "PM"); break;
+	case S_ZONE:	zone_label(cur.zone, buf, size); break;
+	}
+}
+
+/* a small black triangle, pointing up or down, centred in a 16 wide box */
+static void triangle(int x, int y, int up)
+{
+	int k;
+
+	for (k = 0; k < 4; k++)
+		hline(C_BLACK, x + 8 - (up ? k : 3 - k), x + 8 + (up ? k : 3 - k), y + k);
+}
+
+static void small_arrow(int x, int y, int up)
+{
+	int k;
+
+	raised(x, y, 14, 9);
+	for (k = 0; k < 3; k++)
+		hline(C_BLACK, x + 4 + k, x + 9 - k, up ? y + 6 - k : y + 2 + k);
+}
+
+/* the white part of a field: its value, or the number being typed */
+static void field_text(int i)
+{
+	int x = spin_x[i], y = DT_Y0 + spin_y[i];
+	int iw = spin_w[i] - (IS_LIST(i) ? 20 : 18);
+	char buf[48];
+
+	fill(C_WHITE, x + 2, y + 2, iw, SPIN_H - 4);
+	if (i == edit_f && !edit_fresh) {
+		if (edit_buf[0])
+			text(C_BLACK, x + 5, y + 3, edit_buf);
+		vline(C_BLACK, x + 6 + text_width(edit_buf), y + 4, y + SPIN_H - 5);
+		return;
+	}
+	field_string(i, buf, sizeof(buf));
+	if (i == edit_f) {		/* selected: typing replaces it */
+		fill(themes[saved.theme].active, x + 3, y + 3, text_width(buf) + 4, SPIN_H - 6);
+		text(C_WHITE, x + 5, y + 3, buf);
+	} else
+		text(C_BLACK, x + 5, y + 3, buf);
+}
+
+/* the whole field: frame, value, and its arrows or drop-down button */
+static void draw_field(int i)
+{
+	int x = spin_x[i], y = DT_Y0 + spin_y[i], w = spin_w[i];
+
+	sunken(x, y, w, SPIN_H);
+	if (IS_LIST(i)) {
+		fill(C_FACE, x + w - 18, y + 2, 16, SPIN_H - 4);
+		raised(x + w - 18, y + 2, 16, SPIN_H - 4);
+		triangle(x + w - 18, y + 7, 0);
+	} else {
+		small_arrow(x + w - 16, y + 1, 1);
+		small_arrow(x + w - 16, y + 10, 0);
+	}
+	field_text(i);
+}
+
+static void draw_datetime_page(void)
+{
+	int i;
+
+	if (!dt_edited)
+		dt_from_clock();
+	text(C_BLACK, 20, DT_Y0 + 3, "Date:");
+	text(C_BLACK, 20, DT_Y0 + 33, "Time:");
+	text(C_BLACK, 118, DT_Y0 + 33, ":");
+	text(C_BLACK, 20, DT_Y0 + 66, "Time zone:");
+	for (i = 0; i < NSPINS; i++)
+		draw_field(i);
+	checkbox(20, DST_Y, cur.dst);
+	text(C_BLACK, 39, DST_Y, "Summer time (clock one hour ahead)");
+
+	hline(C_DKGRAY, 16, PANEL_X + PANEL_W - 12, NET_Y - 12);
+	hline(C_WHITE, 16, PANEL_X + PANEL_W - 12, NET_Y - 11);
+	checkbox(20, NET_Y, cur.net);
+	text(C_BLACK, 39, NET_Y, "Set the clock from the internet");
+#ifdef SXLINUX
+	text(C_BLACK, 39, NET_Y + 15, "and keep it right");
+#else
+	text(C_BLACK, 39, NET_Y + 15, "when the desktop starts");
+#endif
+	raised(NOW_X, NET_Y - 2, NOW_W, 23);
+	text(C_BLACK, NOW_X + (NOW_W - text_width("Set now")) / 2, NET_Y + 3, "Set now");
+	text(C_BLACK, 20, NET_Y + 40, dt_status);
+}
+
+/* the date and time fields show the clock again (it moved, or was set) */
+static void redraw_time_fields(void)
+{
+	int i;
+
+	for (i = S_MON; i <= S_AMPM; i++)
+		field_text(i);
+}
+
+static void spin(int i, int dir)
+{
+	switch (i) {
+	case S_MON:	dt_mon = (dt_mon + dir + 12) % 12; break;
+	case S_DAY:
+		dt_day += dir;
+		if (dt_day < 1)
+			dt_day = days_in(dt_year, dt_mon);
+		else if (dt_day > days_in(dt_year, dt_mon))
+			dt_day = 1;
+		break;
+	case S_YEAR:
+		dt_year += dir;
+		if (dt_year < 2000)
+			dt_year = 2099;
+		else if (dt_year > 2099)
+			dt_year = 2000;
+		break;
+	case S_HOUR:	dt_hour = (dt_hour + dir + 24) % 24; break;
+	case S_MIN:	dt_min = (dt_min + dir + 60) % 60; break;
+	case S_AMPM:	dt_hour = (dt_hour + 12) % 24; break;
+	case S_ZONE:
+		if (cur.zone + dir >= 0 && cur.zone + dir < NZONES)
+			cur.zone += dir;
+		return;
+	}
+	if (dt_day > days_in(dt_year, dt_mon))
+		dt_day = days_in(dt_year, dt_mon);
+	dt_edited = 1;
+}
+
+/* ---------- typing a number into a field ---------- */
+
+static void commit_edit(void)
+{
+	int i = edit_f, n;
+
+	if (i < 0)
+		return;
+	edit_f = -1;
+	if (!edit_fresh && edit_buf[0]) {
+		n = atoi(edit_buf);
+		switch (i) {
+		case S_DAY:
+			if (n < 1)
+				n = 1;
+			if (n > days_in(dt_year, dt_mon))
+				n = days_in(dt_year, dt_mon);
+			dt_day = n;
+			break;
+		case S_YEAR:
+			if (n < 100)		/* "26" is 2026 */
+				n += 2000;
+			if (n < 2000)
+				n = 2000;
+			if (n > 2099)
+				n = 2099;
+			dt_year = n;
+			if (dt_day > days_in(dt_year, dt_mon)) {
+				dt_day = days_in(dt_year, dt_mon);
+				field_text(S_DAY);
+			}
+			break;
+		case S_HOUR:
+			if (n > 23)
+				n = 23;
+			if (n == 0 || n > 12)	/* 0-23 as on a 24 hour clock */
+				dt_hour = n;
+			else			/* 1-12 keeps AM or PM */
+				dt_hour = n % 12 + (dt_hour >= 12 ? 12 : 0);
+			field_text(S_AMPM);
+			break;
+		case S_MIN:
+			dt_min = n > 59 ? 59 : n;
+			break;
+		}
+		dt_edited = 1;
+	}
+	field_text(i);
+	update_apply();
+}
+
+/* click in a number: it is selected, and typing replaces it */
+static void start_edit(int i)
+{
+	commit_edit();
+	if (!dt_edited)
+		dt_from_clock();
+	edit_f = i;
+	edit_fresh = 1;
+	edit_buf[0] = '\0';
+	field_text(i);
+}
+
+static void cancel_edit(void)
+{
+	int i = edit_f;
+
+	edit_f = -1;
+	if (i >= 0)
+		field_text(i);
+}
+
+/* a key while typing a number; 1 if it was used */
+static int edit_key(int ch)
+{
+	static const char next[NSPINS] = { 0, S_YEAR, S_HOUR, S_MIN, S_DAY, 0, 0 };
+	int i = edit_f, len;
+
+	if (i < 0)
+		return 0;
+	len = strlen(edit_buf);
+	if (ch >= '0' && ch <= '9') {
+		if (edit_fresh) {
+			edit_fresh = 0;
+			len = 0;
+		}
+		if (len < (i == S_YEAR ? 4 : 2)) {
+			edit_buf[len] = ch;
+			edit_buf[len + 1] = '\0';
+		}
+		field_text(i);
+		return 1;
+	}
+	switch (ch) {
+	case MWKEY_BACKSPACE:
+	case 127:
+		if (edit_fresh) {		/* clears the number */
+			edit_fresh = 0;
+			edit_buf[0] = '\0';
+		} else if (len)
+			edit_buf[len - 1] = '\0';
+		field_text(i);
+		return 1;
+	case MWKEY_ENTER:
+	case '\n':
+		commit_edit();
+		return 1;
+	case MWKEY_TAB:
+		commit_edit();
+		start_edit(next[i]);
+		return 1;
+	case MWKEY_ESCAPE:
+		cancel_edit();
+		return 1;
+	case MWKEY_UP:
+	case MWKEY_DOWN:
+		commit_edit();
+		spin(i, ch == MWKEY_UP ? 1 : -1);
+		start_edit(i);
+		if (i == S_HOUR)
+			field_text(S_AMPM);
+		field_text(S_DAY);
+		update_apply();
+		return 1;
+	}
+	return 0;
+}
+
+/* ---------- drop-down lists (month, time zone) ---------- */
+
+static int drop_n(void)
+{
+	return drop_f == S_MON ? 12 : NZONES;
+}
+
+static int drop_rows(void)
+{
+	return drop_f == S_MON ? 12 : 10;
+}
+
+/* the list's box, just under its field */
+static void drop_box(int *x, int *y, int *w, int *h)
+{
+	*x = spin_x[drop_f];
+	*y = DT_Y0 + spin_y[drop_f] + SPIN_H;
+	*w = spin_w[drop_f];
+	*h = drop_rows() * ROW_H + 2;
+}
+
+static int drop_sb(void)		/* scroll bar width, 0 if all fit */
+{
+	return drop_n() > drop_rows() ? SB_W : 0;
+}
+
+static void drop_row(int k)
+{
+	int x, y, w, h;
+	char buf[48];
+	int on = (k == drop_hl);
+
+	if (k < drop_top || k >= drop_top + drop_rows())
+		return;
+	drop_box(&x, &y, &w, &h);
+	y += 1 + (k - drop_top) * ROW_H;
+	if (drop_f == S_MON)
+		snprintf(buf, sizeof(buf), "%s", mon_names[k]);
+	else
+		zone_label(k, buf, sizeof(buf));
+	fill(on ? themes[saved.theme].active : C_WHITE, x + 1, y, w - 2 - drop_sb(), ROW_H);
+	text(on ? C_WHITE : C_BLACK, x + 4, y, buf);
+}
+
+/* thumb position and size in the scroll bar's track */
+static void drop_thumb(int *ty, int *th, int *tp, int *tl)
+{
+	int x, y, w, h, n = drop_n(), rows = drop_rows();
+
+	drop_box(&x, &y, &w, &h);
+	*ty = y + 1 + SB_W;
+	*th = h - 2 - 2 * SB_W;
+	*tl = *th * rows / n;
+	if (*tl < 8)
+		*tl = 8;
+	*tp = *ty + (*th - *tl) * drop_top / (n - rows);
+}
+
+static void drop_scrollbar(void)
+{
+	int x, y, w, h, sx, ty, th, tp, tl;
+
+	if (!drop_sb())
+		return;
+	drop_box(&x, &y, &w, &h);
+	sx = x + w - 1 - SB_W;
+	fill(C_FACE, sx, y + 1, SB_W, SB_W);
+	raised(sx, y + 1, SB_W, SB_W);
+	triangle(sx, y + 6, 1);
+	fill(C_FACE, sx, y + h - 1 - SB_W, SB_W, SB_W);
+	raised(sx, y + h - 1 - SB_W, SB_W, SB_W);
+	triangle(sx, y + h - 1 - SB_W + 6, 0);
+	drop_thumb(&ty, &th, &tp, &tl);
+	fill(C_WHITE, sx, ty, SB_W, th);
+	fill(C_FACE, sx, tp, SB_W, tl);
+	raised(sx, tp, SB_W, tl);
+}
+
+static void drop_rows_draw(void)
+{
+	int k;
+
+	for (k = drop_top; k < drop_top + drop_rows(); k++)
+		drop_row(k);
+}
+
+static void drop_scroll_to(int top)
+{
+	int max = drop_n() - drop_rows();
+
+	if (top > max)
+		top = max;
+	if (top < 0)
+		top = 0;
+	if (top == drop_top)
+		return;
+	drop_top = top;
+	drop_rows_draw();
+	drop_scrollbar();
+}
+
+static void open_drop(int f)
+{
+	int x, y, w, h;
+
+	commit_edit();
+	if (!dt_edited)
+		dt_from_clock();
+	drop_f = f;
+	drop_hl = f == S_MON ? dt_mon : cur.zone;
+	drop_top = drop_hl - drop_rows() / 2;	/* the chosen item in the middle */
+	if (drop_top > drop_n() - drop_rows())
+		drop_top = drop_n() - drop_rows();
+	if (drop_top < 0)
+		drop_top = 0;
+	drop_box(&x, &y, &w, &h);
+	box3d(x, y, w, h, C_BLACK, C_BLACK);
+	drop_rows_draw();
+	drop_scrollbar();
+	GrSelectEvents(win, EVMASK | GR_EVENT_MASK_MOUSE_MOTION);
+}
+
+/* close the list without painting (another page is coming) */
+static void drop_forget(void)
+{
+	if (drop_f < 0)
+		return;
+	drop_f = -1;
+	drop_drag = -1;
+	GrSelectEvents(win, EVMASK);
+}
+
+/* close the list and paint what it covered */
+static void close_drop(void)
+{
+	int f = drop_f, b;
+
+	drop_forget();
+	draw_page();
+	if (f == S_ZONE) {	/* the time zone list reaches the buttons */
+		raised(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
+		fill(C_FACE, 0, PANEL_Y + PANEL_H, WIN_W, WIN_H - PANEL_Y - PANEL_H);
+		for (b = 0; b < 3; b++)
+			draw_button(b);
+	}
+}
+
+static void drop_pick(int k)
+{
+	if (drop_f == S_MON) {
+		dt_mon = k;
+		if (dt_day > days_in(dt_year, dt_mon))
+			dt_day = days_in(dt_year, dt_mon);
+		dt_edited = 1;
+	} else
+		cur.zone = k;
+	close_drop();
+	update_apply();
+}
+
+static void drop_highlight(int k)
+{
+	int old = drop_hl;
+
+	if (k < 0)
+		k = 0;
+	if (k >= drop_n())
+		k = drop_n() - 1;
+	if (k == old)
+		return;
+	drop_hl = k;
+	if (k < drop_top)
+		drop_scroll_to(k);
+	else if (k >= drop_top + drop_rows())
+		drop_scroll_to(k - drop_rows() + 1);
+	drop_row(old);
+	drop_row(k);
+}
+
+/* item under the pointer, or -1 */
+static int drop_item_at(int px, int py)
+{
+	int x, y, w, h;
+
+	drop_box(&x, &y, &w, &h);
+	if (!in_rect(px, py, x + 1, y + 1, w - 2 - drop_sb(), h - 2))
+		return -1;
+	return drop_top + (py - y - 1) / ROW_H;
+}
+
+static void drop_click(int px, int py)
+{
+	int x, y, w, h, sx, ty, th, tp, tl, k;
+
+	drop_box(&x, &y, &w, &h);
+	k = drop_item_at(px, py);
+	if (k >= 0) {
+		drop_pick(k);
+		return;
+	}
+	sx = x + w - 1 - SB_W;
+	if (drop_sb() && in_rect(px, py, sx, y + 1, SB_W, h - 2)) {
+		drop_thumb(&ty, &th, &tp, &tl);
+		if (py < ty || py >= ty + th) {	/* an arrow: held, it repeats */
+			rep_f = REP_SCROLL;
+			rep_dir = py < ty ? -1 : 1;
+			rep_count = 0;
+			drop_scroll_to(drop_top + rep_dir);
+		} else if (py < tp)
+			drop_scroll_to(drop_top - drop_rows());
+		else if (py >= tp + tl)
+			drop_scroll_to(drop_top + drop_rows());
+		else
+			drop_drag = py - tp;
+		return;
+	}
+	close_drop();		/* a click anywhere else closes it */
+}
+
+static void drop_motion(int px, int py)
+{
+	int ty, th, tp, tl, k, range = drop_n() - drop_rows();
+
+	if (drop_drag >= 0) {
+		drop_thumb(&ty, &th, &tp, &tl);
+		if (th > tl)
+			drop_scroll_to((int)(((long)(py - drop_drag - ty) * range +
+				(th - tl) / 2) / (th - tl)));
+		return;
+	}
+	k = drop_item_at(px, py);
+	if (k >= 0)
+		drop_highlight(k);
+}
+
+static void drop_key(int ch)
+{
+	switch (ch) {
+	case MWKEY_UP:		drop_highlight(drop_hl - 1); break;
+	case MWKEY_DOWN:	drop_highlight(drop_hl + 1); break;
+	case MWKEY_PAGEUP:	drop_highlight(drop_hl - drop_rows() + 1); break;
+	case MWKEY_PAGEDOWN:	drop_highlight(drop_hl + drop_rows() - 1); break;
+	case MWKEY_HOME:	drop_highlight(0); break;
+	case MWKEY_END:		drop_highlight(drop_n() - 1); break;
+	case MWKEY_ENTER:
+	case '\n':		drop_pick(drop_hl); break;
+	case MWKEY_ESCAPE:	close_drop(); break;
+	}
+}
+
+/* ---------- the rest of the page ---------- */
+
+/* an arrow or a value changed: paint only the fields that show it */
+static void spin_field(int i, int dir)
+{
+	int day = dt_day, hour = dt_hour;
+
+	if (edit_f >= 0)
+		commit_edit();
+	if (!dt_edited)
+		dt_from_clock();
+	spin(i, dir);
+	field_text(i);
+	if (dt_day != day && i != S_DAY)
+		field_text(S_DAY);
+	if ((dt_hour < 12) != (hour < 12))
+		field_text(S_AMPM);
+	update_apply();
+}
+
+#ifdef SXLINUX
+/*
+ * Set the clock once from the internet: "ntpd -q" quits when the clock is
+ * set. It keeps trying while there is no answer (or no network), so it is
+ * stopped after NTP_WAIT seconds. 0 = set, 1 = no answer, as nettime.
+ */
+#define NTP_WAIT	15
+static int ntp_once(void)
+{
+	int pid, st, i;
+
+	if (getenv("SXWIN_HEADLESS"))	/* a test run on a PC */
+		return 1;
+	pid = fork();
+	if (pid == 0) {
+		int fd = open("/dev/null", O_WRONLY);
+		if (fd >= 0) {
+			dup2(fd, 1);
+			dup2(fd, 2);
+		}
+		execl("/usr/sbin/ntpd", "ntpd", "-n", "-q", "-p", NTP_SERVER,
+		      (char *)NULL);
+		_exit(127);
+	}
+	if (pid < 0)
+		return -1;
+	for (i = 0; i < NTP_WAIT * 10; i++) {
+		if (waitpid(pid, &st, WNOHANG) == pid)
+			return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : 1;
+		usleep(100000);
+	}
+	kill(pid, SIGTERM);
+	waitpid(pid, &st, 0);
+	return 1;
+}
+#endif
+
+static void set_now(void)
+{
+	int r;
+
+	commit_edit();
+	strcpy(dt_status, "Asking the internet for the time...");
+	fill(C_FACE, 16, NET_Y + 38, PANEL_W - 20, 16);
+	text(C_BLACK, 20, NET_Y + 40, dt_status);
+	GrFlush();
+#ifdef SXLINUX
+	r = ntp_once();
+#else
+	r = run_wait(BINDIR "nettime", "-q", NULL);
+#endif
+	if (r == 0) {
+		strcpy(dt_status, "The clock was set from the internet.");
+		dt_edited = 0;
+		dt_from_clock();
+		redraw_time_fields();
+	} else if (r == 1)
+		strcpy(dt_status, "No answer. Is the network connected?");
+	else
+		snprintf(dt_status, sizeof(dt_status), "The time could not be set (%d).", r);
+	fill(C_FACE, 16, NET_Y + 38, PANEL_W - 20, 16);
+	text(C_BLACK, 20, NET_Y + 40, dt_status);
+	update_apply();
+}
+
+/* a click on the Date & Time page */
+static void datetime_click(int x, int y)
+{
+	int i, fx, fy, fw;
+
+	for (i = 0; i < NSPINS; i++) {
+		fx = spin_x[i];
+		fy = DT_Y0 + spin_y[i];
+		fw = spin_w[i];
+		if (!in_rect(x, y, fx, fy, fw, SPIN_H))
+			continue;
+		if (IS_LIST(i)) {
+			open_drop(i);
+		} else if (x >= fx + fw - 16) {	/* the arrows; held, they repeat */
+			rep_f = i;
+			rep_dir = y < fy + SPIN_H / 2 ? 1 : -1;
+			rep_count = 0;
+			spin_field(i, rep_dir);
+		} else if (i == S_AMPM)
+			spin_field(i, 1);
+		else
+			start_edit(i);
+		return;
+	}
+	commit_edit();
+	if (in_rect(x, y, 16, DST_Y - 2, 260, 17)) {
+		cur.dst = !cur.dst;
+		checkbox(20, DST_Y, cur.dst);
+	} else if (in_rect(x, y, NOW_X, NET_Y - 2, NOW_W, 23)) {
+		set_now();
+	} else if (in_rect(x, y, 16, NET_Y - 2, 240, 32)) {
+		cur.net = !cur.net;
+		checkbox(20, NET_Y, cur.net);
+	}
+	update_apply();
+}
+
+/* held arrow: called again and again while the button is down */
+static void repeat_tick(void)
+{
+	if (rep_f == REP_SCROLL) {
+		if (drop_f >= 0)
+			drop_scroll_to(drop_top + rep_dir);
+	} else if (rep_f >= 0 && page == P_DATETIME)
+		spin_field(rep_f, rep_dir);
+}
+
+/* ---------- frame: tabs, panel, buttons ---------- */
+
+static int tab_x(int i, int *w)
+{
+	int x = PANEL_X + 2, k;
+
+	for (k = 0; k < i; k++)
+		x += text_width(tab_labels[k]) + 16;
+	*w = text_width(tab_labels[i]) + 16;
+	return x;
+}
+
+static void draw_tabs(void)
+{
+	int i, x, w;
+
+	fill(C_FACE, 0, 0, WIN_W, PANEL_Y);
+	for (i = 0; i < NPAGES; i++) {
+		x = tab_x(i, &w);
+		if (i == page)
+			continue;
+		hline(C_WHITE, x + 2, x + w - 3, TAB_Y + 2);
+		vline(C_WHITE, x, TAB_Y + 4, PANEL_Y - 1);
+		GrPoint(win, gc, x + 1, TAB_Y + 3);
+		vline(C_DKGRAY, x + w - 2, TAB_Y + 3, PANEL_Y - 1);
+		vline(C_BLACK, x + w - 1, TAB_Y + 4, PANEL_Y - 1);
+		text(C_BLACK, x + 8, TAB_Y + 5, tab_labels[i]);
+	}
+}
+
+static void draw_panel(void)
+{
+	int x, w;
+
+	raised(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
+	/* the chosen tab, a little bigger, joined to the panel */
+	x = tab_x(page, &w) - 2;
+	w += 4;
+	hline(C_WHITE, x + 2, x + w - 3, TAB_Y);
+	vline(C_WHITE, x, TAB_Y + 2, PANEL_Y);
+	GrPoint(win, gc, x + 1, TAB_Y + 1);
+	vline(C_DKGRAY, x + w - 2, TAB_Y + 1, PANEL_Y);
+	vline(C_BLACK, x + w - 1, TAB_Y + 2, PANEL_Y - 1);
+	fill(C_FACE, x + 1, TAB_Y + 1, w - 3, TAB_H + 1);
+	text(C_BLACK, x + 10, TAB_Y + 3, tab_labels[page]);
+	text(C_BLACK, x + 11, TAB_Y + 3, tab_labels[page]);
+}
+
+static int btn_x(int b)
+{
+	return WIN_W - 6 - (3 - b) * (BTN_W + 6);
+}
+
+static void draw_button(int b)
+{
+	int x = btn_x(b), down = (b == btn_down);
+	int grey = (b == B_APPLY && !changed());
+
+	if (b == B_APPLY)
+		apply_drawn = !grey;
+	const char *s = btn_labels[b];
+	int tx = x + (BTN_W - text_width(s)) / 2 + down;
+	int ty = BTN_Y + 5 + down;
+
+	fill(C_FACE, x, BTN_Y, BTN_W, BTN_H);
+	if (down) {
+		box3d(x, BTN_Y, BTN_W, BTN_H, C_BLACK, C_BLACK);
+		box3d(x + 1, BTN_Y + 1, BTN_W - 2, BTN_H - 2, C_DKGRAY, C_DKGRAY);
+	} else if (b == B_OK) {		/* the default button has a black rim */
+		box3d(x, BTN_Y, BTN_W, BTN_H, C_BLACK, C_BLACK);
+		raised(x + 1, BTN_Y + 1, BTN_W - 2, BTN_H - 2);
+	} else
+		raised(x, BTN_Y, BTN_W, BTN_H);
+	if (grey) {
+		text(C_WHITE, tx + 1, ty + 1, s);
+		text(C_DKGRAY, tx, ty, s);
+	} else
+		text(C_BLACK, tx, ty, s);
+}
+
+static void draw_page(void)
+{
+	fill(C_FACE, PANEL_X + 2, PANEL_Y + 2, PANEL_W - 4, PANEL_H - 4);
+	switch (page) {
+	case P_DESKTOP:		draw_desktop_page(); break;
+	case P_COLORS:		draw_colors_page(); break;
+	case P_TERMINAL:	draw_terminal_page(); break;
+	case P_MOUSE:		draw_mouse_page(); break;
+	case P_DATETIME:	draw_datetime_page(); break;
+	}
+}
+
+static void draw_all(void)
+{
+	int b;
+
+	if (in_paint(0, 0, WIN_W, PANEL_Y + PANEL_H)) {
+		draw_tabs();
+		draw_panel();	/* the frame and the chosen tab: quick */
+	}
+	if (in_paint(PANEL_X + 2, PANEL_Y + 2, PANEL_W - 4, PANEL_H - 4))
+		draw_page();
+	if (in_paint(0, PANEL_Y + PANEL_H, WIN_W, WIN_H - PANEL_Y - PANEL_H)) {
+		fill(C_FACE, 0, PANEL_Y + PANEL_H, WIN_W, WIN_H - PANEL_Y - PANEL_H);
+		for (b = 0; b < 3; b++)
+			draw_button(b);
+	}
+}
+
+static void set_page(int p)
+{
+	if (p < 0 || p >= NPAGES || p == page)
+		return;
+	commit_edit();
+	drop_forget();
+	page = p;
+	draw_tabs();
+	draw_panel();
+	draw_page();
+}
+
+/*
+ * Something on the page changed (old is the choice before): redraw only
+ * the parts that show it, not the whole page. On the Desktop page the
+ * little screen picture is the slow part; it is drawn only when the
+ * wallpaper or the colour changed.
+ */
+static void choice_changed(const struct choice *old)
+{
+	switch (page) {
+	case P_DESKTOP:
+		if (old->wall != cur.wall)
+			draw_wall_list();
+		if (old->color != cur.color)
+			draw_swatches();
+		if (old->sound != cur.sound)
+			draw_sound_box();
+		if (desk_color_of(old) != desk_color_of(&cur) || old->wall != cur.wall)
+			draw_screen_picture();
+		break;
+	case P_COLORS:
+		draw_theme_list();
+		draw_colors_preview();
+		break;
+	case P_TERMINAL:
+		radio(24, LOOK_Y + old->look * LOOK_ROW + 11, 0);
+		radio(24, LOOK_Y + cur.look * LOOK_ROW + 11, 1);
+		break;
+	case P_MOUSE:
+		radio(32, MOUSE_Y + 27 + old->mouse * MOUSE_ROW, 0);
+		radio(32, MOUSE_Y + 27 + cur.mouse * MOUSE_ROW, 1);
+#ifdef SXLINUX
+		radio(32, DRAG_Y + 1 + old->drag * DRAG_ROW, 0);
+		radio(32, DRAG_Y + 1 + cur.drag * DRAG_ROW, 1);
+#endif
+		break;
+	default:
+		draw_page();
+	}
+	draw_button(B_APPLY);
+}
+
+/* ---------- input ---------- */
+
+static void page_click(int x, int y)
+{
+	int i;
+	struct choice old = cur;
+
+	switch (page) {
+	case P_DESKTOP:
+		if (in_rect(x, y, WALL_LX, WALL_LY + 2, WALL_LW, nwalls * ROW_H))
+			cur.wall = (y - WALL_LY - 2) / ROW_H;
+		for (i = 0; i < 16; i++)
+			if (in_rect(x, y, SW_X + (i & 7) * SW_PITCH - 2,
+			    SW_Y + (i >> 3) * SW_PITCH - 2, SW_PITCH, SW_PITCH))
+				cur.color = i;
+		if (in_rect(x, y, SW_X, AUTO_Y - 2, 180, 17))
+			cur.color = cur.color < 0 ? desk_color_num(&cur) : -1;
+		if (in_rect(x, y, SW_X, SND_Y - 2, 180, 17))
+			cur.sound = !cur.sound;
+		break;
+	case P_COLORS:
+		for (i = 0; i < NTHEMES; i++) {
+			int tx = i < 4 ? 24 : TH_COL2;
+			int ty = TH_Y + (i < 4 ? i : i - 4) * TH_ROW;
+			if (in_rect(x, y, tx, ty - 2, 165, TH_ROW))
+				cur.theme = i;
+		}
+		break;
+	case P_TERMINAL:
+		for (i = 0; i < 3; i++)
+			if (in_rect(x, y, 16, LOOK_Y + i * LOOK_ROW, PANEL_W - 20, 40))
+				cur.look = i;
+		break;
+	case P_MOUSE:
+		for (i = 0; i < 3; i++)
+			if (in_rect(x, y, 28, MOUSE_Y + 24 + i * MOUSE_ROW, 240, MOUSE_ROW - 4))
+				cur.mouse = i;
+#ifdef SXLINUX
+		for (i = 0; i < 2; i++)
+			if (in_rect(x, y, 28, DRAG_Y - 2 + i * DRAG_ROW, 240, DRAG_ROW - 2))
+				cur.drag = i;
+#endif
+		break;
+	case P_DATETIME:
+		datetime_click(x, y);
+		return;
+	}
+	if (memcmp(&old, &cur, sizeof(cur)))
+		choice_changed(&old);
+}
+
+/*
+ * Up/Down move the page's choice. "dir" is -1 or 1.
+ */
+static void page_key(int dir)
+{
+	int *v = NULL, n = 0;
+	struct choice old;
+
+	switch (page) {
+	case P_DESKTOP:	v = &cur.wall;	n = nwalls;	break;
+	case P_COLORS:	v = &cur.theme;	n = NTHEMES;	break;
+	case P_TERMINAL: v = &cur.look;	n = 3;		break;
+	case P_MOUSE:	v = &cur.mouse;	n = 3;		break;
+	case P_DATETIME:	/* the time zone, without painting the page */
+		spin_field(S_ZONE, dir);
+		return;
+	}
+	if (*v + dir < 0 || *v + dir >= n)
+		return;
+	old = cur;
+	*v += dir;
+	choice_changed(&old);
+}
+
+static void button_action(int b)
+{
+	commit_edit();
+	if (b == B_APPLY && !changed())
+		return;
+	if (b != B_CANCEL && changed())
+		apply();
+	if (b == B_APPLY) {
+		draw_button(B_APPLY);
+		if (page == P_DESKTOP)
+			draw_wall_list();	/* in the saved highlight colour */
+		else if (page == P_COLORS)
+			draw_colors_preview();	/* on the saved desktop colour */
+		return;
+	}
+	GrClose();
+	exit(0);
+}
+
+static void button_down(int x, int y)
+{
+	int b, w;
+
+	if (drop_f >= 0) {		/* an open list takes the click */
+		drop_click(x, y);
+		return;
+	}
+	for (b = 0; b < NPAGES; b++) {
+		/*
+		 * tab_x() first, on its own: the order a call's arguments
+		 * are worked out in is not fixed, and the ELKS compiler read
+		 * w before tab_x() had set it, so the tab clicks went wrong.
+		 */
+		int tx = tab_x(b, &w);
+
+		if (in_rect(x, y, tx, TAB_Y, w, TAB_H)) {
+			set_page(b);
+			return;
+		}
+	}
+	for (b = 0; b < 3; b++)
+		if (in_rect(x, y, btn_x(b), BTN_Y, BTN_W, BTN_H)) {
+			commit_edit();
+			if (b == B_APPLY && !changed())
+				return;
+			btn_down = b;
+			draw_button(b);
+			return;
+		}
+	if (in_rect(x, y, PANEL_X, PANEL_Y, PANEL_W, PANEL_H))
+		page_click(x, y);
+}
+
+static void button_up(int x, int y)
+{
+	int b = btn_down;
+
+	if (b < 0)
+		return;
+	btn_down = -1;
+	draw_button(b);
+	if (in_rect(x, y, btn_x(b), BTN_Y, BTN_W, BTN_H))
+		button_action(b);
+}
+
+/* another Settings window open already? bring it to the front instead */
+static int raise_other(void)
+{
+	GR_WINDOW_INFO ri, ci;
+	GR_WM_PROPERTIES props;
+	GR_WINDOW_ID w;
+	int found = 0;
+
+	GrGetWindowInfo(GR_ROOT_WINDOW_ID, &ri);
+	for (w = ri.child; w && !found; w = ci.sibling) {
+		GrGetWindowInfo(w, &ci);
+		if (!ci.child)
+			continue;
+		GrGetWMProperties(ci.child, &props);
+		if (props.title) {
+			if (!strcmp((char *)props.title, "Settings")) {
+				GrMapWindow(w);
+				GrRaiseWindow(w);
+				GrSetFocus(ci.child);
+				found = 1;
+			}
+			free(props.title);
+		}
+	}
+	return found;
+}
+
+int main(int argc, char **argv)
+{
+	GR_SCREEN_INFO si;
+	GR_EVENT ev;
+	int i;
+
+	if (GrOpen() < 0) {
+		fprintf(stderr, "sxset: cannot open Nano-X\n");
+		return 1;
+	}
+	if (raise_other()) {
+		GrClose();
+		return 0;
+	}
+	if (argc > 1)
+		for (i = 0; i < NPAGES; i++)
+			if (!strcmp(argv[1], page_names[i]))
+				page = i;
+	GrGetScreenInfo(&si);
+	scr_w = si.cols;
+	scr_h = si.rows;
+	load();
+
+	gc = GrNewGC();
+	GrSetGCUseBackground(gc, GR_FALSE);
+	win = GrNewWindowEx(GR_WM_PROPS_APPWINDOW | GR_WM_PROPS_NORESIZE, "Settings",
+		GR_ROOT_WINDOW_ID, (scr_w - WIN_W) / 2, (scr_h - 28 - WIN_H) / 2 - 10,
+		WIN_W, WIN_H, C_FACE);
+	GrSelectEvents(win, EVMASK);
+	GrMapWindow(win);
+	GrSetFocus(win);
+
+	for (;;) {
+		/* exposures come in pieces: paint once they have all arrived */
+		if (rep_f >= 0)		/* an arrow held down: first wait, then repeat */
+			GrGetNextEventTimeout(&ev, rep_count ? 70L : 400L);
+		else if (ex_on)
+			GrGetNextEventTimeout(&ev, EXPOSE_WAIT);
+		else if (page == P_DATETIME && !dt_edited && edit_f < 0 && drop_f < 0)
+			GrGetNextEventTimeout(&ev, 1000L);	/* the clock moves */
+		else
+			GrGetNextEvent(&ev);
+		switch (ev.type) {
+		case GR_EVENT_TYPE_TIMEOUT:
+			if (rep_f >= 0) {
+				rep_count++;
+				repeat_tick();
+			}
+			if (ex_on && drop_f >= 0) {
+				drop_forget();	/* a whole repaint covers the list */
+				ex_on = 0;
+				draw_all();
+			} else if (ex_on)
+				expose_paint(draw_all);	/* only what was uncovered */
+			else if (page == P_DATETIME && !dt_edited && edit_f < 0 &&
+			    drop_f < 0 && rep_f < 0) {
+				int m = dt_min;
+				dt_from_clock();
+				if (m != dt_min)
+					redraw_time_fields();
+			}
+			break;
+		case GR_EVENT_TYPE_EXPOSURE:
+			expose_add(&ev.exposure);
+			break;
+		case GR_EVENT_TYPE_BUTTON_DOWN:
+			GrSetFocus(win);
+			if (ev.button.changebuttons &
+			    (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
+				/* the wheel scrolls an open drop-down list */
+				if (drop_f >= 0)
+					drop_scroll_to(drop_top +
+						((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3));
+				break;
+			}
+			button_down(ev.button.x, ev.button.y);
+			break;
+		case GR_EVENT_TYPE_BUTTON_UP:
+			rep_f = -1;
+			drop_drag = -1;
+			button_up(ev.button.x, ev.button.y);
+			break;
+		case GR_EVENT_TYPE_MOUSE_MOTION:
+			if (drop_f >= 0)
+				drop_motion(ev.mouse.x, ev.mouse.y);
+			break;
+		case GR_EVENT_TYPE_KEY_DOWN:
+			if (drop_f >= 0) {
+				drop_key(ev.keystroke.ch);
+				break;
+			}
+			if (edit_key(ev.keystroke.ch))
+				break;
+			switch (ev.keystroke.ch) {
+			case MWKEY_TAB:		/* type into the date and time */
+				if (page == P_DATETIME)
+					start_edit(S_DAY);
+				break;
+			case MWKEY_LEFT:	set_page(page - 1); break;
+			case MWKEY_RIGHT:	set_page(page + 1); break;
+			case MWKEY_UP:		page_key(-1); break;
+			case MWKEY_DOWN:	page_key(1); break;
+			case '\r':
+			case '\n':		button_action(B_OK); break;
+			case MWKEY_ESCAPE:	button_action(B_CANCEL); break;
+			}
+			break;
+		case GR_EVENT_TYPE_CLOSE_REQ:
+			GrClose();
+			return 0;
+		}
+	}
+}
