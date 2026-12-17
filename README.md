@@ -74,9 +74,10 @@ moved over to SX-Linux's own display server, `sxwin`:
   Left and Right change the page, Up and Down the choice, Enter is OK.
 
 - Fractal (Start > Graphics > Fractal): draws the Mandelbrot set with
-  the 387 and says how long it took. Integer does the same sums on the
-  386 alone, to compare. Click the picture to zoom in, right-click to
-  zoom out.
+  the 387 and says how long it took: first the sums alone, then the
+  time with drawing the picture, which is most of it. Integer does the
+  same sums on the 386 alone, to compare. Click the picture to zoom in,
+  right-click to zoom out.
 
 - The Store (Start > System > Store): installs programs from a store
   server on a PC, and the System Update (see "Updating a card" below).
@@ -130,7 +131,9 @@ most every 10 minutes) and keeps backups in `store/backups/`. On the
 laptop, open the Store, press Server... and type the PC's address (the
 server prints it), then choose System Update and Update. It replaces the
 kernel, the programs and the start-up scripts, but not your settings or
-files. Restart afterwards. The kernel that was there stays as
+files, and it only writes the ones that changed since your card's
+version: the kernel stays when nobody changed it. Restart afterwards.
+When it does replace the kernel, the one that was there stays as
 `/boot/LINUX.OLD`: if the new one doesn't start, type `old` at the
 `boot:` prompt.
 

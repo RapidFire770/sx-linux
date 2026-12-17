@@ -53,6 +53,16 @@ merge_config() {
 		}' "$base" "$@"
 }
 
+# The time of the last commit that changed these files (seconds since
+# 1970), or 0 outside git. Builds stamp it instead of the time they run,
+# so the same sources give the same files, which the System Update then
+# leaves alone on the card.
+input_time() {
+	local t
+	t=$(cd "$TOP" && git log -1 --format=%ct -- "$@" 2>/dev/null || true)
+	echo "${t:-0}"
+}
+
 fetch() {
 	log "Fetching gray386linux $GRAY386_COMMIT"
 	if [ ! -d "$W/gray386linux/.git" ]; then
@@ -141,6 +151,9 @@ userland() {
 	} > "$W/busybox.paths"
 	[ -f "$W/busybox.orig" ] || cp "$bb/.config" "$W/busybox.orig"
 	merge_config "$W/busybox.orig" "$TOP/config/busybox.fragment" "$W/busybox.paths" > "$bb/.config"
+	# BusyBox puts its build time in its banner (see input_time)
+	export SOURCE_DATE_EPOCH
+	SOURCE_DATE_EPOCH=$(input_time versions.env config/busybox.fragment)
 	{ yes '' || true; } | make -C "$bb" -s oldconfig > /dev/null
 	make -C "$bb" -s -j"$JOBS" > "$W/busybox.log" 2>&1 || { tail -30 "$W/busybox.log"; exit 1; }
 	make -C "$bb" -s install > /dev/null
@@ -182,6 +195,12 @@ kernel() {
 	local kcc
 	kcc=$(kernel_cc)
 	log "Kernel"
+	# The same kernel sources give the same LINUX, byte for byte (see
+	# input_time): no build time, count, user or host name in it.
+	export KBUILD_BUILD_TIMESTAMP KBUILD_BUILD_VERSION=1 \
+		KBUILD_BUILD_USER=sx KBUILD_BUILD_HOST=sx-linux
+	KBUILD_BUILD_TIMESTAMP=$(TZ=UTC date -d "@$(input_time versions.env \
+		patches/linux config/kernel.fragment)" '+%Y-%m-%d %H:%M UTC')
 	[ -f "$W/kernel.orig" ] || cp "$KDIR/.config" "$W/kernel.orig"
 	merge_config "$W/kernel.orig" "$TOP/config/kernel.fragment" > "$KDIR/.config"
 	make -C "$KDIR" -s ARCH=i386 CC="$kcc" HOSTCC="$kcc" olddefconfig > /dev/null 2>&1

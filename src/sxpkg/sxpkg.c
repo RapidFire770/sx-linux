@@ -51,6 +51,9 @@
  * there is a whole kernel under LINUX at every moment. The update holds
  * plain files only, so a BusyBox program added since the card was
  * written gets no link of its own until the card is written again.
+ * Files that are the same as the card's, the kernel included, are left
+ * alone (same_body): build.sh makes the same files from the same sources,
+ * so an update writes only what really changed.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -275,6 +278,46 @@ static int body(int fd, long size, int out)
 	return 0;
 }
 
+#ifdef SXLINUX
+/*
+ * Read size bytes of data as body() does, comparing them with the file
+ * at path. 1: the same, 0: different (or no such file), -1: the package
+ * is cut short.
+ */
+static char cmpbuf[512];
+static int same_body(int fd, long size, const char *path)
+{
+	long left = (size + 511) & ~511L, rest = size;
+	int f = open(path, O_RDONLY), same = f >= 0, w;
+	struct stat st;
+
+	if (same && (fstat(f, &st) < 0 || st.st_size != size))
+		same = 0;
+	while (left > 0) {
+		if (read(fd, buf, 512) != 512) {
+			if (f >= 0)
+				close(f);
+			return -1;
+		}
+		left -= 512;
+		if (same && rest > 0) {
+			w = rest > 512 ? 512 : (int)rest;
+			if (read(f, cmpbuf, w) != w || memcmp(buf, cmpbuf, w))
+				same = 0;
+			rest -= w;
+		}
+	}
+	if (f >= 0)
+		close(f);
+	return same;
+}
+
+/* the update's files that differ from the card's, by their place in it */
+#define MAXSYS		8192
+static unsigned char changed[MAXSYS / 8];
+#define CHANGED(i)	(changed[(i) >> 3] & (1 << ((i) & 7)))
+#endif
+
 /* ---------- the installed list ---------- */
 
 static void app_path(char *out, const char *pid)
@@ -488,6 +531,9 @@ static int sys_install(const char *file, int yes)
 	char name[PATHLEN], path[PATHLEN], tmp[PATHLEN], ver[16], old[16], *slash;
 	long size, total = 0;
 	int fd, type, out, r = 0, count = 0, mode, kernel = 0;
+#ifdef SXLINUX
+	int idx = 0, all = 0, same;
+#endif
 
 	fd = open(file, O_RDONLY);
 	if (fd < 0)
@@ -502,12 +548,33 @@ static int sys_install(const char *file, int yes)
 			die("a system update holds app.txt and sys/ only, not", name);
 		if (type != '0' && type != '\0')
 			die("only plain files can be installed, not", name);
+#ifdef SXLINUX
+		if (idx >= MAXSYS)
+			die("too many files in", file);
+		if (!strcmp(name, KERNEL_ENTRY))
+			strcpy(path, KERNEL);
+		else
+			snprintf(path, sizeof(path), SYSROOT "%s", name + 3);
+		same = same_body(fd, size, path);
+		if (same < 0)
+			die("the package is cut short:", file);
+		all++;
+		if (!same) {
+			changed[idx >> 3] |= 1 << (idx & 7);
+			if (!strcmp(name, KERNEL_ENTRY))
+				kernel = 1;
+			total += size;
+			count++;
+		}
+		idx++;
+#else
 		if (!strcmp(name, KERNEL_ENTRY))
 			kernel = 1;
 		total += size;
 		count++;
 		if (body(fd, size, -1) < 0)
 			die("the package is cut short:", file);
+#endif
 	}
 #ifndef SXLINUX
 	if (kernel && !running_pm())
@@ -515,9 +582,17 @@ static int sys_install(const char *file, int yes)
 #endif
 	value(info, "version", ver, sizeof(ver));
 	read_line(SYS_VER, old, sizeof(old));
+#ifdef SXLINUX
+	printf("System update %s: %d of its %d files differ from this card's,"
+	       " %ld KB\n", ver, count, all, (total + 1023) / 1024);
+	printf("(system now: version %s)\n", old[0] ? old : "?");
+	if (!kernel)
+		printf("The kernel is the same: it stays as it is.\n");
+#else
 	printf("System update %s: %d file%s, %ld KB\n", ver, count,
 	       count == 1 ? "" : "s", (total + 1023) / 1024);
 	printf("(system now: version %s)\n", old[0] ? old : "?");
+#endif
 	if (kernel > 0)
 		printf("It replaces the kernel too. If the power goes off while it"
 		       " does, the card may not start and must be written again:"
@@ -529,6 +604,9 @@ static int sys_install(const char *file, int yes)
 
 	/* pass 2: each file beside the old one, then in its place */
 	lseek(fd, 0L, SEEK_SET);
+#ifdef SXLINUX
+	idx = 0;
+#endif
 	while (r == 0 && next_entry(fd, name, &size, &type)) {
 		if (strncmp(name, "sys/", 4)) {
 			body(fd, size, -1);
@@ -544,6 +622,14 @@ static int sys_install(const char *file, int yes)
 			body(fd, size, -1);
 			continue;
 		}
+#ifdef SXLINUX
+		same = !CHANGED(idx);
+		idx++;
+		if (same) {			/* the card has it already */
+			body(fd, size, -1);
+			continue;
+		}
+#endif
 		strcpy(tmp, path);
 		slash = strrchr(tmp, '/');
 		strcpy(slash + 1, "sxpkg.tmp");
@@ -597,6 +683,12 @@ static int sys_install(const char *file, int yes)
 		close(fd);
 	}
 	sync();
+#ifdef SXLINUX
+	if (!count) {
+		printf("Every file was already as in %s: nothing was written.\n", ver);
+		return 0;
+	}
+#endif
 	printf("Updated the system to %s. Restart to use it.\n", ver);
 	return 0;
 }
