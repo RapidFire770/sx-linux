@@ -42,9 +42,17 @@ moved over to SX-Linux's own display server, `sxwin`:
   let go of the button. Alt+F4 closes
   a window. Ctrl+Alt+Backspace leaves the desktop at once.
 
-The programs (Terminal, Files, Text Editor, Settings, ...) come over from
+- The Terminal (Start > System > Terminal, the desktop icon, or
+  right-click the desktop > Open Terminal): a shell in a window. Drag its
+  edges or maximize it and the programs in it (`vi`, `less`, `top`) use
+  the new size. The scroll bar and the mouse wheel show the last 1000
+  lines. Drag over text to select it; right-click for Copy and Paste.
+  Its colours come from `/etc/nxterm.look` (`white`, `black` or `green`).
+  Text programs typed in the Run box open in a Terminal.
+
+The other programs (Files, Text Editor, Settings, ...) come over from
 SX-ELKS next; each gets its Start menu entry and desktop icon when it
-arrives. Until then the desktop has no icons.
+arrives.
 
 While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
 ssh or telnet from a PC, or leave the desktop first.

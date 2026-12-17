@@ -40,6 +40,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
 | `src/sxwin/` | The display server and its library (see "The display server" below): `sxwin` (server: `server.c` requests and clients, `win.c` the window tree and events, `wm.c` the Win95 frames, `pic.c` drawing into pictures, `screen.c` the VGA, `input.c` mouse and keyboard), `libnano-X.a` + `nano-X.h` (`lib.c`, Nano-X names), `proto.h` (the protocol), `common.h` (palette, fonts), `fonts.h` (generated), `sxwtest` (test app and benchmark). Built before the other programs. |
 | `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down) and `sxmsg` (message box, used for Help). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
+| `src/nxterm/` | The Terminal: SX-ELKS's (Microwindows' `nxterm` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0016, 0019, 0022), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX`. The name stays `nxterm` because sxdesk starts it by that name. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
 | `tools/mkfonts.py` | Writes `src/sxwin/fonts.h` from Microwindows' compiled fonts (`tools/mkfonts.py MICROWINDOWS_SRC > src/sxwin/fonts.h`). The output is kept in git. |
 | `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. |
@@ -169,6 +170,11 @@ SX-ELKS programs port with small changes; the server underneath is new.
 - Input: `/dev/input/mice` switched to ImPS/2 (wheel), the console in
   `K_MEDIUMRAW` with our own US keymap; keys with only a modifier send
   nothing.
+- `GrRegisterInput(fd)` adds a file (a terminal's pty) to the wait in
+  `GrGetNextEvent`, which returns `GR_EVENT_TYPE_FDINPUT` for it; server
+  events go first. `GrNewCursor` is accepted but the pointer stays the
+  arrow. `MWINCLUDECOLORS` gives Microwindows' colour names (`BLACK`,
+  `LTGRAY`, ...).
 - A second `sxwin` refuses to start while one answers on the socket; a
   socket left by a killed server is replaced.
 - `SXWIN_HEADLESS=1` keeps the screen in memory (no VGA, no input) so the
@@ -178,6 +184,14 @@ SX-ELKS programs port with small changes; the server underneath is new.
 
 Pitfalls:
 
+- Terminal: a character in the last column must leave the cursor there
+  and wrap only before the next character (VT100 "pending wrap"), or a
+  line exactly as wide as the window plus a newline leaves a blank line
+  (`top` showed gaps). The Terminal's pty gets the window size
+  (`TIOCSWINSZ`) at start and on every resize, so the kernel sends
+  `SIGWINCH`; `COLUMNS`/`LINES` are not set, since they would go stale.
+  BusyBox `less` wraps long lines itself and adds an empty line after
+  one exactly as wide as the window, on any terminal.
 - Switch the console to `KD_GRAPHICS` **before** vga16fb changes the
   mode. The console saves its text when it goes to graphics; in graphics
   mode the text memory reads `0xFF` and the shell comes back as white

@@ -81,6 +81,30 @@ typedef struct {
 				(((uint32_t)(unsigned char)(a)) << 24)))
 #define GR_RGB(r, g, b)		GR_ARGB(255, (r), (g), (b))
 #define GR_NOCOLOR		0x01000000L
+#define MWRGB(r, g, b)		GR_RGB((r), (g), (b))
+
+#ifdef MWINCLUDECOLORS
+/* Microwindows' names for the 16 VGA colours (mwtypes.h) */
+#define BLACK		MWRGB(0, 0, 0)
+#define BLUE		MWRGB(0, 0, 128)
+#define GREEN		MWRGB(0, 128, 0)
+#define CYAN		MWRGB(0, 128, 128)
+#define RED		MWRGB(128, 0, 0)
+#define MAGENTA		MWRGB(128, 0, 128)
+#define BROWN		MWRGB(128, 128, 0)
+#define LTGRAY		MWRGB(192, 192, 192)
+#define GRAY		MWRGB(128, 128, 128)
+#define LTBLUE		MWRGB(0, 0, 255)
+#define LTGREEN		MWRGB(0, 255, 0)
+#define LTCYAN		MWRGB(0, 255, 255)
+#define LTRED		MWRGB(255, 0, 0)
+#define LTMAGENTA	MWRGB(255, 0, 255)
+#define YELLOW		MWRGB(255, 255, 0)
+#define WHITE		MWRGB(255, 255, 255)
+#endif
+
+/* GrCopyArea's op: only a plain copy */
+#define MWROP_COPY		0
 
 /* drawing modes */
 #define GR_MODE_COPY		0
@@ -555,6 +579,14 @@ void		GrGetNextEvent(GR_EVENT *ep);
 void		GrGetNextEventTimeout(GR_EVENT *ep, GR_TIMEOUT timeout);
 void		GrCheckNextEvent(GR_EVENT *ep);
 int		GrQueueLength(void);
+void		GrRegisterInput(int fd);
+void		GrUnregisterInput(int fd);
+void		GrError(const char *fmt, ...);
+GR_CURSOR_ID	GrNewCursor(GR_SIZE width, GR_SIZE height, GR_COORD hotx,
+			GR_COORD hoty, GR_COLOR fg, GR_COLOR bg,
+			GR_BITMAP *fgbitmap, GR_BITMAP *bgbitmap);
+void		GrSetWindowCursor(GR_WINDOW_ID wid, GR_CURSOR_ID cid);
+void		GrDestroyCursor(GR_CURSOR_ID cid);
 void		GrPrepareSelect(int *maxfd, void *rfdset);
 void		GrServiceSelect(void *rfdset, GR_FNCALLBACKEVENT fncb);
 

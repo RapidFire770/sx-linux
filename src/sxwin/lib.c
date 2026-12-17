@@ -14,6 +14,7 @@
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
 #include <errno.h>
+#include <stdarg.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -565,6 +566,31 @@ static int pop_event(GR_EVENT *ep)
 	return 1;
 }
 
+/*
+ * Other files the program waits on with GrRegisterInput (a terminal's
+ * pty): GrGetNextEvent returns GR_EVENT_TYPE_FDINPUT when one can be read.
+ * Server events go first, so a busy pty can't starve the keyboard.
+ */
+#define MAXFDS	4
+static int infds[MAXFDS], ninfds;
+
+void GrRegisterInput(int fd)
+{
+	if (ninfds < MAXFDS && fd >= 0)
+		infds[ninfds++] = fd;
+}
+
+void GrUnregisterInput(int fd)
+{
+	int i;
+
+	for (i = 0; i < ninfds; i++)
+		if (infds[i] == fd) {
+			infds[i] = infds[--ninfds];
+			return;
+		}
+}
+
 void GrGetNextEventTimeout(GR_EVENT *ep, GR_TIMEOUT timeout)
 {
 	struct timeval end, now;
@@ -591,8 +617,8 @@ void GrGetNextEventTimeout(GR_EVENT *ep, GR_TIMEOUT timeout)
 		end.tv_usec -= 1000000;
 	}
 	for (;;) {
-		struct pollfd pf = { sock, POLLIN, 0 };
-		int ms = -1, k;
+		struct pollfd pf[1 + MAXFDS];
+		int ms = -1, k, i;
 
 		if (timeout != GR_TIMEOUT_BLOCK) {
 			gettimeofday(&now, NULL);
@@ -603,16 +629,31 @@ void GrGetNextEventTimeout(GR_EVENT *ep, GR_TIMEOUT timeout)
 				return;
 			}
 		}
-		k = poll(&pf, 1, ms);
+		pf[0].fd = sock;
+		pf[0].events = POLLIN;
+		pf[0].revents = 0;
+		for (i = 0; i < ninfds; i++) {
+			pf[1 + i].fd = infds[i];
+			pf[1 + i].events = POLLIN;
+			pf[1 + i].revents = 0;
+		}
+		k = poll(pf, 1 + ninfds, ms);
 		if (k < 0 && errno == EINTR) {
 			/* a signal: let the program look at it */
 			ep->type = GR_EVENT_TYPE_NONE;
 			return;
 		}
-		if (k > 0)
+		if (k > 0 && pf[0].revents)
 			read_some(0);
 		if (pop_event(ep))
 			return;
+		for (i = 0; k > 0 && i < ninfds; i++)
+			if (pf[1 + i].revents) {
+				/* POLLHUP too: the read then tells the program */
+				ep->type = GR_EVENT_TYPE_FDINPUT;
+				ep->fdinput.fd = infds[i];
+				return;
+			}
 	}
 }
 
@@ -651,6 +692,34 @@ void GrServiceSelect(void *rfdset, GR_FNCALLBACKEVENT fncb)
 		read_some(0);
 	while (pop_event(&ev))
 		fncb(&ev);
+}
+
+void GrError(const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	vfprintf(stderr, fmt, ap);
+	va_end(ap);
+}
+
+/*
+ * The pointer is always the arrow: a program's own cursor is accepted
+ * and not shown.
+ */
+GR_CURSOR_ID GrNewCursor(GR_SIZE width, GR_SIZE height, GR_COORD hotx,
+			 GR_COORD hoty, GR_COLOR fg, GR_COLOR bg,
+			 GR_BITMAP *fgbitmap, GR_BITMAP *bgbitmap)
+{
+	return 1;
+}
+
+void GrSetWindowCursor(GR_WINDOW_ID wid, GR_CURSOR_ID cid)
+{
+}
+
+void GrDestroyCursor(GR_CURSOR_ID cid)
+{
 }
 
 /* ---- GCs ---- */
