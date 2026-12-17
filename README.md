@@ -55,14 +55,15 @@ moved over to SX-Linux's own display server, `sxwin`:
   several files at once, Rename, New Folder, Properties, tar files (Make
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
-  (text files open in the Text Editor). The USB stick and Print are
-  greyed out until their parts come over.
+  (text files open in the Text Editor); right-click > Print... prints
+  it. The USB stick is greyed out until its driver comes over.
 - The Text Editor (Start > Accessories > Text Editor, the desktop icon,
   or open a text file in Files): File > New, Open, Save, Save As, Edit >
   Cut, Copy, Paste and Select All (also Ctrl+X/C/V, and right-click),
   selecting with the mouse, the scroll bars and the wheel, and long lines
   that scroll sideways. Files of up to 16,000 lines. It shares its
-  clipboard with the Terminal. Print waits for printing to come over.
+  clipboard with the Terminal. File > Print... saves the file and opens
+  the Print window.
 - Settings (Start > Settings, or right-click the desktop > Properties):
   the wallpaper and desktop colour, desktop sounds, the colour scheme of
   title bars, the Terminal's colours, the mouse, and the date, time and
@@ -87,8 +88,15 @@ moved over to SX-Linux's own display server, `sxwin`:
   store server as one tar file; Restore puts a chosen one back. The
   start-up scripts in `/etc` are left out, so an older backup can't undo
   a System Update. The USB stick choice waits for a USB driver.
+- Print (Files' right-click > Print..., or the Text Editor's File >
+  Print...): prints a file on a printer of the PC that runs the store
+  server, started with `--print` (`python3 tools/store-server.py --github
+  --print`). Pick the printer, the copies and landscape; Enter prints.
+  Text files print as they are; the PC's own programs print the rest.
+  `sxprint -l` lists the printers, `sxprint -t FILE` prints without the
+  window.
 
-The other programs (Print, the Music Player, ...) come over from SX-ELKS
+The other programs (the Music Player, ...) come over from SX-ELKS
 next; each gets its Start menu entry and desktop icon when it arrives.
 
 While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use

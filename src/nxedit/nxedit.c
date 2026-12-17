@@ -1769,8 +1769,8 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
  * Ctrl+O and Ctrl+S do the same. Open and Save As show a dialog with the
  * files in a folder and a name field. Unsaved changes are asked about
  * before New, Open and closing. Print... saves the file, then opens
- * SX-ELKS's Print window (/bin/sxprint) on it; SX-Linux says printing
- * isn't there yet until sxprint comes over.
+ * the Print window (sxprint: /bin on SX-ELKS, /usr/bin on SX-Linux) on
+ * it; without sxprint it says printing isn't on the card.
  */
 #define MBAR_H      20
 #define C_FACE      GR_RGB(192, 192, 192)
