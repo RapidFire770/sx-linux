@@ -530,9 +530,15 @@ static int installed(char act, const char *arg)
 	switch (act) {
 	case A_RUN:
 		return arg && prog_there(arg);
+#ifdef SXLINUX
+	case A_USB:			/* no USB stick driver yet */
+		return 0;
+#endif
 	case A_TRASH:
 	case A_EMPTY_TRASH:
+#ifndef SXLINUX
 	case A_USB:
+#endif
 	case A_OPEN_ICON:
 		return act == A_OPEN_ICON || prog_there("sxfiles");
 	case A_IMAGE:
