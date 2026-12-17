@@ -1,0 +1,3301 @@
+/*
+ * NXEDIT - ELKS/Nano-X swap-backed text editor
+ *
+ * This version is designed for ELKS-class 16-bit systems using Nano-X.
+ *
+ * Contributors: Anton Andreev (@toncho11), Greg Haerr (@ghaerr)
+ *
+ * The editor keeps a small editable RAM cache. Dirty lines remain in RAM.
+ * A dirty line is appended to the swap file only when:
+ *
+ *   1. the cache is full and that dirty slot must be reused,
+ *   2. Ctrl-S saves the document,
+ *   3. the editor quits,
+ *   4. a structural edit such as split/merge needs stable line data.
+ *
+ * Normal typing, Backspace/Delete inside a line, cursor movement, redraw,
+ * Home/End, and moving between cached lines do not write to disk.
+ *
+ * CONTROL VARIABLES / TUNING
+ * --------------------------
+ *   SWAP_COUNTER_TRIES  Retry count for FAT-safe per-instance swap file.
+ *   MAX_LINES       Maximum logical lines.
+ *   MAX_LINE_LEN    Maximum bytes in one logical line.
+ *   CACHE_LINES     Editable RAM line cache. Increase this to reduce writes.
+ *   TAB_WIDTH       Spaces inserted for Tab.
+ *
+ * HOW STORAGE WORKS
+ * -----------------
+ * line_table[] stores the latest flushed location of each logical line.
+ * cache[] stores recently used lines and may contain dirty newer versions.
+ *
+ * If a cache line is dirty, it is newer than line_table[] and is authoritative.
+ * When flushed, it is appended to a per-instance swap file and line_table[] is updated.
+ *
+ * Old swap blocks are never deleted, overwritten, compressed, or compacted.
+ * They simply become unreachable. This is done to gain speed as we often
+ * have enough disk space, but not enough RAM and CPU.
+ *
+ * BASIC CONTROLS
+ * --------------
+ *   Text keys       insert character
+ *   Arrows          move cursor
+ *   Home / End      line start / line end
+ *   Page Up/Down    scroll
+ *   Backspace       delete left, or merge with previous line at column zero
+ *   Delete          delete under cursor, or merge next line at EOL
+ *   Enter           split line
+ *   Tab             insert spaces
+ *   Ctrl-S          save
+ *   Ctrl-X/C/V      cut, copy, paste (SX-ELKS; drag the mouse to select,
+ *                   right-click for a menu; the clipboard is /tmp/clipboard)
+ *   Escape          quit
+ *
+ * SX-ELKS: lines longer than the window scroll sideways. The view follows
+ * the cursor in jumps of HSTEP columns, and the scroll bar at the bottom
+ * moves it with the mouse.
+ *
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dirent.h>
+
+#if SXLINUX
+#define MWINCLUDECOLORS         /* BLACK, WHITE, ... from nano-X.h */
+#endif
+#include <nano-X.h>
+
+/* ---------- user-tunable limits ---------- */
+
+#define SWAP_COUNTER_TRIES 10
+#if SXLINUX
+/* SX-Linux has megabytes to spare: longer files, fewer swap writes */
+#define MAX_LINES       16000
+#define CACHE_LINES     64
+#else
+#define MAX_LINES       512
+#define CACHE_LINES     8
+#endif
+#define MAX_LINE_LEN    240
+#define TAB_WIDTH       5
+
+#define TITLE           "Text Editor"
+#define COLS            80
+#define LINES           25
+
+#define FGCOLOR         BLACK
+#define BGCOLOR         WHITE
+
+#define LEFT_MARGIN     6
+#define TOP_MARGIN      14
+
+#define BLOCK_MAGIC     0xBA57U
+#define BLOCK_VALID     0x0001U
+
+/* ---------- compatibility fallbacks ---------- */
+
+#ifndef MWKEY_ESCAPE
+#define MWKEY_ESCAPE    27
+#endif
+#ifndef MWKEY_ENTER
+#define MWKEY_ENTER     13
+#endif
+#ifndef MWKEY_BACKSPACE
+#define MWKEY_BACKSPACE 8
+#endif
+#ifndef MWKEY_TAB
+#define MWKEY_TAB       9
+#endif
+#ifndef MWKEY_DELETE
+#define MWKEY_DELETE    127
+#endif
+
+#ifndef MWKMOD_CTRL
+#define MWKMOD_CTRL     0x0004
+#endif
+
+/* ---------- internal key codes ---------- */
+
+#define K_NONE      0
+#define K_TEXT      1
+#define K_ESC       2
+#define K_LEFT      3
+#define K_RIGHT     4
+#define K_UP        5
+#define K_DOWN      6
+#define K_HOME      7
+#define K_END       8
+#define K_PGUP      9
+#define K_PGDN      10
+#define K_BS        11
+#define K_DEL       12
+#define K_ENTER     13
+#define K_TAB       14
+#define K_SAVE      15
+#define K_NEW       16
+#define K_OPEN      17
+#define K_CUT       18
+#define K_COPY      19
+#define K_PASTE     20
+
+/* ---------- repaint actions ---------- */
+
+#define PAINT_NONE       0
+#define PAINT_CURSOR     1
+#define PAINT_LINE_TAIL  2
+#define PAINT_FROM_LINE  3
+#define PAINT_FULL       4
+#define PAINT_STATUS     5
+
+/* ---------- cursor repaint policy ---------- */
+
+/*
+ * Cursor movement uses the default small repair path only:
+ * erase the old vertical cursor line with BGCOLOR, then retype the
+ * single character at the old cursor column, without clearing a rectangle.
+ */
+
+typedef struct {
+    int mode;
+    unsigned short line;
+    unsigned short col;
+} PaintAction;
+
+/* ---------- swap structures ---------- */
+
+typedef unsigned long disk_off_t;
+
+typedef struct {
+    unsigned short magic;
+    unsigned short len;
+    unsigned short flags;
+    unsigned short gen;
+} BlockHeader;
+
+typedef struct {
+    disk_off_t off;
+    unsigned short len;
+    unsigned short gen;
+    unsigned char valid;
+} LineRef;
+
+typedef struct {
+    unsigned short line_no;
+    unsigned short gen;
+    unsigned char valid;
+    char text[MAX_LINE_LEN + 1];
+} LineCache;
+
+/* ---------- globals kept deliberately small ---------- */
+
+static int WIN_W, WIN_H;
+static int CHAR_WIDTH, LINE_HEIGHT;
+
+static LineRef line_table[MAX_LINES];
+static LineCache cache[CACHE_LINES];
+
+static char current_file[128];
+static char editbuf[MAX_LINE_LEN + 1];
+static char scratch[MAX_LINE_LEN + 1];
+
+static unsigned short line_count = 1;
+static unsigned short edit_line = 0;
+static unsigned short edit_len = 0;
+static unsigned char edit_dirty = 0;
+
+static unsigned short cx = 0;
+static unsigned short cy = 0;
+static int scroll_y = 0;
+/* SX-ELKS: the first column shown (lines longer than the window scroll
+   sideways), the one the text was last drawn with, and the longest line
+   seen on screen (for the bottom scroll bar) */
+static int scroll_x = 0;
+static int drawn_x = 0;
+static int long_len = 0;
+#define COL_X(c)    (LEFT_MARGIN + ((int)(c) - scroll_x) * CHAR_WIDTH)
+#define HSTEP       8           /* columns per arrow click; edges jump this much */
+
+static int swap_fd = -1;
+static char swap_path[32];
+
+static GR_WINDOW_ID win;
+static GR_GC_ID gc;
+
+static PaintAction paint_action;
+
+/*
+ * SX-ELKS: a selection runs from (sel_line, sel_col) to the cursor.
+ * Mouse drag or Edit > Select All make one; Cut, Copy and Paste use the
+ * clipboard file, which the Terminal shares.
+ */
+#define CLIP_FILE       "/tmp/clipboard"
+#define C_SEL           GR_RGB(0, 0, 128)
+static unsigned char sel_on;
+static unsigned short sel_line, sel_col;
+static unsigned char dragging;
+static unsigned char doc_dirty;
+
+/* ---------- small utilities ---------- */
+
+static unsigned short c_strlen_u(const char *s)
+{
+    unsigned short n;
+
+    n = 0;
+    while (s[n] != '\0' && n < MAX_LINE_LEN) {
+        n++;
+    }
+    return n;
+}
+
+static void cache_invalidate_all(void)
+{
+    unsigned short i;
+
+    for (i = 0; i < CACHE_LINES; i++) {
+        cache[i].valid = 0;
+    }
+}
+
+static void line_set_empty(unsigned short n)
+{
+    line_table[n].off = 0L;
+    line_table[n].len = 0;
+    line_table[n].gen = 0;
+    line_table[n].valid = 1;
+}
+
+static void paint_set(int mode, unsigned short line, unsigned short col)
+{
+    paint_action.mode = mode;
+    paint_action.line = line;
+    paint_action.col = col;
+}
+
+/* ---------- append-only swap file ---------- */
+
+static int swap_open_file(void)
+{
+    unsigned short attempt;
+    unsigned int pid_part;
+
+    swap_path[0] = '\0';
+    pid_part = (unsigned int)(getpid() % 100000);
+
+    for (attempt = 0; attempt < SWAP_COUNTER_TRIES; attempt++) {
+        sprintf(swap_path, "/tmp/NX%05u%c.SWP",
+                pid_part, (char)('0' + attempt));
+
+        swap_fd = open(swap_path,
+                       O_RDWR | O_CREAT | O_EXCL | O_TRUNC,
+                       0600);
+        if (swap_fd >= 0) {
+            return 0;
+        }
+    }
+
+    swap_path[0] = '\0';
+    return -1;
+}
+
+static void swap_close_file(void)
+{
+    if (swap_fd >= 0) {
+        close(swap_fd);
+        swap_fd = -1;
+    }
+
+    if (swap_path[0] != '\0') {
+        unlink(swap_path);
+        swap_path[0] = '\0';
+    }
+}
+
+static int swap_append_line(const char *buf, unsigned short len,
+                            unsigned short gen, disk_off_t *out_off)
+{
+    BlockHeader h;
+    long pos;
+    int wr;
+
+    if (swap_fd < 0) {
+        return -1;
+    }
+
+    if (len > MAX_LINE_LEN) {
+        len = MAX_LINE_LEN;
+    }
+
+    pos = lseek(swap_fd, 0L, SEEK_END);
+    if (pos < 0L) {
+        return -1;
+    }
+
+    h.magic = BLOCK_MAGIC;
+    h.len = len;
+    h.flags = BLOCK_VALID;
+    h.gen = gen;
+
+    wr = write(swap_fd, (char *)&h, sizeof(h));
+    if (wr != (int)sizeof(h)) {
+        return -1;
+    }
+
+    if (len != 0) {
+        wr = write(swap_fd, buf, len);
+        if (wr != (int)len) {
+            return -1;
+        }
+    }
+
+    *out_off = (disk_off_t)pos;
+    return 0;
+}
+
+static int swap_read_line(disk_off_t off, char *buf, unsigned short maxlen)
+{
+    BlockHeader h;
+    unsigned short n;
+    int rd;
+
+    if (swap_fd < 0 || maxlen == 0) {
+        return -1;
+    }
+
+    if (lseek(swap_fd, (long)off, SEEK_SET) < 0L) {
+        return -1;
+    }
+
+    rd = read(swap_fd, (char *)&h, sizeof(h));
+    if (rd != (int)sizeof(h)) {
+        return -1;
+    }
+
+    if (h.magic != BLOCK_MAGIC) {
+        return -1;
+    }
+
+    n = h.len;
+    if (n >= maxlen) {
+        n = maxlen - 1;
+    }
+
+    if (n != 0) {
+        rd = read(swap_fd, buf, n);
+        if (rd != (int)n) {
+            return -1;
+        }
+    }
+
+    buf[n] = '\0';
+    return (int)n;
+}
+
+static int line_write_new(unsigned short n, const char *buf, unsigned short len)
+{
+    disk_off_t off;
+    unsigned short gen;
+
+    if (n >= MAX_LINES) {
+        return -1;
+    }
+
+    gen = line_table[n].gen + 1;
+
+    if (swap_append_line(buf, len, gen, &off) < 0) {
+        return -1;
+    }
+
+    line_table[n].off = off;
+    line_table[n].len = len;
+    line_table[n].gen = gen;
+    line_table[n].valid = 1;
+
+    cache_invalidate_all();
+    return 0;
+}
+
+static int line_read(unsigned short n, char *buf, unsigned short maxlen)
+{
+    if (n >= line_count || !line_table[n].valid) {
+        if (maxlen != 0) {
+            buf[0] = '\0';
+        }
+        return 0;
+    }
+
+    if (line_table[n].len == 0) {
+        if (maxlen != 0) {
+            buf[0] = '\0';
+        }
+        return 0;
+    }
+
+    return swap_read_line(line_table[n].off, buf, maxlen);
+}
+
+/* ---------- edit buffer ---------- */
+
+static int flush_edit_line(void)
+{
+    if (!edit_dirty) {
+        return 0;
+    }
+
+    editbuf[edit_len] = '\0';
+    if (line_write_new(edit_line, editbuf, edit_len) < 0) {
+        return -1;
+    }
+
+    edit_dirty = 0;
+    return 0;
+}
+
+static int load_edit_line(unsigned short n)
+{
+    int r;
+
+    if (n >= line_count) {
+        return -1;
+    }
+
+    if (flush_edit_line() < 0) {
+        return -1;
+    }
+
+    r = line_read(n, editbuf, sizeof(editbuf));
+    if (r < 0) {
+        editbuf[0] = '\0';
+        edit_len = 0;
+    } else {
+        edit_len = (unsigned short)r;
+    }
+
+    edit_line = n;
+    edit_dirty = 0;
+
+    if (cx > edit_len) {
+        cx = edit_len;
+    }
+
+    return 0;
+}
+
+static void ensure_edit_current(void)
+{
+    if (edit_line != cy) {
+        load_edit_line(cy);
+    }
+}
+
+static char *cache_get_line(unsigned short n)
+{
+    unsigned short i;
+    unsigned short slot;
+
+    if (n == edit_line) {
+        return editbuf;
+    }
+
+    for (i = 0; i < CACHE_LINES; i++) {
+        if (cache[i].valid &&
+            cache[i].line_no == n &&
+            cache[i].gen == line_table[n].gen) {
+            return cache[i].text;
+        }
+    }
+
+    slot = n % CACHE_LINES;
+    cache[slot].line_no = n;
+    cache[slot].gen = line_table[n].gen;
+    cache[slot].valid = 1;
+
+    if (line_read(n, cache[slot].text, sizeof(cache[slot].text)) < 0) {
+        cache[slot].text[0] = '\0';
+    }
+
+    return cache[slot].text;
+}
+
+/* ---------- document loading/saving ---------- */
+
+static void doc_new_empty(void)
+{
+    sel_on = 0;
+    line_count = 1;
+    line_set_empty(0);
+    edit_line = 0;
+    edit_len = 0;
+    edit_dirty = 0;
+    editbuf[0] = '\0';
+    cx = 0;
+    cy = 0;
+    cache_invalidate_all();
+
+    line_write_new(0, "", 0);
+    load_edit_line(0);
+}
+
+static void load_file(const char *name)
+{
+    FILE *f;
+    char inbuf[MAX_LINE_LEN + 8];
+    unsigned short len;
+    char *p;
+
+    strncpy(current_file, name, sizeof(current_file) - 1);
+    current_file[sizeof(current_file) - 1] = '\0';
+
+    /* SX-ELKS: forget the previous document (File > Open) */
+    sel_on = 0;
+    edit_dirty = 0;
+    cache_invalidate_all();
+    cx = 0;
+    cy = 0;
+
+    f = fopen(name, "r");
+    if (f == NULL) {
+        doc_new_empty();
+        return;
+    }
+
+    line_count = 0;
+
+    while (line_count < MAX_LINES && fgets(inbuf, sizeof(inbuf), f) != NULL) {
+        p = inbuf;
+        len = 0;
+
+        while (*p != '\0' && *p != '\n' && *p != '\r' && len < MAX_LINE_LEN) {
+            if (*p == '\t') {
+                unsigned short k;
+                for (k = 0; k < TAB_WIDTH && len < MAX_LINE_LEN; k++) {
+                    scratch[len++] = ' ';
+                }
+            } else {
+                scratch[len++] = *p;
+            }
+            p++;
+        }
+
+        scratch[len] = '\0';
+        line_set_empty(line_count);
+        line_write_new(line_count, scratch, len);
+        line_count++;
+    }
+
+    fclose(f);
+
+    if (line_count == 0) {
+        doc_new_empty();
+    } else {
+        cx = 0;
+        cy = 0;
+        edit_line = 0;
+        edit_dirty = 0;
+        load_edit_line(0);
+    }
+}
+
+static int save_file(void)
+{
+    FILE *f;
+    unsigned short i;
+    char *s;
+
+    if (current_file[0] == '\0') {
+        return -1;
+    }
+
+    if (flush_edit_line() < 0) {
+        return -1;
+    }
+
+    f = fopen(current_file, "w");
+    if (f == NULL) {
+        return -1;
+    }
+
+    for (i = 0; i < line_count; i++) {
+        if (i == edit_line) {
+            s = editbuf;
+        } else {
+            if (line_read(i, scratch, sizeof(scratch)) < 0) {
+                scratch[0] = '\0';
+            }
+            s = scratch;
+        }
+
+        fputs(s, f);
+        fputc('\n', f);
+    }
+
+    fclose(f);
+    return 0;
+}
+
+/* ---------- editing operations ---------- */
+
+static void insert_char(int ch)
+{
+    unsigned short i;
+
+    ensure_edit_current();
+
+    if (edit_len >= MAX_LINE_LEN) {
+        return;
+    }
+
+    if (cx > edit_len) {
+        cx = edit_len;
+    }
+
+    for (i = edit_len; i > cx; i--) {
+        editbuf[i] = editbuf[i - 1];
+    }
+
+    editbuf[cx] = (char)ch;
+    edit_len++;
+    cx++;
+    editbuf[edit_len] = '\0';
+    edit_dirty = 1;
+}
+
+static void insert_tab(void)
+{
+    unsigned short i;
+
+    for (i = 0; i < TAB_WIDTH; i++) {
+        insert_char(' ');
+    }
+}
+
+static void backspace_key(void)
+{
+    unsigned short i;
+    unsigned short prev_len;
+    unsigned short cur_len;
+
+    ensure_edit_current();
+
+    if (cx > 0) {
+        for (i = cx - 1; i < edit_len; i++) {
+            editbuf[i] = editbuf[i + 1];
+        }
+        edit_len--;
+        cx--;
+        edit_dirty = 1;
+        return;
+    }
+
+    if (cy == 0) {
+        return;
+    }
+
+    /* Merge current line into previous line. */
+    cur_len = edit_len;
+
+    flush_edit_line();
+
+    line_read((unsigned short)(cy - 1), scratch, sizeof(scratch));
+    prev_len = c_strlen_u(scratch);
+
+    if ((unsigned short)(prev_len + cur_len) > MAX_LINE_LEN) {
+        return;
+    }
+
+    for (i = 0; i < cur_len && prev_len + i < MAX_LINE_LEN; i++) {
+        scratch[prev_len + i] = editbuf[i];
+    }
+    scratch[prev_len + cur_len] = '\0';
+
+    line_write_new((unsigned short)(cy - 1), scratch,
+                   (unsigned short)(prev_len + cur_len));
+
+    for (i = cy; i + 1 < line_count; i++) {
+        line_table[i] = line_table[i + 1];
+    }
+
+    line_count--;
+    cy--;
+    cx = prev_len;
+    cache_invalidate_all();
+    load_edit_line(cy);
+}
+
+static void delete_key(void)
+{
+    unsigned short i;
+    unsigned short next_len;
+
+    ensure_edit_current();
+
+    if (cx < edit_len) {
+        for (i = cx; i < edit_len; i++) {
+            editbuf[i] = editbuf[i + 1];
+        }
+        edit_len--;
+        edit_dirty = 1;
+        return;
+    }
+
+    if (cy + 1 >= line_count) {
+        return;
+    }
+
+    /* Merge next line into current line. */
+    line_read((unsigned short)(cy + 1), scratch, sizeof(scratch));
+    next_len = c_strlen_u(scratch);
+
+    if ((unsigned short)(edit_len + next_len) > MAX_LINE_LEN) {
+        return;
+    }
+
+    for (i = 0; i < next_len; i++) {
+        editbuf[edit_len + i] = scratch[i];
+    }
+    edit_len += next_len;
+    editbuf[edit_len] = '\0';
+    edit_dirty = 1;
+
+    for (i = cy + 1; i + 1 < line_count; i++) {
+        line_table[i] = line_table[i + 1];
+    }
+
+    line_count--;
+    cache_invalidate_all();
+}
+
+static void enter_key(void)
+{
+    unsigned short i;
+    unsigned short tail_len;
+
+    ensure_edit_current();
+
+    if (line_count >= MAX_LINES) {
+        return;
+    }
+
+    if (cx > edit_len) {
+        cx = edit_len;
+    }
+
+    tail_len = edit_len - cx;
+
+    for (i = 0; i < tail_len; i++) {
+        scratch[i] = editbuf[cx + i];
+    }
+    scratch[tail_len] = '\0';
+
+    edit_len = cx;
+    editbuf[edit_len] = '\0';
+    edit_dirty = 1;
+    flush_edit_line();
+
+    for (i = line_count; i > cy + 1; i--) {
+        line_table[i] = line_table[i - 1];
+    }
+
+    line_set_empty((unsigned short)(cy + 1));
+    line_write_new((unsigned short)(cy + 1), scratch, tail_len);
+    line_count++;
+
+    cy++;
+    cx = 0;
+    cache_invalidate_all();
+    load_edit_line(cy);
+}
+
+static void move_left(void)
+{
+    if (cx > 0) {
+        cx--;
+    } else if (cy > 0) {
+        load_edit_line((unsigned short)(cy - 1));
+        cy--;
+        cx = edit_len;
+    }
+}
+
+static void move_right(void)
+{
+    ensure_edit_current();
+
+    if (cx < edit_len) {
+        cx++;
+    } else if (cy + 1 < line_count) {
+        cy++;
+        cx = 0;
+        load_edit_line(cy);
+    }
+}
+
+static void move_up(void)
+{
+    unsigned short oldx;
+
+    if (cy == 0) {
+        return;
+    }
+
+    oldx = cx;
+    cy--;
+    load_edit_line(cy);
+    if (oldx < edit_len) {
+        cx = oldx;
+    } else {
+        cx = edit_len;
+    }
+}
+
+static void move_down(void)
+{
+    unsigned short oldx;
+
+    if (cy + 1 >= line_count) {
+        return;
+    }
+
+    oldx = cx;
+    cy++;
+    load_edit_line(cy);
+    if (oldx < edit_len) {
+        cx = oldx;
+    } else {
+        cx = edit_len;
+    }
+}
+
+/* ---------- Nano-X drawing ---------- */
+
+static int visible_rows_count(void)
+{
+    int visible_rows;
+
+    /* SX-ELKS: above the status line and the bottom scroll bar (16) */
+    visible_rows = (WIN_H - TOP_MARGIN - LINE_HEIGHT - 4 - 16) / LINE_HEIGHT;
+    if (visible_rows < 1) {
+        visible_rows = 1;
+    }
+
+    return visible_rows;
+}
+
+/* SX-ELKS: whole columns that fit beside the vertical scroll bar */
+static int visible_cols_count(void)
+{
+    int n = (WIN_W - LEFT_MARGIN) / CHAR_WIDTH;
+
+    return n < 1 ? 1 : n;
+}
+
+static int first_visible_line(void)
+{
+    int first_line;
+
+    first_line = scroll_y / LINE_HEIGHT;
+    if (first_line < 0) {
+        first_line = 0;
+    }
+
+    return first_line;
+}
+
+static int line_is_visible(unsigned short line_no)
+{
+    int first_line;
+    int visible_rows;
+
+    first_line = first_visible_line();
+    visible_rows = visible_rows_count();
+
+    return ((int)line_no >= first_line &&
+            (int)line_no < first_line + visible_rows);
+}
+
+static int line_baseline_y(unsigned short line_no)
+{
+    int first_line;
+
+    first_line = first_visible_line();
+    return TOP_MARGIN + ((int)line_no - first_line) * LINE_HEIGHT;
+}
+
+static void set_fg(MWCOLORVAL color)
+{
+    GrSetGCForeground(gc, color);
+}
+
+static void clear_rect(int x, int y, int w, int h)
+{
+    if (x < 0) {
+        w += x;
+        x = 0;
+    }
+    if (y < 0) {
+        h += y;
+        y = 0;
+    }
+    if (x >= WIN_W || y >= WIN_H) {
+        return;
+    }
+    if (x + w > WIN_W) {
+        w = WIN_W - x;
+    }
+    if (y + h > WIN_H) {
+        h = WIN_H - y;
+    }
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+
+    set_fg(BGCOLOR);
+    GrFillRect(win, gc, x, y, w, h);
+    set_fg(FGCOLOR);
+}
+
+static void clear_text_row_y(int y)
+{
+    /* Stay inside one text row. Using LINE_HEIGHT + 3 can touch the next row. */
+    clear_rect(0, y - LINE_HEIGHT + 1, WIN_W, LINE_HEIGHT);
+}
+
+/* the selection, start to end (end not included); 0 if there is none */
+static int sel_range(unsigned short *l1, unsigned short *c1,
+                     unsigned short *l2, unsigned short *c2)
+{
+    if (!sel_on || (sel_line == cy && sel_col == cx)) {
+        return 0;
+    }
+    if (sel_line < cy || (sel_line == cy && sel_col < cx)) {
+        *l1 = sel_line; *c1 = sel_col; *l2 = cy; *c2 = cx;
+    } else {
+        *l1 = cy; *c1 = cx; *l2 = sel_line; *c2 = sel_col;
+    }
+    return 1;
+}
+
+/*
+ * Draw a line's text from column col at baseline y, the selected part
+ * white on blue. A selected line break shows as one blue cell.
+ */
+static void draw_text_from(unsigned short line_no, unsigned short col, int y)
+{
+    char *s;
+    unsigned short len, l1, c1, l2, c2, a, b;
+
+    s = cache_get_line(line_no);
+    len = c_strlen_u(s);
+    if (len > long_len) {
+        long_len = len;
+    }
+    if (col < scroll_x) {
+        col = scroll_x;         /* SX-ELKS: scrolled sideways */
+    }
+
+    if (col < len) {
+        GrText(win, gc, COL_X(col), y,
+               s + col, len - col, GR_TFASCII);
+    }
+    if (!sel_range(&l1, &c1, &l2, &c2) || line_no < l1 || line_no > l2) {
+        return;
+    }
+    a = line_no == l1 ? c1 : 0;
+    b = line_no == l2 ? c2 : len + 1;
+    if (a < col) {
+        a = col;
+    }
+    if (b > len + 1) {
+        b = len + 1;
+    }
+    if (a >= b) {
+        return;
+    }
+    set_fg(C_SEL);
+    GrFillRect(win, gc, COL_X(a), y - LINE_HEIGHT + 1,
+               (int)(b - a) * CHAR_WIDTH, LINE_HEIGHT);
+    if (b > len) {
+        b = len;
+    }
+    if (a < b) {
+        GrSetGCForeground(gc, GR_RGB(255, 255, 255));
+        GrSetGCBackground(gc, C_SEL);
+        GrText(win, gc, COL_X(a), y,
+               s + a, b - a, GR_TFASCII);
+        GrSetGCBackground(gc, BGCOLOR);
+    }
+    set_fg(FGCOLOR);
+}
+
+static void draw_text_line_no_clear(unsigned short line_no)
+{
+    if (!line_is_visible(line_no)) {
+        return;
+    }
+    draw_text_from(line_no, 0, line_baseline_y(line_no));
+}
+
+static void draw_line_tail(unsigned short line_no, unsigned short col)
+{
+    int x;
+    int y;
+
+    if (!line_is_visible(line_no)) {
+        return;
+    }
+
+    if (col < scroll_x) {
+        col = scroll_x;
+    }
+    x = COL_X(col);
+    y = line_baseline_y(line_no);
+
+    clear_rect(x, y - LINE_HEIGHT + 1, WIN_W - x, LINE_HEIGHT);
+    draw_text_from(line_no, col, y);
+}
+
+static void draw_from_line(unsigned short start_line)
+{
+    int first_line;
+    int visible_rows;
+    int end_line;
+    int i;
+    int y;
+
+    first_line = first_visible_line();
+    visible_rows = visible_rows_count();
+    end_line = first_line + visible_rows;
+
+    if ((int)start_line < first_line) {
+        start_line = (unsigned short)first_line;
+    }
+
+    for (i = (int)start_line; i < end_line; i++) {
+        y = TOP_MARGIN + (i - first_line) * LINE_HEIGHT;
+        clear_text_row_y(y);
+        if (i >= 0 && i < (int)line_count) {
+            draw_text_line_no_clear((unsigned short)i);
+        }
+    }
+}
+
+static void draw_cursor_at(unsigned short line_no, unsigned short col, MWCOLORVAL color)
+{
+    int cursor_x;
+    int cursor_y;
+
+    if (!line_is_visible(line_no) || (int)col < scroll_x) {
+        return;
+    }
+
+    cursor_x = COL_X(col);
+    cursor_y = line_baseline_y(line_no);
+
+    set_fg(color);
+    GrLine(win, gc,
+           cursor_x, cursor_y - LINE_HEIGHT + 2,
+           cursor_x, cursor_y);
+    set_fg(FGCOLOR);
+}
+
+static void erase_cursor_only(unsigned short line_no, unsigned short col)
+{
+    draw_cursor_at(line_no, col, BGCOLOR);
+}
+
+static void retype_cursor_char_no_rect(unsigned short line_no, unsigned short col)
+{
+    char *s;
+    unsigned short len;
+    int x;
+    int y;
+
+    if (!line_is_visible(line_no)) {
+        return;
+    }
+
+    /*
+     * No rectangle clear here. This mode is for cursor movement only:
+     * erase the old vertical cursor line, then redraw the character that
+     * may have been crossed by that cursor line.
+     */
+    erase_cursor_only(line_no, col);
+
+    s = cache_get_line(line_no);
+    len = c_strlen_u(s);
+
+    if (col < len && (int)col >= scroll_x) {
+        x = COL_X(col);
+        y = line_baseline_y(line_no);
+        GrText(win, gc, x, y, s + col, 1, GR_TFASCII);
+    }
+}
+
+static void draw_cursor(void)
+{
+    ensure_edit_current();
+    draw_cursor_at(cy, cx, FGCOLOR);
+}
+
+/* SX-ELKS: a grey status bar with the file name and "Modified" */
+/* SX-ELKS: the scroll bar right of the text (see sb_draw) */
+#define SB_W        16
+static GR_WINDOW_ID sbar;
+static void sb_draw(int force);
+static void hb_draw(int force);
+
+static void draw_status(void)
+{
+    char status[96];
+    int y;
+
+    y = WIN_H - LINE_HEIGHT - 3;
+    set_fg(GR_RGB(192, 192, 192));
+    GrFillRect(win, gc, 0, y, WIN_W, WIN_H - y);
+    set_fg(GR_RGB(128, 128, 128));
+    GrLine(win, gc, 0, y, WIN_W - 1, y);
+    set_fg(GR_RGB(255, 255, 255));
+    GrLine(win, gc, 0, y + 1, WIN_W - 1, y + 1);
+    set_fg(FGCOLOR);
+
+    status[0] = '\0';
+    if (current_file[0] != '\0') {
+        strncat(status, current_file, sizeof(status) - 1);
+    } else {
+        strcat(status, "Untitled");
+    }
+    if (doc_dirty) {
+        strncat(status, "  (modified)", sizeof(status) - strlen(status) - 1);
+    }
+
+    GrSetGCBackground(gc, GR_RGB(192, 192, 192));
+    GrText(win, gc, LEFT_MARGIN, WIN_H - 3, status, strlen(status), GR_TFASCII);
+    GrSetGCBackground(gc, BGCOLOR);
+}
+
+static void redraw(void)
+{
+    int y;
+    unsigned short line_no;
+    int visible_rows;
+    int cursor_x;
+    int cursor_y;
+    int first_line;
+
+    GrClearWindow(win, GR_FALSE);
+
+    visible_rows = visible_rows_count();
+    drawn_x = scroll_x;
+    long_len = 0;
+
+    first_line = scroll_y / LINE_HEIGHT;
+    if (first_line < 0) {
+        first_line = 0;
+    }
+
+    y = TOP_MARGIN;
+
+    for (line_no = (unsigned short)first_line;
+         line_no < line_count && line_no < first_line + visible_rows;
+         line_no++) {
+        draw_text_from(line_no, 0, y);
+        y += LINE_HEIGHT;
+    }
+
+    ensure_edit_current();
+
+    if (cy >= (unsigned short)first_line &&
+        cy < (unsigned short)(first_line + visible_rows) &&
+        (int)cx >= scroll_x) {
+        cursor_x = COL_X(cx);
+        cursor_y = TOP_MARGIN + ((int)cy - first_line) * LINE_HEIGHT;
+
+        /* SX-ELKS: as tall as draw_cursor_at's, or moving it leaves a dot */
+        GrLine(win, gc,
+               cursor_x, cursor_y - LINE_HEIGHT + 2,
+               cursor_x, cursor_y);
+    }
+
+    draw_status();
+    sb_draw(0);
+    hb_draw(0);
+    GrFlush();
+}
+
+static void repaint_after_key(unsigned short old_cx, unsigned short old_cy,
+                              int old_scroll_y)
+{
+    if (scroll_y != old_scroll_y || scroll_x != drawn_x ||
+        paint_action.mode == PAINT_FULL) {
+        redraw();
+        return;
+    }
+
+    switch (paint_action.mode) {
+    case PAINT_CURSOR:
+        /*
+         * Default cursor movement repair:
+         * erase/retype only the old cursor character, then draw new cursor.
+         */
+        retype_cursor_char_no_rect(old_cy, old_cx);
+        draw_cursor();
+        break;
+
+    case PAINT_LINE_TAIL:
+        draw_line_tail(paint_action.line, paint_action.col);
+        draw_cursor();
+        break;
+
+    case PAINT_FROM_LINE:
+        draw_from_line(paint_action.line);
+        draw_cursor();
+        break;
+
+    case PAINT_STATUS:
+        draw_status();
+        draw_cursor();
+        break;
+
+    case PAINT_NONE:
+    default:
+        break;
+    }
+
+    sb_draw(0);         /* the thumb, if the number of lines changed */
+    if (edit_len > long_len && (int)cy == edit_line) {
+        long_len = edit_len;
+    }
+    hb_draw(0);
+    GrFlush();
+}
+
+static void keep_cursor_visible(void)
+{
+    int top_line;
+    int visible_rows;
+
+    visible_rows = visible_rows_count();
+
+    /* SX-ELKS: and sideways, in jumps, as each move redraws the window */
+    if ((int)cx < scroll_x) {
+        scroll_x = (int)cx - visible_cols_count() / 2;
+    } else if ((int)cx >= scroll_x + visible_cols_count()) {
+        scroll_x = (int)cx - visible_cols_count() + HSTEP;
+    }
+    if (scroll_x < 0 || (int)cx < visible_cols_count() - HSTEP) {
+        scroll_x = 0;           /* near the start: show it from column 0 */
+    }
+
+    top_line = scroll_y / LINE_HEIGHT;
+
+    if ((int)cy < top_line) {
+        scroll_y = (int)cy * LINE_HEIGHT;
+    } else if ((int)cy >= top_line + visible_rows) {
+        scroll_y = ((int)cy - visible_rows + 1) * LINE_HEIGHT;
+    }
+
+    if (scroll_y < 0) {
+        scroll_y = 0;
+    }
+}
+
+/* ---------- key translation ---------- */
+
+typedef struct {
+    int code;
+    int ch;
+    int ctrl;
+} KeyInfo;
+
+static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
+{
+    KeyInfo k;
+    int key;
+    int ch;
+    int mods;
+
+    k.code = K_NONE;
+    k.ch = 0;
+    k.ctrl = 0;
+
+    key = (int)ks->ch;
+    ch = (int)ks->ch;
+    mods = (int)ks->modifiers;
+
+    if (mods & MWKMOD_CTRL) {
+        k.ctrl = 1;
+    }
+
+    /* Ctrl+letter may come as the letter with Ctrl, or as a control code */
+    if ((k.ctrl && (ch == 's' || ch == 'S')) || ch == 19) {
+        k.code = K_SAVE;
+        return k;
+    }
+    if ((k.ctrl && (ch == 'o' || ch == 'O')) || ch == 15) {
+        k.code = K_OPEN;
+        return k;
+    }
+    if ((k.ctrl && (ch == 'n' || ch == 'N')) || ch == 14) {
+        k.code = K_NEW;
+        return k;
+    }
+    if ((k.ctrl && (ch == 'x' || ch == 'X')) || ch == 24) {
+        k.code = K_CUT;
+        return k;
+    }
+    if ((k.ctrl && (ch == 'c' || ch == 'C')) || ch == 3) {
+        k.code = K_COPY;
+        return k;
+    }
+    if ((k.ctrl && (ch == 'v' || ch == 'V')) || ch == 22) {
+        k.code = K_PASTE;
+        return k;
+    }
+
+    /*
+     * Special key names vary slightly between Nano-X versions. These #ifdefs
+     * allow the same file to compile against common trees.
+     */
+#ifdef MWKEY_LEFT
+    if (key == MWKEY_LEFT) { k.code = K_LEFT; return k; }
+#endif
+#ifdef MWKEY_RIGHT
+    if (key == MWKEY_RIGHT) { k.code = K_RIGHT; return k; }
+#endif
+#ifdef MWKEY_UP
+    if (key == MWKEY_UP) { k.code = K_UP; return k; }
+#endif
+#ifdef MWKEY_DOWN
+    if (key == MWKEY_DOWN) { k.code = K_DOWN; return k; }
+#endif
+#ifdef MWKEY_HOME
+    if (key == MWKEY_HOME) { k.code = K_HOME; return k; }
+#endif
+#ifdef MWKEY_END
+    if (key == MWKEY_END) { k.code = K_END; return k; }
+#endif
+#ifdef MWKEY_PAGEUP
+    if (key == MWKEY_PAGEUP) { k.code = K_PGUP; return k; }
+#endif
+#ifdef MWKEY_PAGEDOWN
+    if (key == MWKEY_PAGEDOWN) { k.code = K_PGDN; return k; }
+#endif
+
+    if (key == MWKEY_ESCAPE || ch == 27) {
+        k.code = K_ESC;
+    } else if (key == MWKEY_BACKSPACE || ch == 8) {
+        k.code = K_BS;
+    } else if (key == MWKEY_DELETE || ch == 127) {
+        k.code = K_DEL;
+    } else if (key == MWKEY_ENTER || ch == '\n' || ch == '\r') {
+        k.code = K_ENTER;
+    } else if (key == MWKEY_TAB || ch == '\t') {
+        k.code = K_TAB;
+    } else if (ch >= 32 && ch < 127) {
+        k.code = K_TEXT;
+        k.ch = ch;
+    }
+
+    return k;
+}
+
+static void file_command(int cmd);
+enum { M_NEW, M_OPEN, M_SAVE, M_SAVEAS, M_SEP, M_PRINT, M_SEP2, M_EXIT, M_COUNT };
+enum { E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_COUNT };
+static void edit_command(int cmd);
+
+/* ---------- SX-ELKS: selection, clipboard ---------- */
+
+/* write the selection to the clipboard file; -1 if it can't */
+static int copy_selection(void)
+{
+    unsigned short l1, c1, l2, c2, l, a, b, len;
+    char *t;
+    FILE *f;
+
+    if (!sel_range(&l1, &c1, &l2, &c2)) {
+        return -1;
+    }
+    f = fopen(CLIP_FILE, "w");
+    if (f == NULL) {
+        return -1;
+    }
+    for (l = l1; l <= l2; l++) {
+        t = cache_get_line(l);
+        len = c_strlen_u(t);
+        a = l == l1 ? c1 : 0;
+        b = l == l2 ? c2 : len;
+        if (b > len) {
+            b = len;
+        }
+        if (a < b) {
+            fwrite(t + a, 1, b - a, f);
+        }
+        if (l != l2) {
+            fputc('\n', f);
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+/* delete the selected text; the cursor goes to where it started */
+static void delete_selection(void)
+{
+    unsigned short l1, c1, l2, c2, i, n, len, tail;
+
+    if (!sel_range(&l1, &c1, &l2, &c2)) {
+        sel_on = 0;
+        return;
+    }
+    sel_on = 0;
+    if (l1 == l2) {
+        load_edit_line(l1);
+        if (c2 > edit_len) {
+            c2 = edit_len;
+        }
+        for (i = c2; i <= edit_len; i++) {
+            editbuf[c1 + i - c2] = editbuf[i];
+        }
+        edit_len -= c2 - c1;
+        edit_dirty = 1;
+        cy = l1;
+        cx = c1;
+        return;
+    }
+    flush_edit_line();
+    line_read(l2, scratch, sizeof(scratch));
+    len = c_strlen_u(scratch);
+    tail = c2 < len ? len - c2 : 0;
+    cy = l1;
+    load_edit_line(l1);
+    if (c1 > edit_len) {
+        c1 = edit_len;
+    }
+    if (c1 + tail > MAX_LINE_LEN) {
+        tail = MAX_LINE_LEN - c1;
+    }
+    for (i = 0; i < tail; i++) {
+        editbuf[c1 + i] = scratch[c2 + i];
+    }
+    edit_len = c1 + tail;
+    editbuf[edit_len] = '\0';
+    edit_dirty = 1;
+    n = l2 - l1;                /* lines l1 + 1 to l2 go */
+    for (i = l1 + 1; i + n < line_count; i++) {
+        line_table[i] = line_table[i + n];
+    }
+    line_count -= n;
+    cache_invalidate_all();
+    cx = c1;
+}
+
+/* insert the clipboard at the cursor */
+static void paste_clipboard(void)
+{
+    FILE *f;
+    int ch;
+
+    f = fopen(CLIP_FILE, "r");
+    if (f == NULL) {
+        return;
+    }
+    delete_selection();
+    while ((ch = fgetc(f)) != EOF) {
+        if (ch == '\n') {
+            if (line_count >= MAX_LINES) {
+                break;
+            }
+            enter_key();
+        } else if (ch == '\t') {
+            insert_tab();
+        } else if (ch >= 32 && ch < 127) {
+            insert_char(ch);
+        }
+    }
+    fclose(f);
+}
+
+static void select_all(void)
+{
+    sel_on = 1;
+    sel_line = 0;
+    sel_col = 0;
+    cy = line_count - 1;
+    load_edit_line(cy);
+    cx = edit_len;
+}
+
+/* Edit menu, right-click menu and Ctrl+X/C/V; the caller repaints */
+static void edit_command(int cmd)
+{
+    unsigned short l1, c1, l2, c2;
+    int have = sel_range(&l1, &c1, &l2, &c2);
+
+    switch (cmd) {
+    case E_CUT:
+        if (have && copy_selection() == 0) {
+            delete_selection();
+            doc_dirty = 1;
+        }
+        break;
+    case E_COPY:
+        if (have) {
+            copy_selection();
+        }
+        break;
+    case E_PASTE:
+        if (access(CLIP_FILE, R_OK) == 0) {
+            paste_clipboard();
+            doc_dirty = 1;
+        }
+        break;
+    case E_SELALL:
+        select_all();
+        break;
+    }
+    keep_cursor_visible();
+}
+
+static int handle_key(GR_EVENT_KEYSTROKE *ks)
+{
+    KeyInfo k;
+    unsigned short old_cx;
+    unsigned short old_cy;
+    unsigned short old_len;
+    unsigned short old_line_count;
+    int full;
+
+    old_cx = cx;
+    old_cy = cy;
+    old_len = edit_len;
+    old_line_count = line_count;
+
+    paint_set(PAINT_NONE, cy, cx);
+
+    k = translate_key(ks);
+
+    /* SX-ELKS: clipboard keys, and keys that replace or drop a selection */
+    if (k.code == K_CUT || k.code == K_COPY || k.code == K_PASTE) {
+        edit_command(k.code == K_CUT ? E_CUT : k.code == K_COPY ? E_COPY : E_PASTE);
+        if (k.code != K_COPY) {
+            paint_set(PAINT_FULL, cy, cx);
+        }
+        return 0;
+    }
+    full = 0;
+    if (sel_on && k.code != K_NONE && k.code != K_SAVE && k.code != K_NEW &&
+        k.code != K_OPEN) {
+        unsigned short l1, c1, l2, c2;
+
+        if (!sel_range(&l1, &c1, &l2, &c2)) {
+            sel_on = 0;
+        } else if (k.code == K_TEXT || k.code == K_ENTER || k.code == K_TAB ||
+                   k.code == K_BS || k.code == K_DEL) {
+            delete_selection();
+            doc_dirty = 1;
+            full = 1;
+            if (k.code == K_BS || k.code == K_DEL) {
+                paint_set(PAINT_FULL, cy, cx);
+                keep_cursor_visible();
+                return 0;
+            }
+        } else {
+            sel_on = 0;         /* a cursor key: the selection goes */
+            full = 1;
+        }
+    }
+
+    switch (k.code) {
+    case K_TEXT:
+        insert_char(k.ch);
+        if (cx != old_cx || edit_len != old_len) {
+            paint_set(PAINT_LINE_TAIL, old_cy, old_cx);
+        }
+        break;
+
+    case K_SAVE:
+        file_command(M_SAVE);
+        return 0;
+
+    case K_NEW:
+        file_command(M_NEW);
+        return 0;
+
+    case K_OPEN:
+        file_command(M_OPEN);
+        return 0;
+
+    //FIXME arrow keys not working, currently returning ESC [ A etc
+    //case K_ESC:
+        //return 1;
+
+    case K_LEFT:
+        move_left();
+        if (cx != old_cx || cy != old_cy) {
+            paint_set(PAINT_CURSOR, cy, cx);
+        }
+        break;
+
+    case K_RIGHT:
+        move_right();
+        if (cx != old_cx || cy != old_cy) {
+            paint_set(PAINT_CURSOR, cy, cx);
+        }
+        break;
+
+    case K_UP:
+        move_up();
+        if (cx != old_cx || cy != old_cy) {
+            paint_set(PAINT_CURSOR, cy, cx);
+        }
+        break;
+
+    case K_DOWN:
+        move_down();
+        if (cx != old_cx || cy != old_cy) {
+            paint_set(PAINT_CURSOR, cy, cx);
+        }
+        break;
+
+    case K_HOME:
+        cx = 0;
+        if (cx != old_cx) {
+            paint_set(PAINT_CURSOR, cy, cx);
+        }
+        break;
+
+    case K_END:
+        ensure_edit_current();
+        cx = edit_len;
+        if (cx != old_cx) {
+            paint_set(PAINT_CURSOR, cy, cx);
+        }
+        break;
+
+    case K_PGUP:
+        scroll_y -= LINE_HEIGHT * 8;
+        if (scroll_y < 0) {
+            scroll_y = 0;
+        }
+        paint_set(PAINT_FULL, cy, cx);
+        break;
+
+    case K_PGDN:
+        scroll_y += LINE_HEIGHT * 8;
+        paint_set(PAINT_FULL, cy, cx);
+        break;
+
+    case K_BS:
+        if (cx > 0) {
+            backspace_key();
+            if (cx != old_cx || edit_len != old_len) {
+                paint_set(PAINT_LINE_TAIL, old_cy,
+                          (unsigned short)(old_cx - 1));
+            }
+        } else if (cy > 0) {
+            backspace_key();
+            if (line_count != old_line_count || cy != old_cy) {
+                paint_set(PAINT_FROM_LINE,
+                          (unsigned short)(old_cy - 1), 0);
+            }
+        }
+        break;
+
+    case K_DEL:
+        ensure_edit_current();
+        old_len = edit_len;
+        if (cx < edit_len) {
+            delete_key();
+            if (edit_len != old_len) {
+                paint_set(PAINT_LINE_TAIL, old_cy, old_cx);
+            }
+        } else if (cy + 1 < line_count) {
+            delete_key();
+            if (line_count != old_line_count) {
+                paint_set(PAINT_FROM_LINE, old_cy, 0);
+            }
+        }
+        break;
+
+    case K_ENTER:
+        if (line_count < MAX_LINES) {
+            enter_key();
+            if (line_count != old_line_count || cy != old_cy) {
+                paint_set(PAINT_FROM_LINE, old_cy, 0);
+            }
+        }
+        break;
+
+    case K_TAB:
+        insert_tab();
+        if (cx != old_cx || edit_len != old_len) {
+            paint_set(PAINT_LINE_TAIL, old_cy, old_cx);
+        }
+        break;
+
+    default:
+        break;
+    }
+
+    if ((k.code == K_TEXT || k.code == K_BS || k.code == K_DEL ||
+         k.code == K_ENTER || k.code == K_TAB) &&
+        paint_action.mode != PAINT_NONE && !doc_dirty) {
+        doc_dirty = 1;
+        draw_status();
+    }
+
+    if (full) {
+        paint_set(PAINT_FULL, cy, cx);
+    }
+    keep_cursor_visible();
+    return 0;
+}
+
+/* ---------- SX-ELKS: menu bar, File menu and file dialogs ---------- */
+
+/*
+ * The editor window is a frame with a menu bar (File) on top and the text
+ * area below. File > New, Open..., Save, Save As... and Exit; Ctrl+N,
+ * Ctrl+O and Ctrl+S do the same. Open and Save As show a dialog with the
+ * files in a folder and a name field. Unsaved changes are asked about
+ * before New, Open and closing. Print... saves the file, then opens
+ * SX-ELKS's Print window (/bin/sxprint) on it; SX-Linux says printing
+ * isn't there yet until sxprint comes over.
+ */
+#define MBAR_H      20
+#define C_FACE      GR_RGB(192, 192, 192)
+#define C_SHADOW    GR_RGB(128, 128, 128)
+#define C_NAVY      GR_RGB(0, 0, 128)
+#define C_WHITE     GR_RGB(255, 255, 255)
+#define C_BLACK     GR_RGB(0, 0, 0)
+
+static GR_WINDOW_ID frame, mbar, fmenu, dlg;
+static GR_GC_ID ugc;            /* menus and dialogs, proportional font */
+static int ufont_h = 13;
+/* File menu */
+static const char *const file_label[M_COUNT] = {
+    "New", "Open...", "Save", "Save As...", NULL, "Print...", NULL, "Exit"
+};
+static const char *const file_accel[M_COUNT] = {
+    "Ctrl+N", "Ctrl+O", "Ctrl+S", NULL, NULL, NULL, NULL, NULL
+};
+/* Edit menu, also the right-click menu */
+static const char *const edit_label[E_COUNT] = {
+    "Cut", "Copy", "Paste", NULL, "Select All"
+};
+static const char *const edit_accel[E_COUNT] = {
+    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, NULL
+};
+enum { MN_FILE, MN_EDIT, MN_POPUP };
+static int fm_which;            /* the open menu */
+static const char *const *fm_label = file_label;
+static const char *const *fm_accel = file_accel;
+static int fm_count = M_COUNT;
+#define FM_W        150
+#define FM_ITEM_H   18
+#define FM_SEP_H    8
+static int fm_sel = -1;
+
+/* dialogs */
+enum { D_NONE, D_OPEN, D_SAVEAS, D_ASK, D_MSG };
+enum { AFTER_NONE, AFTER_NEW, AFTER_OPEN, AFTER_EXIT };
+static int dlg_kind = D_NONE;
+static int after_ask;           /* what Yes/No in "Save changes?" go on to */
+static int quit_now;
+static char msg_text[80];
+
+#define FD_W        300
+#define FD_H        244
+#define FD_LIST_X   8
+#define FD_LIST_Y   44
+#define FD_LIST_W   284
+#define FD_ROW_H    13
+#define FD_ROWS     10
+#define FD_MAXF     64
+#define FD_NAMELEN  24
+static char fd_dir[80];
+static char fd_name[64];
+static char fd_names[FD_MAXF][FD_NAMELEN];
+static unsigned char fd_isdir[FD_MAXF];
+static int fd_n, fd_top, fd_sel = -1;
+static GR_TIMEOUT fd_click_time;
+static int fd_click_item = -1;
+
+/* buttons: x, y, w, h */
+#define BTN_W       75
+#define BTN_H       22
+
+static void ui_fill(GR_WINDOW_ID w, GR_COLOR c, int x, int y, int wd, int ht)
+{
+    GrSetGCForeground(ugc, c);
+    GrFillRect(w, ugc, x, y, wd, ht);
+}
+
+static void ui_box(GR_WINDOW_ID w, int x, int y, int wd, int ht,
+                   GR_COLOR tl, GR_COLOR br)
+{
+    GrSetGCForeground(ugc, tl);
+    GrLine(w, ugc, x, y, x + wd - 1, y);
+    GrLine(w, ugc, x, y, x, y + ht - 1);
+    GrSetGCForeground(ugc, br);
+    GrLine(w, ugc, x, y + ht - 1, x + wd - 1, y + ht - 1);
+    GrLine(w, ugc, x + wd - 1, y, x + wd - 1, y + ht - 1);
+}
+
+static void ui_raised(GR_WINDOW_ID w, int x, int y, int wd, int ht)
+{
+    ui_box(w, x, y, wd, ht, C_WHITE, C_BLACK);
+    ui_box(w, x + 1, y + 1, wd - 2, ht - 2, C_FACE, C_SHADOW);
+}
+
+static void ui_sunken(GR_WINDOW_ID w, int x, int y, int wd, int ht)
+{
+    ui_box(w, x, y, wd, ht, C_SHADOW, C_WHITE);
+    ui_box(w, x + 1, y + 1, wd - 2, ht - 2, C_BLACK, C_FACE);
+}
+
+static void ui_text(GR_WINDOW_ID w, GR_COLOR c, int x, int y, const char *s)
+{
+    GrSetGCForeground(ugc, c);
+    GrText(w, ugc, x, y, (void *)s, strlen(s), GR_TFASCII | GR_TFTOP);
+}
+
+static int ui_text_w(const char *s)
+{
+    GR_SIZE w, h, b;
+
+    GrGetGCTextSize(ugc, (void *)s, strlen(s), GR_TFASCII, &w, &h, &b);
+    return w;
+}
+
+static void ui_button(GR_WINDOW_ID w, int x, int y, const char *label, int def)
+{
+    ui_fill(w, C_FACE, x, y, BTN_W, BTN_H);
+    if (def) {
+        ui_box(w, x, y, BTN_W, BTN_H, C_BLACK, C_BLACK);
+        ui_raised(w, x + 1, y + 1, BTN_W - 2, BTN_H - 2);
+    } else
+        ui_raised(w, x, y, BTN_W, BTN_H);
+    ui_text(w, C_BLACK, x + (BTN_W - ui_text_w(label)) / 2,
+            y + (BTN_H - ufont_h) / 2, label);
+}
+
+static int in_box(int px, int py, int x, int y, int w, int h)
+{
+    return px >= x && py >= y && px < x + w && py < y + h;
+}
+
+static const char *base_name(const char *path)
+{
+    const char *s = strrchr(path, '/');
+
+    return s ? s + 1 : path;
+}
+
+static void set_title(void)
+{
+    GR_WM_PROPERTIES p;
+    char t[64];
+
+    strcpy(t, TITLE);
+    if (current_file[0]) {
+        strcat(t, " - ");
+        strncat(t, base_name(current_file), sizeof(t) - strlen(t) - 1);
+    }
+    p.flags = GR_WM_FLAGS_TITLE;
+    p.title = (char *)t;
+    GrSetWMProperties(frame, &p);
+}
+
+/* ----- menu bar and File menu ----- */
+
+static void draw_mbar(void)
+{
+    ui_fill(mbar, C_FACE, 0, 0, WIN_W + SB_W, MBAR_H);
+    if (fmenu && fm_which == MN_FILE) {
+        ui_box(mbar, 2, 1, 34, MBAR_H - 2, C_SHADOW, C_WHITE);
+        ui_text(mbar, C_BLACK, 10, (MBAR_H - ufont_h) / 2 + 1, "File");
+    } else
+        ui_text(mbar, C_BLACK, 9, (MBAR_H - ufont_h) / 2, "File");
+    if (fmenu && fm_which == MN_EDIT) {
+        ui_box(mbar, 38, 1, 34, MBAR_H - 2, C_SHADOW, C_WHITE);
+        ui_text(mbar, C_BLACK, 46, (MBAR_H - ufont_h) / 2 + 1, "Edit");
+    } else
+        ui_text(mbar, C_BLACK, 45, (MBAR_H - ufont_h) / 2, "Edit");
+}
+
+static int fm_item_top(int i)
+{
+    int k, y = 3;
+
+    for (k = 0; k < i; k++)
+        y += fm_label[k] ? FM_ITEM_H : FM_SEP_H;
+    return y;
+}
+
+static void fm_draw_item(int i)
+{
+    int y = fm_item_top(i);
+
+    if (!fm_label[i]) {
+        GrSetGCForeground(ugc, C_SHADOW);
+        GrLine(fmenu, ugc, 3, y + 3, FM_W - 4, y + 3);
+        GrSetGCForeground(ugc, C_WHITE);
+        GrLine(fmenu, ugc, 3, y + 4, FM_W - 4, y + 4);
+        return;
+    }
+    ui_fill(fmenu, i == fm_sel ? C_NAVY : C_FACE, 3, y, FM_W - 6, FM_ITEM_H);
+    ui_text(fmenu, i == fm_sel ? C_WHITE : C_BLACK, 20,
+            y + (FM_ITEM_H - ufont_h) / 2, fm_label[i]);
+    if (fm_accel[i])
+        ui_text(fmenu, i == fm_sel ? C_WHITE : C_BLACK, 88,
+                y + (FM_ITEM_H - ufont_h) / 2, fm_accel[i]);
+}
+
+static void fm_draw(void)
+{
+    int i, h = fm_item_top(fm_count) + 3;
+
+    ui_fill(fmenu, C_FACE, 0, 0, FM_W, h);
+    ui_raised(fmenu, 0, 0, FM_W, h);
+    for (i = 0; i < fm_count; i++)
+        fm_draw_item(i);
+}
+
+/* open a menu: File or Edit under the menu bar, or the right-click menu
+   at x, y in the frame */
+static void fm_open_at(int which, int x, int y)
+{
+    int h;
+
+    if (fmenu || dlg_kind != D_NONE)
+        return;
+    fm_which = which;
+    fm_label = which == MN_FILE ? file_label : edit_label;
+    fm_accel = which == MN_FILE ? file_accel : edit_accel;
+    fm_count = which == MN_FILE ? M_COUNT : E_COUNT;
+    fm_sel = -1;
+    h = fm_item_top(fm_count) + 3;
+    if (which == MN_FILE) {
+        x = 2;
+        y = MBAR_H - 1;
+    } else if (which == MN_EDIT) {
+        x = 38;
+        y = MBAR_H - 1;
+    } else {
+        if (x + FM_W > WIN_W)
+            x = WIN_W - FM_W;
+        if (y + h > WIN_H + MBAR_H)
+            y -= h;
+        if (x < 0)
+            x = 0;
+        if (y < 0)
+            y = 0;
+    }
+    fmenu = GrNewWindow(frame, x, y, FM_W, h, 0, C_FACE, 0);
+    GrSelectEvents(fmenu, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
+                   GR_EVENT_MASK_MOUSE_MOTION);
+    GrMapWindow(fmenu);
+    GrRaiseWindow(fmenu);
+    draw_mbar();
+}
+
+static void fm_open(void)
+{
+    fm_open_at(MN_FILE, 0, 0);
+}
+
+static void fm_close(void);
+static void redraw(void);
+
+/* an item of the open menu was chosen */
+static void fm_command(int i)
+{
+    if (fm_which == MN_FILE) {
+        file_command(i);
+        return;
+    }
+    fm_close();
+    edit_command(i);
+    redraw();
+}
+
+static void fm_close(void)
+{
+    if (!fmenu)
+        return;
+    GrDestroyWindow(fmenu);
+    fmenu = 0;
+    draw_mbar();
+}
+
+static int fm_hit(int y)
+{
+    int i;
+
+    for (i = 0; i < fm_count; i++)
+        if (fm_label[i] && y >= fm_item_top(i) && y < fm_item_top(i) + FM_ITEM_H)
+            return i;
+    return -1;
+}
+
+static void fm_select(int i)
+{
+    int old = fm_sel;
+
+    if (i == old)
+        return;
+    fm_sel = i;
+    if (old >= 0)
+        fm_draw_item(old);
+    if (i >= 0)
+        fm_draw_item(i);
+}
+
+static void fm_step(int dir)
+{
+    int i = fm_sel;
+
+    do {
+        i += dir;
+        if (i < 0)
+            i = fm_count - 1;
+        if (i >= fm_count)
+            i = 0;
+    } while (!fm_label[i]);
+    fm_select(i);
+}
+
+/* ----- dialogs ----- */
+
+static void file_command(int cmd);
+
+static void dlg_open(int kind, int w, int h, const char *title)
+{
+    GR_WM_PROPERTIES p;
+    int x = (WIN_W - w) / 2, y = MBAR_H + (WIN_H - h) / 2;
+
+    fm_close();
+    dlg_kind = kind;
+    dlg = GrNewWindow(frame, x, y, w, h, 0, C_FACE, 0);
+    p.flags = GR_WM_FLAGS_TITLE;
+    p.title = (char *)title;
+    GrSetWMProperties(dlg, &p);
+    GrSelectEvents(dlg, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN);
+    GrMapWindow(dlg);
+    GrRaiseWindow(dlg);
+}
+
+static void dlg_close(void)
+{
+    if (dlg)
+        GrDestroyWindow(dlg);
+    dlg = 0;
+    dlg_kind = D_NONE;
+}
+
+static void message_box(const char *text)
+{
+    strncpy(msg_text, text, sizeof(msg_text) - 1);
+    msg_text[sizeof(msg_text) - 1] = '\0';
+    dlg_open(D_MSG, 260, 80, "Text Editor");
+}
+
+/* "Save changes?" box size and buttons */
+#define ASK_W       260
+#define ASK_H       90
+static const char *const ask_btn[3] = { "Yes", "No", "Cancel" };
+
+static void draw_dlg_frame(int w, int h, const char *title)
+{
+    ui_fill(dlg, C_FACE, 0, 0, w, h);
+    ui_raised(dlg, 0, 0, w, h);
+    ui_fill(dlg, C_NAVY, 3, 3, w - 6, 18);
+    ui_text(dlg, C_WHITE, 8, 3 + (18 - ufont_h) / 2, title);
+}
+
+/* the file dialog's list of names, folders first, sorted */
+static int fd_cmp(int a, int b)
+{
+    if (fd_isdir[a] != fd_isdir[b])
+        return fd_isdir[b] - fd_isdir[a];
+    return strcmp(fd_names[a], fd_names[b]);
+}
+
+static void fd_join(char *out, int size, const char *dir, const char *name)
+{
+    if (name[0] == '/')
+        strncpy(out, name, size - 1);
+    else if (!strcmp(dir, "/"))
+        snprintf(out, size, "/%s", name);
+    else
+        snprintf(out, size, "%s/%s", dir, name);
+    out[size - 1] = '\0';
+}
+
+static void fd_scan(void)
+{
+    DIR *d = opendir(fd_dir);
+    struct dirent *e;
+    struct stat st;
+    char path[120];
+    int i, j;
+
+    fd_n = 0;
+    fd_top = 0;
+    fd_sel = -1;
+    if (!d)
+        return;
+    if (strcmp(fd_dir, "/")) {
+        strcpy(fd_names[0], "..");
+        fd_isdir[0] = 1;
+        fd_n = 1;
+    }
+    while ((e = readdir(d)) != NULL && fd_n < FD_MAXF) {
+        if (e->d_name[0] == '.')
+            continue;
+        strncpy(fd_names[fd_n], e->d_name, FD_NAMELEN - 1);
+        fd_names[fd_n][FD_NAMELEN - 1] = '\0';
+        fd_join(path, sizeof(path), fd_dir, e->d_name);
+        fd_isdir[fd_n] = (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+        fd_n++;
+    }
+    closedir(d);
+    /* insertion sort, keeping ".." first */
+    for (i = (fd_n && !strcmp(fd_names[0], "..")) ? 2 : 1; i < fd_n; i++) {
+        for (j = i; j > 0 && strcmp(fd_names[j - 1], "..") && fd_cmp(j - 1, j) > 0; j--) {
+            char t[FD_NAMELEN];
+            unsigned char td;
+
+            strcpy(t, fd_names[j]);
+            strcpy(fd_names[j], fd_names[j - 1]);
+            strcpy(fd_names[j - 1], t);
+            td = fd_isdir[j];
+            fd_isdir[j] = fd_isdir[j - 1];
+            fd_isdir[j - 1] = td;
+        }
+    }
+}
+
+static void fd_draw_list(void)
+{
+    int i, y;
+
+    ui_fill(dlg, C_WHITE, FD_LIST_X + 2, FD_LIST_Y + 2, FD_LIST_W - 4,
+            FD_ROWS * FD_ROW_H + 4);
+    for (i = 0; i < FD_ROWS && fd_top + i < fd_n; i++) {
+        int k = fd_top + i;
+        char buf[FD_NAMELEN + 2];
+
+        y = FD_LIST_Y + 4 + i * FD_ROW_H;
+        strcpy(buf, fd_names[k]);
+        if (fd_isdir[k])
+            strcat(buf, "/");
+        if (k == fd_sel) {
+            ui_fill(dlg, C_NAVY, FD_LIST_X + 3, y, FD_LIST_W - 6, FD_ROW_H);
+            ui_text(dlg, C_WHITE, FD_LIST_X + 6, y, buf);
+        } else
+            ui_text(dlg, C_BLACK, FD_LIST_X + 6, y, buf);
+    }
+    if (fd_n > FD_ROWS) {           /* simple scroll marks */
+        if (fd_top > 0)
+            ui_text(dlg, C_SHADOW, FD_LIST_X + FD_LIST_W - 14, FD_LIST_Y + 4, "^");
+        if (fd_top + FD_ROWS < fd_n)
+            ui_text(dlg, C_SHADOW, FD_LIST_X + FD_LIST_W - 14,
+                    FD_LIST_Y + 4 + (FD_ROWS - 1) * FD_ROW_H, "v");
+    }
+}
+
+#define FD_FIELD_Y  (FD_LIST_Y + FD_ROWS * FD_ROW_H + 16)
+#define FD_BTN_Y    (FD_H - BTN_H - 10)
+
+static void fd_draw_field(void)
+{
+    int fx = 76, fw = FD_W - fx - 8;
+    const char *s = fd_name;
+
+    ui_fill(dlg, C_WHITE, fx + 2, FD_FIELD_Y + 2, fw - 4, 16);
+    while (*s && ui_text_w(s) > fw - 12)   /* show the end of a long name */
+        s++;
+    ui_text(dlg, C_BLACK, fx + 4, FD_FIELD_Y + 4, s);
+    GrSetGCForeground(ugc, C_BLACK);        /* text cursor */
+    GrLine(dlg, ugc, fx + 5 + ui_text_w(s), FD_FIELD_Y + 4,
+           fx + 5 + ui_text_w(s), FD_FIELD_Y + 4 + ufont_h - 1);
+}
+
+static void fd_draw(void)
+{
+    char look[100];
+    int fx = 76, fw = FD_W - fx - 8;
+
+    draw_dlg_frame(FD_W, FD_H, dlg_kind == D_OPEN ? "Open" : "Save As");
+    snprintf(look, sizeof(look), "Folder: %s", fd_dir);
+    ui_fill(dlg, C_FACE, 8, FD_LIST_Y - 4 - ufont_h, FD_W - 16, ufont_h);
+    ui_text(dlg, C_BLACK, 8, FD_LIST_Y - 4 - ufont_h, look);
+    ui_sunken(dlg, FD_LIST_X, FD_LIST_Y, FD_LIST_W, FD_ROWS * FD_ROW_H + 8);
+    fd_draw_list();
+    ui_text(dlg, C_BLACK, 8, FD_FIELD_Y + 4, "File name:");
+    ui_sunken(dlg, fx, FD_FIELD_Y, fw, 20);
+    fd_draw_field();
+    ui_button(dlg, FD_W - 2 * BTN_W - 16, FD_BTN_Y,
+              dlg_kind == D_OPEN ? "Open" : "Save", 1);
+    ui_button(dlg, FD_W - BTN_W - 8, FD_BTN_Y, "Cancel", 0);
+}
+
+static void fd_show(int kind)
+{
+    char *s;
+
+    /* start in the current file's folder, else /root */
+    if (current_file[0] == '/' && (s = strrchr(current_file, '/')) != NULL) {
+        int n = s - current_file;
+
+        if (n == 0)
+            n = 1;
+        if (n > (int)sizeof(fd_dir) - 1)
+            n = sizeof(fd_dir) - 1;
+        memcpy(fd_dir, current_file, n);
+        fd_dir[n] = '\0';
+    } else if (!fd_dir[0]) {
+        struct stat st;
+
+        strcpy(fd_dir, stat("/root", &st) == 0 ? "/root" : "/");
+    }
+    if (kind == D_SAVEAS && current_file[0])
+        strncpy(fd_name, base_name(current_file), sizeof(fd_name) - 1);
+    else
+        fd_name[0] = '\0';
+    fd_name[sizeof(fd_name) - 1] = '\0';
+    fd_scan();
+    dlg_open(kind, FD_W, FD_H, kind == D_OPEN ? "Open" : "Save As");
+}
+
+static void fd_up(void)
+{
+    char *s = strrchr(fd_dir, '/');
+
+    if (!s)
+        return;
+    if (s == fd_dir)
+        fd_dir[1] = '\0';
+    else
+        *s = '\0';
+}
+
+static void after_done(void);
+static void load_file(const char *name);
+static int save_file(void);
+
+static void fd_ok(void)
+{
+    char path[120];
+    struct stat st;
+
+    if (!fd_name[0])
+        return;
+    if (!strcmp(fd_name, "..")) {
+        fd_up();
+        fd_name[0] = '\0';
+        fd_scan();
+        fd_draw();
+        return;
+    }
+    fd_join(path, sizeof(path), fd_dir, fd_name);
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {     /* go into it */
+        strncpy(fd_dir, path, sizeof(fd_dir) - 1);
+        fd_dir[sizeof(fd_dir) - 1] = '\0';
+        fd_name[0] = '\0';
+        fd_scan();
+        fd_draw();
+        return;
+    }
+    if (dlg_kind == D_OPEN) {
+        if (stat(path, &st) < 0) {
+            dlg_close();
+            message_box("That file doesn't exist.");
+            return;
+        }
+        dlg_close();
+        load_file(path);
+        doc_dirty = 0;
+        scroll_y = 0;
+        scroll_x = 0;
+        set_title();
+        redraw();
+    } else {
+        char old[sizeof(current_file)];
+
+        strcpy(old, current_file);
+        strncpy(current_file, path, sizeof(current_file) - 1);
+        current_file[sizeof(current_file) - 1] = '\0';
+        dlg_close();
+        if (save_file() < 0) {
+            strcpy(current_file, old);
+            message_box("Could not save the file.");
+            return;
+        }
+        doc_dirty = 0;
+        set_title();
+        draw_status();
+        after_done();
+    }
+}
+
+static void fd_pick(int k, int open_it)
+{
+    if (k < 0 || k >= fd_n)
+        return;
+    fd_sel = k;
+    strcpy(fd_name, fd_names[k]);
+    fd_draw_list();
+    fd_draw_field();
+    if (open_it || fd_isdir[k])
+        fd_ok();
+}
+
+static void fd_key(int ch)
+{
+    int len = strlen(fd_name);
+
+    if (ch == MWKEY_ESCAPE || ch == 27) {
+        dlg_close();
+        after_ask = AFTER_NONE;
+    } else if (ch == MWKEY_ENTER || ch == '\r' || ch == '\n') {
+        fd_ok();
+    } else if (ch == MWKEY_BACKSPACE || ch == 8) {
+        if (len > 0) {
+            fd_name[len - 1] = '\0';
+            fd_draw_field();
+        }
+    } else if (ch == MWKEY_UP || ch == MWKEY_DOWN) {
+        int k = fd_sel + (ch == MWKEY_UP ? -1 : 1);
+
+        if (k < 0 || k >= fd_n)
+            return;
+        if (k < fd_top)
+            fd_top = k;
+        if (k >= fd_top + FD_ROWS)
+            fd_top = k - FD_ROWS + 1;
+        fd_sel = k;
+        strcpy(fd_name, fd_names[k]);
+        fd_draw_list();
+        fd_draw_field();
+    } else if (ch >= 32 && ch < 127 && len < (int)sizeof(fd_name) - 1) {
+        fd_name[len] = ch;
+        fd_name[len + 1] = '\0';
+        fd_draw_field();
+    }
+}
+
+static void fd_button(int x, int y, GR_TIMEOUT t)
+{
+    if (in_box(x, y, FD_LIST_X, FD_LIST_Y, FD_LIST_W, FD_ROWS * FD_ROW_H + 8)) {
+        int row = (y - FD_LIST_Y - 4) / FD_ROW_H, k = fd_top + row;
+
+        if (fd_n > FD_ROWS && x > FD_LIST_X + FD_LIST_W - 20) {   /* scroll */
+            if (row < FD_ROWS / 2 && fd_top > 0)
+                fd_top -= FD_ROWS - 1;
+            else if (row >= FD_ROWS / 2 && fd_top + FD_ROWS < fd_n)
+                fd_top += FD_ROWS - 1;
+            if (fd_top > fd_n - FD_ROWS)
+                fd_top = fd_n - FD_ROWS;
+            if (fd_top < 0)
+                fd_top = 0;
+            fd_draw_list();
+            return;
+        }
+        if (row >= 0 && row < FD_ROWS && k < fd_n) {
+            int dbl = (k == fd_click_item && t - fd_click_time < 600);
+
+            fd_click_item = dbl ? -1 : k;
+            fd_click_time = t;
+            fd_pick(k, dbl);
+        }
+    } else if (in_box(x, y, FD_W - 2 * BTN_W - 16, FD_BTN_Y, BTN_W, BTN_H)) {
+        fd_ok();
+    } else if (in_box(x, y, FD_W - BTN_W - 8, FD_BTN_Y, BTN_W, BTN_H)) {
+        dlg_close();
+        after_ask = AFTER_NONE;
+    }
+}
+
+/* ----- "Save changes?" and message boxes ----- */
+
+static void ask_draw(void)
+{
+    char line[80];
+    int i;
+
+    draw_dlg_frame(ASK_W, ASK_H, "Text Editor");
+    snprintf(line, sizeof(line), "Save changes to %s?",
+             current_file[0] ? base_name(current_file) : "Untitled");
+    ui_text(dlg, C_BLACK, 12, 30, line);
+    for (i = 0; i < 3; i++)
+        ui_button(dlg, 12 + i * (BTN_W + 5), ASK_H - BTN_H - 10, ask_btn[i], i == 0);
+}
+
+static void msg_draw(void)
+{
+    draw_dlg_frame(260, 80, "Text Editor");
+    ui_text(dlg, C_BLACK, 12, 30, msg_text);
+    ui_button(dlg, (260 - BTN_W) / 2, 80 - BTN_H - 8, "OK", 1);
+}
+
+static void ask_choose(int i)
+{
+    dlg_close();
+    if (i == 2) {                   /* Cancel */
+        after_ask = AFTER_NONE;
+        return;
+    }
+    if (i == 0) {                   /* Yes: save first */
+        if (!current_file[0]) {
+            fd_show(D_SAVEAS);      /* goes on in after_done() */
+            return;
+        }
+        if (save_file() < 0) {
+            after_ask = AFTER_NONE;
+            message_box("Could not save the file.");
+            return;
+        }
+    }
+    doc_dirty = 0;
+    after_done();
+}
+
+/* the New/Open/Exit that waited for "Save changes?" */
+static void after_done(void)
+{
+    int a = after_ask;
+
+    after_ask = AFTER_NONE;
+    switch (a) {
+    case AFTER_NEW:
+        current_file[0] = '\0';
+        doc_new_empty();
+        doc_dirty = 0;
+        scroll_y = 0;
+        scroll_x = 0;
+        set_title();
+        redraw();
+        break;
+    case AFTER_OPEN:
+        fd_show(D_OPEN);
+        break;
+    case AFTER_EXIT:
+        quit_now = 1;
+        break;
+    }
+}
+
+static void file_command(int cmd)
+{
+    fm_close();
+    if (dlg_kind != D_NONE)
+        return;
+    switch (cmd) {
+    case M_NEW:
+    case M_OPEN:
+    case M_EXIT:
+        after_ask = cmd == M_NEW ? AFTER_NEW : cmd == M_OPEN ? AFTER_OPEN : AFTER_EXIT;
+        if (doc_dirty)
+            dlg_open(D_ASK, ASK_W, ASK_H, "Text Editor");
+        else
+            after_done();
+        break;
+    case M_SAVE:
+        if (!current_file[0]) {
+            fd_show(D_SAVEAS);
+            break;
+        }
+        if (save_file() < 0)
+            message_box("Could not save the file.");
+        else {
+            doc_dirty = 0;
+            draw_status();
+        }
+        break;
+    case M_SAVEAS:
+        fd_show(D_SAVEAS);
+        break;
+    case M_PRINT:               /* what is on the screen goes to the printer */
+        if (!current_file[0]) {
+            message_box("Save the file first, then print it.");
+            break;
+        }
+        if (doc_dirty) {
+            if (save_file() < 0) {
+                message_box("Could not save the file.");
+                break;
+            }
+            doc_dirty = 0;
+            draw_status();
+        }
+        /* the last Print window, if it has closed (pid_t is unsigned) */
+        while ((int)waitpid(-1, NULL, WNOHANG) > 0)
+            ;
+#if SXLINUX
+#define SXPRINT "/usr/bin/sxprint"
+        if (access(SXPRINT, X_OK) < 0) {
+            message_box("Printing isn't on this card yet.");
+            break;
+        }
+#else
+#define SXPRINT "/bin/sxprint"
+#endif
+        if (vfork() == 0) {
+            execl(SXPRINT, "sxprint", current_file, (char *)NULL);
+            _exit(1);
+        }
+        break;
+    }
+}
+
+static void dlg_expose(void)
+{
+    if (dlg_kind == D_OPEN || dlg_kind == D_SAVEAS)
+        fd_draw();
+    else if (dlg_kind == D_ASK)
+        ask_draw();
+    else if (dlg_kind == D_MSG)
+        msg_draw();
+}
+
+static void dlg_button(int x, int y, GR_TIMEOUT t)
+{
+    int i;
+
+    if (dlg_kind == D_OPEN || dlg_kind == D_SAVEAS)
+        fd_button(x, y, t);
+    else if (dlg_kind == D_ASK) {
+        for (i = 0; i < 3; i++)
+            if (in_box(x, y, 12 + i * (BTN_W + 5), ASK_H - BTN_H - 10, BTN_W, BTN_H))
+                ask_choose(i);
+    } else if (dlg_kind == D_MSG) {
+        if (in_box(x, y, (260 - BTN_W) / 2, 80 - BTN_H - 8, BTN_W, BTN_H)) {
+            dlg_close();
+            after_ask = AFTER_NONE;
+        }
+    }
+}
+
+/* keys while a dialog is up; returns 1 if used */
+static int dlg_key(int ch)
+{
+    switch (dlg_kind) {
+    case D_OPEN:
+    case D_SAVEAS:
+        fd_key(ch);
+        return 1;
+    case D_ASK:
+        if (ch == 'y' || ch == 'Y' || ch == MWKEY_ENTER || ch == '\r')
+            ask_choose(0);
+        else if (ch == 'n' || ch == 'N')
+            ask_choose(1);
+        else if (ch == MWKEY_ESCAPE || ch == 27 || ch == 'c' || ch == 'C')
+            ask_choose(2);
+        return 1;
+    case D_MSG:
+        if (ch == MWKEY_ENTER || ch == '\r' || ch == MWKEY_ESCAPE || ch == 27) {
+            dlg_close();
+            after_ask = AFTER_NONE;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* keys while the File menu is open; returns 1 if used */
+static int fm_key(int ch)
+{
+    if (!fmenu)
+        return 0;
+    if (ch == MWKEY_UP)
+        fm_step(-1);
+    else if (ch == MWKEY_DOWN)
+        fm_step(1);
+    else if ((ch == MWKEY_ENTER || ch == '\r') && fm_sel >= 0)
+        fm_command(fm_sel);
+    else if ((ch == MWKEY_LEFT || ch == MWKEY_RIGHT) && fm_which != MN_POPUP) {
+        int other = fm_which == MN_FILE ? MN_EDIT : MN_FILE;
+
+        fm_close();
+        fm_open_at(other, 0, 0);
+        fm_step(1);
+    }
+    else if (ch == MWKEY_ESCAPE || ch == 27 || ch == MWKEY_F10)
+        fm_close();
+    return 1;
+}
+
+/* ----- SX-ELKS: mouse in the text: click, drag to select, right-click ----- */
+
+/* BUTTON_UP too: then a press grabs the mouse for the text area, instead
+   of passing on to the window manager's frame, and a drag reaches us */
+#define TEXT_EVENTS (GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN | \
+                     GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_WHEEL)
+
+/* the text position at x, y in the text area, kept inside the document;
+   above or below the text it is the line just past the visible ones */
+static void text_pos(int x, int y, unsigned short *pl, unsigned short *pc)
+{
+    int top = TOP_MARGIN - LINE_HEIGHT + 2;
+    int line, col, len;
+
+    if (y < top) {
+        line = first_visible_line() - 1;
+    } else {
+        line = first_visible_line() + (y - top) / LINE_HEIGHT;
+        if (line - first_visible_line() >= visible_rows_count()) {
+            line = first_visible_line() + visible_rows_count();
+        }
+    }
+    if (line >= (int)line_count) {
+        line = line_count - 1;
+    }
+    if (line < 0) {
+        line = 0;
+    }
+    col = scroll_x + (x - LEFT_MARGIN + CHAR_WIDTH / 2) / CHAR_WIDTH;
+    if (x < LEFT_MARGIN) {
+        col = scroll_x - 1;     /* dragged off the left: scroll back */
+    }
+    if (col < 0) {
+        col = 0;
+    }
+    len = c_strlen_u(cache_get_line((unsigned short)line));
+    if (col > len) {
+        col = len;
+    }
+    *pl = (unsigned short)line;
+    *pc = (unsigned short)col;
+}
+
+static void set_cursor(unsigned short l, unsigned short c)
+{
+    cy = l;
+    load_edit_line(cy);
+    cx = c > edit_len ? edit_len : c;
+}
+
+/* clear and draw the visible lines from a to b (either order) */
+static void repaint_lines(unsigned short a, unsigned short b)
+{
+    unsigned short l;
+
+    if (a > b) {
+        l = a; a = b; b = l;
+    }
+    for (l = a; l <= b && l < line_count; l++) {
+        if (line_is_visible(l)) {
+            clear_text_row_y(line_baseline_y(l));
+            draw_text_line_no_clear(l);
+        }
+    }
+}
+
+static void text_button_down(GR_EVENT_BUTTON *e)
+{
+    unsigned short l, c, l1, c1, l2, c2;
+    unsigned short old_cx = cx, old_cy = cy;
+    int had, in_sel = 0;
+
+    if (e->y > WIN_H - LINE_HEIGHT - 4 - SB_W) {
+        return;                 /* the bottom scroll bar and the status bar */
+    }
+    text_pos(e->x, e->y, &l, &c);
+    had = sel_range(&l1, &c1, &l2, &c2);
+    if (had) {
+        in_sel = (l > l1 || (l == l1 && c >= c1)) &&
+                 (l < l2 || (l == l2 && c <= c2));
+    }
+    if (e->changebuttons & GR_BUTTON_R) {
+        /* a click outside the selection moves the cursor there first */
+        if (!in_sel) {
+            sel_on = 0;
+            set_cursor(l, c);
+            if (had) {
+                repaint_lines(l1, l2);
+            } else {
+                retype_cursor_char_no_rect(old_cy, old_cx);
+            }
+            draw_cursor();
+        }
+        fm_open_at(MN_POPUP, e->x, e->y + MBAR_H);
+        return;
+    }
+    if (!(e->changebuttons & GR_BUTTON_L)) {
+        return;
+    }
+    sel_on = 0;
+    set_cursor(l, c);
+    if (had) {
+        repaint_lines(l1, l2);
+    } else {
+        retype_cursor_char_no_rect(old_cy, old_cx);
+    }
+    draw_cursor();
+    /* a drag from here selects */
+    sel_on = 1;
+    sel_line = cy;
+    sel_col = cx;
+    dragging = 1;
+    GrSelectEvents(win, TEXT_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
+}
+
+static void text_drag(int x, int y)
+{
+    unsigned short l, c, old_cy = cy;
+    int old_scroll_y = scroll_y;
+
+    text_pos(x, y, &l, &c);
+    if (l == cy && c == cx) {
+        return;
+    }
+    set_cursor(l, c);
+    keep_cursor_visible();
+    if (scroll_y != old_scroll_y || scroll_x != drawn_x) {
+        redraw();
+        return;
+    }
+    repaint_lines(old_cy, cy);
+    draw_cursor();
+}
+
+static void text_button_up(void)
+{
+    unsigned short l1, c1, l2, c2;
+
+    dragging = 0;
+    GrSelectEvents(win, TEXT_EVENTS);
+    if (!sel_range(&l1, &c1, &l2, &c2)) {
+        sel_on = 0;
+    }
+}
+
+/* ---------- Nano-X setup and main ---------- */
+
+/* ---------- SX-ELKS: scroll bar and mouse wheel ---------- */
+
+static int sb_h;                /* height: the text rows, not the status line */
+static int sb_drag = -1;        /* dragging the thumb: where it was taken */
+static int sb_rep;              /* an arrow or the track held: lines per step */
+static int sb_rep_count;
+#define SB_EVENTS   (GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN | \
+                     GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_WHEEL)
+
+static void sb_thumb(int *ty, int *th)
+{
+    int vis = visible_rows_count(), track = sb_h - 2 * SB_W;
+    int first = first_visible_line(), max = (int)line_count - vis;
+
+    *th = 0;
+    *ty = SB_W;
+    if (max <= 0 || track < 8)
+        return;
+    *th = (long)track * vis / line_count;
+    if (*th < 8)
+        *th = 8;
+    if (first > max)
+        first = max;
+    *ty = SB_W + (long)(track - *th) * first / max;
+}
+
+static void sb_raised(int x, int y, int w, int h)
+{
+    ui_fill(sbar, C_FACE, x, y, w, h);
+    GrSetGCForeground(ugc, C_WHITE);
+    GrLine(sbar, ugc, x, y, x + w - 2, y);
+    GrLine(sbar, ugc, x, y, x, y + h - 2);
+    GrSetGCForeground(ugc, C_BLACK);
+    GrLine(sbar, ugc, x, y + h - 1, x + w - 1, y + h - 1);
+    GrLine(sbar, ugc, x + w - 1, y, x + w - 1, y + h - 1);
+    GrSetGCForeground(ugc, C_SHADOW);
+    GrLine(sbar, ugc, x + 1, y + h - 2, x + w - 2, y + h - 2);
+    GrLine(sbar, ugc, x + w - 2, y + 1, x + w - 2, y + h - 2);
+}
+
+/* draw it; unless forced, only when the thumb has moved or changed size */
+static void sb_draw(int force)
+{
+    static int last_ty = -1, last_th = -1;
+    int ty, th, k, c = SB_W / 2 - 1;
+
+    if (!sbar || sb_h < 2 * SB_W)
+        return;
+    sb_thumb(&ty, &th);
+    if (!force && ty == last_ty && th == last_th)
+        return;
+    last_ty = ty;
+    last_th = th;
+    ui_fill(sbar, GR_RGB(224, 224, 224), 0, SB_W, SB_W, sb_h - 2 * SB_W);
+    sb_raised(0, 0, SB_W, SB_W);
+    sb_raised(0, sb_h - SB_W, SB_W, SB_W);
+    GrSetGCForeground(ugc, C_BLACK);
+    for (k = 0; k < 4; k++) {
+        GrLine(sbar, ugc, c - k, 6 + k, c + k, 6 + k);
+        GrLine(sbar, ugc, c - k, sb_h - 7 - k, c + k, sb_h - 7 - k);
+    }
+    if (th)
+        sb_raised(0, ty, SB_W, th);
+}
+
+/* show the text from line 'first' (the cursor stays where it is) */
+static void scroll_to(int first)
+{
+    int max = (int)line_count - visible_rows_count();
+
+    if (first > max)
+        first = max;
+    if (first < 0)
+        first = 0;
+    if (first == first_visible_line())
+        return;
+    scroll_y = first * LINE_HEIGHT;
+    redraw();
+}
+
+static void sb_button_down(int y)
+{
+    int ty, th, vis = visible_rows_count();
+
+    sb_rep_count = 0;
+    sb_thumb(&ty, &th);
+    if (y < SB_W)
+        sb_rep = -1;
+    else if (y >= sb_h - SB_W)
+        sb_rep = 1;
+    else if (th && y < ty)
+        sb_rep = -(vis - 1);
+    else if (th && y >= ty + th)
+        sb_rep = vis - 1;
+    else if (th) {
+        sb_drag = y - ty;       /* motion events only while dragging */
+        GrSelectEvents(sbar, SB_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
+        return;
+    } else
+        return;
+    scroll_to(first_visible_line() + sb_rep);
+}
+
+static void sb_motion(int y)
+{
+    int ty, th, track = sb_h - 2 * SB_W;
+    int max = (int)line_count - visible_rows_count();
+
+    sb_thumb(&ty, &th);
+    if (max <= 0 || track - th <= 0)
+        return;
+    scroll_to((int)((long)(y - sb_drag - SB_W) * max / (track - th)));
+}
+
+/*
+ * SX-ELKS: the bottom scroll bar, for lines longer than the window. It
+ * moves the view HSTEP columns per arrow click (each step redraws the
+ * text, which is slow on a 386SX), a page per click in the track, or to
+ * where the thumb is dragged. Its width is the longest line on screen.
+ */
+static GR_WINDOW_ID hbar;
+static int hb_w;
+static int sb_horiz;            /* the held arrow is the bottom bar's */
+
+static int hb_total(void)
+{
+    int n = long_len + 1;       /* +1: room for the cursor after the end */
+
+    if (n < scroll_x + visible_cols_count())
+        n = scroll_x + visible_cols_count();
+    return n;
+}
+
+static void hb_thumb(int *tx, int *tw)
+{
+    int vis = visible_cols_count(), track = hb_w - 2 * SB_W;
+    int n = hb_total(), max = n - vis;
+
+    *tw = 0;
+    *tx = SB_W;
+    if (max <= 0 || track < 8)
+        return;
+    *tw = (long)track * vis / n;
+    if (*tw < 8)
+        *tw = 8;
+    *tx = SB_W + (long)(track - *tw) * scroll_x / max;
+}
+
+static void hb_raised(int x, int y, int w, int h)
+{
+    ui_fill(hbar, C_FACE, x, y, w, h);
+    GrSetGCForeground(ugc, C_WHITE);
+    GrLine(hbar, ugc, x, y, x + w - 2, y);
+    GrLine(hbar, ugc, x, y, x, y + h - 2);
+    GrSetGCForeground(ugc, C_BLACK);
+    GrLine(hbar, ugc, x, y + h - 1, x + w - 1, y + h - 1);
+    GrLine(hbar, ugc, x + w - 1, y, x + w - 1, y + h - 1);
+    GrSetGCForeground(ugc, C_SHADOW);
+    GrLine(hbar, ugc, x + 1, y + h - 2, x + w - 2, y + h - 2);
+    GrLine(hbar, ugc, x + w - 2, y + 1, x + w - 2, y + h - 2);
+}
+
+static void hb_draw(int force)
+{
+    static int last_tx = -1, last_tw = -1;
+    int tx, tw, k, c = SB_W / 2 - 1;
+
+    if (!hbar || hb_w < 2 * SB_W)
+        return;
+    hb_thumb(&tx, &tw);
+    if (!force && tx == last_tx && tw == last_tw)
+        return;
+    last_tx = tx;
+    last_tw = tw;
+    ui_fill(hbar, GR_RGB(224, 224, 224), SB_W, 0, hb_w - 2 * SB_W, SB_W);
+    hb_raised(0, 0, SB_W, SB_W);
+    hb_raised(hb_w - SB_W, 0, SB_W, SB_W);
+    GrSetGCForeground(ugc, C_BLACK);
+    for (k = 0; k < 4; k++) {   /* a left and a right arrow */
+        GrLine(hbar, ugc, 6 + k, c - k, 6 + k, c + k);
+        GrLine(hbar, ugc, hb_w - 7 - k, c - k, hb_w - 7 - k, c + k);
+    }
+    if (tw)
+        hb_raised(tx, 0, tw, SB_W);
+}
+
+/* show the text from column 'first' (the cursor stays where it is) */
+static void hscroll_to(int first)
+{
+    int max = hb_total() - visible_cols_count();
+
+    if (first > max)
+        first = max;
+    if (first < 0)
+        first = 0;
+    if (first == scroll_x)
+        return;
+    scroll_x = first;
+    redraw();
+}
+
+static void hb_button_down(int x)
+{
+    int tx, tw, vis = visible_cols_count();
+
+    sb_rep_count = 0;
+    hb_thumb(&tx, &tw);
+    if (x < SB_W)
+        sb_rep = -HSTEP;
+    else if (x >= hb_w - SB_W)
+        sb_rep = HSTEP;
+    else if (tw && x < tx)
+        sb_rep = -(vis - HSTEP);
+    else if (tw && x >= tx + tw)
+        sb_rep = vis - HSTEP;
+    else if (tw) {
+        sb_drag = x - tx;
+        sb_horiz = 1;
+        GrSelectEvents(hbar, SB_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
+        return;
+    } else
+        return;
+    sb_horiz = 1;
+    hscroll_to(scroll_x + sb_rep);
+}
+
+static void hb_motion(int x)
+{
+    int tx, tw, track = hb_w - 2 * SB_W;
+    int max = hb_total() - visible_cols_count();
+
+    hb_thumb(&tx, &tw);
+    if (max <= 0 || track - tw <= 0)
+        return;
+    hscroll_to((int)((long)(x - sb_drag - SB_W) * max / (track - tw)));
+}
+
+static void sb_place(void)
+{
+    /* the text rows' height: above the bottom bar and the status line */
+    sb_h = WIN_H - LINE_HEIGHT - 3 - SB_W;
+    if (sb_h < 2 * SB_W)
+        sb_h = 2 * SB_W;
+    GrMoveWindow(sbar, WIN_W, MBAR_H);
+    GrResizeWindow(sbar, SB_W, sb_h);
+    hb_w = WIN_W;
+    GrMoveWindow(hbar, 0, MBAR_H + sb_h);
+    GrResizeWindow(hbar, hb_w, SB_W);
+}
+
+static int nx_init(void)
+{
+    GR_FONT_INFO    fi;
+    GR_FONT_ID      regFont;
+
+    if (GrOpen() < 0) {
+        return -1;
+    }
+
+    regFont = GrCreateFontEx(GR_FONT_SYSTEM_FIXED, 0, 0, NULL);
+    GrGetFontInfo(regFont, &fi);
+    CHAR_WIDTH = fi.maxwidth;
+    LINE_HEIGHT = fi.height;
+    WIN_W = COLS * CHAR_WIDTH;
+    WIN_H = LINES * LINE_HEIGHT;
+
+    /* SX-ELKS: a frame with the menu bar above the text area */
+    frame = GrNewWindowEx(GR_WM_PROPS_APPWINDOW, TITLE, GR_ROOT_WINDOW_ID,
+        -1, -1, WIN_W + SB_W, WIN_H + MBAR_H, C_FACE);
+    mbar = GrNewWindow(frame, 0, 0, WIN_W + SB_W, MBAR_H, 0, C_FACE, 0);
+    win = GrNewWindow(frame, 0, MBAR_H, WIN_W, WIN_H, 0, BGCOLOR, 0);
+    sb_h = WIN_H - LINE_HEIGHT - 3 - SB_W;
+    sbar = GrNewWindow(frame, WIN_W, MBAR_H, SB_W, sb_h, 0, C_FACE, 0);
+    hb_w = WIN_W;
+    hbar = GrNewWindow(frame, 0, MBAR_H + sb_h, hb_w, SB_W, 0, C_FACE, 0);
+
+    if (frame == 0 || win == 0) {
+        GrClose();
+        return -1;
+    }
+
+    ugc = GrNewGC();
+    GrSetGCUseBackground(ugc, GR_FALSE);
+    {
+        GR_SIZE w, h, b;
+
+        GrGetGCTextSize(ugc, "Ay", 2, GR_TFASCII, &w, &h, &b);
+        ufont_h = h;
+    }
+
+    gc = GrNewGC();
+    if (gc == 0) {
+        GrClose();
+        return -1;
+    }
+
+    GrSetGCFont(gc, regFont);
+    GrSetGCForeground(gc, FGCOLOR);
+    GrSetGCBackground(gc, BGCOLOR);
+
+    GrSelectEvents(win, TEXT_EVENTS);
+    GrSelectEvents(sbar, SB_EVENTS);
+    GrSelectEvents(hbar, SB_EVENTS);
+    GrSelectEvents(mbar, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN);
+    GrSelectEvents(frame, GR_EVENT_MASK_KEY_DOWN | GR_EVENT_MASK_CLOSE_REQ |
+                   GR_EVENT_MASK_UPDATE);
+
+    GrMapWindow(win);
+    GrMapWindow(sbar);
+    GrMapWindow(hbar);
+    GrMapWindow(mbar);
+    GrMapWindow(frame);
+    set_title();
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    GR_EVENT ev;
+    int quit;
+    unsigned short old_cx;
+    unsigned short old_cy;
+    int old_scroll_y;
+
+    current_file[0] = '\0';
+
+    if (argc > 1) {
+        if (strcmp(argv[1], "-h") == 0) {
+            printf("nxedit - ELKS/Nano-X swap-backed editor\n");
+            printf("Usage: nxedit [file]\n");
+            printf("Controls: arrows, Home/End, PgUp/PgDn, Ctrl-N new, Ctrl-O open,\n"
+                   "Ctrl-S save, F10 File menu\n");
+            return 0;
+        }
+
+        strncpy(current_file, argv[1], sizeof(current_file) - 1);
+        current_file[sizeof(current_file) - 1] = '\0';
+    }
+
+    if (swap_open_file() < 0) {
+        fprintf(stderr, "nxedit: cannot open unique swap file\n");
+        return 1;
+    }
+
+    if (current_file[0] != '\0') {
+        load_file(current_file);
+    } else {
+        doc_new_empty();
+    }
+
+    if (nx_init() < 0) {
+        fprintf(stderr, "nxedit: cannot open Nano-X\n");
+        swap_close_file();
+        return 1;
+    }
+
+    quit = 0;
+
+    while (!quit && !quit_now) {
+        if (sb_rep)             /* a scroll arrow held: wait, then repeat */
+            GrGetNextEventTimeout(&ev, sb_rep_count ? 60L : 350L);
+        else
+            GrGetNextEvent(&ev);
+
+        switch (ev.type) {
+        case GR_EVENT_TYPE_TIMEOUT:
+            if (sb_rep) {
+                sb_rep_count++;
+                if (sb_horiz)
+                    hscroll_to(scroll_x + sb_rep);
+                else
+                    scroll_to(first_visible_line() + sb_rep);
+            }
+            break;
+
+        case GR_EVENT_TYPE_EXPOSURE:
+            if (ev.exposure.wid == sbar)
+                sb_draw(1);
+            else if (ev.exposure.wid == hbar)
+                hb_draw(1);
+            else if (ev.exposure.wid == win)
+                redraw();
+            else if (ev.exposure.wid == mbar)
+                draw_mbar();
+            else if (fmenu && ev.exposure.wid == fmenu)
+                fm_draw();
+            else if (dlg && ev.exposure.wid == dlg)
+                dlg_expose();
+            break;
+
+        case GR_EVENT_TYPE_BUTTON_DOWN:
+            if (ev.button.changebuttons &
+                (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
+                /* the wheel: three lines at a time */
+                if (dlg_kind == D_NONE && !fmenu)
+                    scroll_to(first_visible_line() +
+                        ((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3));
+                break;
+            }
+            GrSetFocus(frame);          /* a click makes the editor active */
+            if (dlg && ev.button.wid == dlg) {
+                dlg_button(ev.button.x, ev.button.y, ev.button.time);
+            } else if (dlg_kind != D_NONE) {
+                break;                  /* the dialog has to be answered */
+            } else if (fmenu && ev.button.wid == fmenu) {
+                int i = fm_hit(ev.button.y);
+                if (i >= 0)
+                    fm_command(i);
+            } else if (ev.button.wid == mbar) {
+                if (fmenu)
+                    fm_close();
+                else if (ev.button.x < 38)
+                    fm_open();
+                else if (ev.button.x < 74)
+                    fm_open_at(MN_EDIT, 0, 0);
+            } else if (ev.button.wid == win) {
+                if (fmenu)
+                    fm_close();
+                else
+                    text_button_down(&ev.button);
+            } else if (ev.button.wid == sbar) {
+                if (fmenu)
+                    fm_close();
+                else {
+                    sb_horiz = 0;
+                    sb_button_down(ev.button.y);
+                }
+            } else if (ev.button.wid == hbar) {
+                if (fmenu)
+                    fm_close();
+                else
+                    hb_button_down(ev.button.x);
+            }
+            break;
+
+        case GR_EVENT_TYPE_BUTTON_UP:
+            sb_rep = 0;
+            if (sb_drag >= 0) {
+                sb_drag = -1;
+                GrSelectEvents(sbar, SB_EVENTS);
+                GrSelectEvents(hbar, SB_EVENTS);
+            }
+            if (dragging)
+                text_button_up();
+            break;
+
+        case GR_EVENT_TYPE_MOUSE_MOTION:
+            if (fmenu && ev.mouse.wid == fmenu)
+                fm_select(fm_hit(ev.mouse.y));
+            else if (dragging && ev.mouse.wid == win)
+                text_drag(ev.mouse.x, ev.mouse.y);
+            else if (sb_drag >= 0 && ev.mouse.wid == sbar)
+                sb_motion(ev.mouse.y);
+            else if (sb_drag >= 0 && ev.mouse.wid == hbar)
+                hb_motion(ev.mouse.x);
+            break;
+
+        case GR_EVENT_TYPE_KEY_DOWN:
+            if (dlg_kind != D_NONE) {
+                dlg_key(ev.keystroke.ch);
+                break;
+            }
+            if (fm_key(ev.keystroke.ch))
+                break;
+            if (ev.keystroke.ch == MWKEY_F10) {
+                fm_open();
+                fm_step(1);
+                break;
+            }
+            old_cx = cx;
+            old_cy = cy;
+            old_scroll_y = scroll_y;
+            quit = handle_key(&ev.keystroke);
+            repaint_after_key(old_cx, old_cy, old_scroll_y);
+            break;
+
+        case GR_EVENT_TYPE_CLOSE_REQ:
+            if (dlg_kind == D_NONE)
+                file_command(M_EXIT);
+            break;
+
+        case GR_EVENT_TYPE_UPDATE:
+            /* maximized, restored or resized by the window manager */
+            if (ev.update.wid == frame && ev.update.utype == GR_UPDATE_SIZE &&
+                ev.update.height > MBAR_H + 3 * LINE_HEIGHT) {
+                WIN_W = ev.update.width - SB_W;
+                WIN_H = ev.update.height - MBAR_H;
+                if (fmenu)
+                    fm_close();
+                GrResizeWindow(mbar, WIN_W + SB_W, MBAR_H);
+                GrResizeWindow(win, WIN_W, WIN_H);
+                sb_place();
+                keep_cursor_visible();
+                GrClearWindow(win, GR_TRUE);
+                draw_mbar();
+            }
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    flush_edit_line();
+
+    if (gc != 0) {
+        GrDestroyGC(gc);
+    }
+
+    GrClose();
+    swap_close_file();
+
+    return 0;
+}

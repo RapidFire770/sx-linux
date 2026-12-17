@@ -54,12 +54,18 @@ moved over to SX-Linux's own display server, `sxwin`:
   manager: tabs, two panes (View > Two Panes), copy, cut and paste,
   several files at once, Rename, New Folder, Properties, tar files (Make
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
-  View > Trash) with Restore. Opening a file starts the program for it;
-  text files wait for the Text Editor. The USB stick and Print are greyed
-  out until their parts come over.
+  View > Trash) with Restore. Opening a file starts the program for it
+  (text files open in the Text Editor). The USB stick and Print are
+  greyed out until their parts come over.
+- The Text Editor (Start > Accessories > Text Editor, the desktop icon,
+  or open a text file in Files): File > New, Open, Save, Save As, Edit >
+  Cut, Copy, Paste and Select All (also Ctrl+X/C/V, and right-click),
+  selecting with the mouse, the scroll bars and the wheel, and long lines
+  that scroll sideways. Files of up to 16,000 lines. It shares its
+  clipboard with the Terminal. Print waits for printing to come over.
 
-The other programs (Text Editor, Settings, ...) come over from SX-ELKS
-next; each gets its Start menu entry and desktop icon when it arrives.
+The other programs (Settings, ...) come over from SX-ELKS next; each gets
+its Start menu entry and desktop icon when it arrives.
 
 While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
 ssh or telnet from a PC, or leave the desktop first.
