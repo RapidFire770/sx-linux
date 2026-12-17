@@ -1,0 +1,134 @@
+#!/bin/sh
+# restarttest: restart the laptop again and again, by turns in different
+# ways, to find which way of restarting hangs the BIOS ("Pri Master: ...
+# CF 2GB" and nothing more). The kernel's restart steps are in
+# patches/linux/0002-restart-steps.patch.
+#
+#   restarttest start [ROUNDS] [WAY...]   begin (default: 20 rounds of "now all")
+#   restarttest stop                      stop after this boot
+#   restarttest                           show the results so far
+#
+# A WAY is "now" (restart as SX-Linux does today), "all" (every step), or
+# a list of the kernel's steps such as "pic" or "ide,pic".
+#
+# Each round restarts once in each way. The first login shell runs
+# "restarttest next" after every boot: it notes how long the last restart
+# took by the hardware clock, waits 15 seconds (any key stops the test),
+# opens the desktop's screen for a moment and restarts the next way.
+# A restart that took more than HANG seconds counts as a hang: after a
+# hang, leave the laptop for two minutes before switching it off and on.
+# The results are in /boot/restlog.txt (readable on a PC: the card's
+# first partition).
+CFG=/boot/resttest.cfg
+LOG=/boot/restlog.txt
+HANG=120
+PARAM=/sys/module/reboot/parameters/steps
+
+rtc() {
+	cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null || date +%s
+}
+
+steps_of() {
+	case $1 in
+	now) echo none ;;
+	all) echo ide,kbd,timer,pic ;;
+	*) echo "$1" ;;
+	esac
+}
+
+# The results: restarts and hangs for each way.
+report() {
+	[ -f "$LOG" ] || { echo "No restart test results yet."; return; }
+	awk '$1 == "#" { next }
+		$3 == "ok" || $3 == "HUNG" { n[$2]++; if ($3 == "HUNG") h[$2]++; if (!($2 in seen)) { seen[$2] = 1; order[++k] = $2 } }
+		END {
+			if (!k) print "No restarts finished yet."
+			for (i = 1; i <= k; i++) { w = order[i]; printf "  %-20s %3d restarts, %d hung\n", w, n[w], h[w] + 0 }
+		}' "$LOG"
+}
+
+finish() {
+	rm -f "$CFG"
+	echo "none" > "$PARAM" 2>/dev/null
+	echo "# test ended $(date)" >> "$LOG"
+	sync
+	echo "Restart test finished. Results (also in $LOG):"
+	report
+}
+
+restart_now() {
+	steps=$(steps_of "$1")
+	echo "$steps" > "$PARAM" || { echo "restarttest: this kernel has no restart steps"; exit 1; }
+	echo "Restarting ($1: $steps)..."
+	sync
+	reboot
+}
+
+case ${1:-report} in
+start)
+	shift
+	rounds=${1:-20}
+	[ $# -gt 0 ] && shift
+	ways=${*:-now all}
+	set -- $ways
+	{
+		echo "# restart test started $(date), $rounds rounds of: $ways"
+		echo "# restart way result seconds"
+	} >> "$LOG"
+	echo "ROUNDS=$rounds" > "$CFG"
+	echo "WAYS=\"$ways\"" >> "$CFG"
+	echo "COUNT=1" >> "$CFG"
+	echo "WAY=$1" >> "$CFG"
+	echo "TIME=$(rtc)" >> "$CFG"
+	restart_now "$1"
+	;;
+next)
+	[ -f "$CFG" ] || exit 0
+	. "$CFG"
+	took=$(( $(rtc) - TIME ))
+	if [ "$took" -gt "$HANG" ]; then result=HUNG; else result=ok; fi
+	echo "$COUNT $WAY $result $took" >> "$LOG"
+	sync
+	set -- $WAYS
+	total=$(( ROUNDS * $# ))
+	echo
+	echo "Restart test: restart $COUNT of $total ($WAY) took $took seconds: $result."
+	if [ "$COUNT" -ge "$total" ]; then
+		finish
+		exit 0
+	fi
+	report
+	# the next way, in turn
+	i=$(( COUNT % $# + 1 ))
+	eval next=\${$i}
+	echo
+	echo "Next: restart $(( COUNT + 1 )) of $total ($next) in 15 seconds."
+	echo "Press any key to stop the test."
+	if read -t 15 -n 1 key; then
+		echo
+		finish
+		exit 0
+	fi
+	# the desktop's screen, as when restarting from the desktop
+	[ -x /usr/bin/sxwin ] && sxwin -p sleep 3 2>/dev/null
+	{
+		echo "ROUNDS=$ROUNDS"
+		echo "WAYS=\"$WAYS\""
+		echo "COUNT=$(( COUNT + 1 ))"
+		echo "WAY=$next"
+		echo "TIME=$(rtc)"
+	} > "$CFG"
+	restart_now "$next"
+	;;
+stop)
+	[ -f "$CFG" ] && finish || echo "No restart test is running."
+	;;
+report)
+	[ -f "$CFG" ] && echo "A restart test is running."
+	report
+	;;
+*)
+	sed -n '2,/^CFG=/{/^CFG=/d;s/^# \{0,1\}//;p}' "$0"
+	exit 1
+	;;
+esac

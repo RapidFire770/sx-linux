@@ -101,6 +101,11 @@ Central time, then restart.
 | `book386check` | Lists what Linux found on the laptop. |
 | `savelog` | Saves the check, the timings and the kernel log as `LINUXLOG.TXT` on the boot partition. |
 | `reboot`, `poweroff` | Restart, or stop so the laptop can be switched off. |
+| `restarttest start 10 now all` | Restarts the laptop 20 times by itself, by turns as today (`now`) and with the chips put back the way the BIOS expects them (`all`), and counts the restarts that hang. Any key during the 15-second countdown stops it; `restarttest` shows the results, also in `restlog.txt` on the boot partition. After a hang, wait two minutes, then switch off and on: the test carries on. |
+
+Kernel messages also go out of COM1 at 115200 baud. With a null-modem
+cable, `tools/serial-log.sh /dev/ttyUSB0` on a Linux PC shows and saves
+them with the time.
 
 From a PC on the same network: `ssh root@ADDRESS`, `telnet ADDRESS` or an
 FTP client. The address is in `ifconfig eth0`.

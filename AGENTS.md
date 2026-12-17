@@ -34,7 +34,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `config/busybox.fragment` | Our BusyBox applets, merged the same way. |
 | `config/dropbear-localoptions.h` | Dropbear options (password logins on). |
 | `patches/linux/NNNN-*.patch` | Our kernel changes, `patch -p1` in `linux-3.7.10`. Preamble first, then `diff --git a/... b/...`. |
-| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop). |
+| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop, `restarttest` the automatic restart test). |
 | `boot/syslinux.cfg` | The `boot:` menu and the kernel command lines. |
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
@@ -44,6 +44,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `tools/mkfonts.py` | Writes `src/sxwin/fonts.h` from Microwindows' compiled fonts (`tools/mkfonts.py MICROWINDOWS_SRC > src/sxwin/fonts.h`). The output is kept in git. |
 | `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. |
 | `tools/flash-card.sh` | Josh's card writer: downloads the nightly (or takes an image), finds removable cards (never a system disk), asks for the card's name, unmounts, writes, reads back with `cmp`, adds FAT32 `/data`, ejects. A plain file as `--device` stands in for a card in tests. |
+| `tools/serial-log.sh` | Shows and saves the laptop's COM1 output (kernel messages, 115200 baud) on a PC with a USB null-modem cable, a time in front of each line. |
 | `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
 | `.github/workflows/build.yml` | CI: builds the image on every push; on `main` publishes `sx-linux.img.gz` and `LINUX` to the `nightly` release. |
 | `work/`, `out/` | Build tree and output. Git-ignored. |
@@ -125,8 +126,28 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   DOS's Ctrl+Alt+Del. Every hard reset tried so far (keyboard controller,
   the M6117 watchdog, a triple fault) left the BIOS hanging after
   "Pri Master" on the next boot. With the BIOS restart the laptop hung
-  about once in 8-10 restarts (Josh, 2026-12-16): better, not fixed. `poweroff` ends at "System halted"; the
-  laptop is then switched off by hand.
+  about once in 8-10 restarts (Josh, 2026-12-16): better, not fixed.
+  Josh (2026-12-17): a freshly flashed card restarts fine for a while,
+  then hangs on almost every restart, while power off and on always
+  works. `poweroff` ends at "System halted"; the laptop is then switched
+  off by hand.
+- Linux leaves the 8259s at vectors 0x30/0x38 with every line masked
+  (`i8259A_shutdown`), timer 0 at 250 Hz and the CF card as libata set it
+  up, and the AMIBIOS doesn't program the 8259s again after a reset
+  (found on SX-ELKS). `patches/linux/0002` adds
+  `/sys/module/reboot/parameters/steps` (`ide`: SRST of the CF card with
+  its interrupt on; `kbd`; `timer`: 18.2 Hz; `pic`: INT 0x08/0x70 with
+  DOS's masks; `cold`), done just before the jump into the BIOS, and
+  prints the chips' state before and after (`reboot: before: ...`).
+  Empty, the default, restarts as before. `restarttest` (`rootfs/usr/bin`)
+  runs a restart loop that alternates ways, times each restart by the
+  RTC (`/sys/class/rtc/rtc0/since_epoch`; ntpd stays off during a test
+  so it can't move that clock) and logs to `/boot/restlog.txt`; more than
+  120 s means it hung. The first login shell carries the test on
+  (`profile`).
+- Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
+  messages go to COM1 too, and `/dev/console` stays the screen (the last
+  `console=` wins). The BIOS prints nothing to the serial port.
 
 ## The display server (sxwin)
 
@@ -230,6 +251,9 @@ Nothing is done until it has been seen working.
      objects (build.sh cleans, but a host build after it doesn't).
    - QEMU's oldest CPU is a 486, so the 486-instruction emulator never
      runs there. QEMU sends mouse events to the last mouse added.
+   - Restart steps: `restarttest start 2 now all` at a `boot: text`
+     prompt runs four restarts (the QEMU harness's `-no-reboot` must be
+     off); the `reboot: before/after` lines are in the serial log.
 2. **86Box** (Josh's VM, a real 386SX instruction set): the check for
    missing-instruction crashes before a card goes to the laptop.
 3. **The Book386** (only Josh): speed, the CF card, the BIOS restart, the
