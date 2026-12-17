@@ -50,9 +50,16 @@ moved over to SX-Linux's own display server, `sxwin`:
   Its colours come from `/etc/nxterm.look` (`white`, `black` or `green`).
   Text programs typed in the Run box open in a Terminal.
 
-The other programs (Files, Text Editor, Settings, ...) come over from
-SX-ELKS next; each gets its Start menu entry and desktop icon when it
-arrives.
+- Files (Start > System > Files, or the desktop icon), the SX-ELKS file
+  manager: tabs, two panes (View > Two Panes), copy, cut and paste,
+  several files at once, Rename, New Folder, Properties, tar files (Make
+  Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
+  View > Trash) with Restore. Opening a file starts the program for it;
+  text files wait for the Text Editor. The USB stick and Print are greyed
+  out until their parts come over.
+
+The other programs (Text Editor, Settings, ...) come over from SX-ELKS
+next; each gets its Start menu entry and desktop icon when it arrives.
 
 While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
 ssh or telnet from a PC, or leave the desktop first.
