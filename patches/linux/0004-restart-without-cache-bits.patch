@@ -1,0 +1,97 @@
+SX-Linux: restart into the BIOS without touching CR0's cache bits
+
+Linux's real-mode restart (reboot=bios) sets CR0's CD and NW bits and,
+when they read back set, runs wbinvd before it leaves protected mode.
+Both are 486 features. On the Book386's 386SX a wbinvd is an invalid
+opcode, and at that point the real-mode IDT is already loaded, so the
+fault becomes a triple fault: a hardware-style CPU reset instead of the
+soft jump into the BIOS. Hardware-style resets are the ones that hang
+this AMIBIOS after "Pri Master". DOS's Ctrl+Alt+Del, which never hangs,
+doesn't touch these bits.
+
+This drops the CD/NW write and the wbinvd from reboot.S, and adds a
+boot-time check that prints what the CPU does with both
+("dmesg | grep sx:"). Each probe has an exception table entry, so a
+fault only skips the instruction.
+
+diff --git a/arch/x86/kernel/reboot.c b/arch/x86/kernel/reboot.c
+--- a/arch/x86/kernel/reboot.c
++++ b/arch/x86/kernel/reboot.c
+@@ -11,6 +11,7 @@
+ #include <linux/delay.h>
+ #include <acpi/reboot.h>
+ #include <asm/io.h>
++#include <asm/asm.h>
+ #include <asm/apic.h>
+ #include <asm/desc.h>
+ #include <asm/hpet.h>
+@@ -568,6 +569,41 @@
+ 		 inb(0x64), inb(0x3f6), inb(0x1f1), inb(0x1f6));
+ }
+ 
++/*
++ * Linux's real-mode restart used to set CR0's cache bits (CD, NW) and,
++ * if they read back set, run wbinvd, an instruction the 386 doesn't
++ * have.  Say at boot what this CPU does with both, so a restart hang
++ * can be matched against it: "dmesg | grep sx:".  Each test has an
++ * exception table entry, so a fault only skips the instruction.
++ */
++static int __init sx_cache_check(void)
++{
++	unsigned long flags, cr0, back = 0;
++	int wrote = 0, flushed = 0;
++
++	local_irq_save(flags);
++	cr0 = read_cr0();
++	asm volatile("1:	movl %2, %%cr0\n"
++		     "	movl %%cr0, %1\n"
++		     "	movl $1, %0\n"
++		     "2:\n"
++		     _ASM_EXTABLE(1b, 2b)
++		     : "+r" (wrote), "+r" (back)
++		     : "r" (cr0 | X86_CR0_CD | X86_CR0_NW));
++	write_cr0(cr0);
++	asm volatile("1:	wbinvd\n"
++		     "	movl $1, %0\n"
++		     "2:\n"
++		     _ASM_EXTABLE(1b, 2b)
++		     : "+r" (flushed));
++	local_irq_restore(flags);
++	pr_info("sx: cpu family %d, cr0 %08lx; setting CD+NW %s (reads %08lx); wbinvd %s\n",
++		boot_cpu_data.x86, cr0, wrote ? "works" : "faults", back,
++		flushed ? "works" : "faults");
++	return 0;
++}
++late_initcall(sx_cache_check);
++
+ /* Wait up to ms milliseconds for the CF card's BSY bit to clear. */
+ static int sx_cf_wait(int ms)
+ {
+diff --git a/arch/x86/realmode/rm/reboot.S b/arch/x86/realmode/rm/reboot.S
+--- a/arch/x86/realmode/rm/reboot.S
++++ b/arch/x86/realmode/rm/reboot.S
+@@ -93,17 +93,18 @@
+ 	.balign	16
+ machine_real_restart_asm16:
+ 1:
++	/*
++	 * SX-Linux: leave CD and NW alone and run no wbinvd.  The Book386
++	 * is a 386SX (ALi M6117): wbinvd is a 486 instruction, and an
++	 * invalid opcode here, with the real-mode IDT already loaded,
++	 * ends in a triple fault, a hardware-style reset after which its
++	 * BIOS can hang.  DOS's Ctrl+Alt+Del never touches these bits.
++	 */
+ 	xorl	%ecx, %ecx
+ 	movl	%cr0, %edx
+ 	andl	$0x00000011, %edx
+-	orl	$0x60000000, %edx
+ 	movl	%edx, %cr0
+ 	movl	%ecx, %cr3
+-	movl	%cr0, %edx
+-	testl	$0x60000000, %edx	/* If no cache bits -> no wbinvd */
+-	jz	2f
+-	wbinvd
+-2:
+ 	andb	$0x10, %dl
+ 	movl	%edx, %cr0
+ 	LJMPW_RM(3f)

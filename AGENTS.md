@@ -168,6 +168,15 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   drivers from starting; the boot labels `r0`-`r3` start the kernel with
   `init=/sbin/rtinit` (read-only root, restarts with `reboot -f` after
   8 s) and different `sxskip=` sets, to bisect the drivers on the laptop.
+  All four hung 3 of 3 (Josh, 2026-12-17), so no optional driver is
+  the cause.
+- Linux's own jump into the BIOS (`arch/x86/realmode/rm/reboot.S`) set
+  CR0's 486 cache bits (CD, NW) and, if they read back set, ran
+  `wbinvd`, which a 386 doesn't have: an invalid opcode there, with the
+  real-mode IDT loaded, is a triple fault, a hardware-style reset.
+  `patches/linux/0004` leaves CR0's cache bits alone and runs no
+  `wbinvd`, and prints at boot what the CPU does with both
+  (`dmesg | grep sx:`; QEMU's 486: both work).
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
   `console=` wins). The BIOS prints nothing to the serial port.
