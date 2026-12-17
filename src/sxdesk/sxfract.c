@@ -18,6 +18,8 @@
  * which is what a program does for speed without a 387. Without a 387
  * the kernel's math emulator runs the 387 instructions, and the status
  * line says so. The kernel saves the 387's state for each program.
+ * The status line shows the time of the sums alone, then the time with
+ * the drawing: on the laptop the drawing takes longer than the sums.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,7 +151,17 @@ static int iter_387(double cr, double ci)
 		FPU_OFF
 		: "+c" (n)
 		: "m" (cr), "m" (ci), "m" (four)
+#ifdef SXLINUX
+		/*
+		 * The loop needs 7 of the 387's 8 registers. Without these
+		 * gcc keeps its own numbers there across the asm, and with
+		 * two of them the stack overflows and every sum is a NaN.
+		 */
+		: "ax", "cc", "memory", "st", "st(1)", "st(2)", "st(3)",
+		  "st(4)", "st(5)", "st(6)", "st(7)");
+#else
 		: "ax", "cc", "memory");
+#endif
 	return MAXIT - (int)n;
 }
 
@@ -229,24 +241,52 @@ static void button(int x, const char *label, int on)
 	text(on ? C_BLACK : C_DKGRAY, x + (w - tw) / 2, y + (h - font_h) / 2, label);
 }
 
+#ifdef SXLINUX
+static void show_status(void);
+#endif
+
 static void draw_bar(void)
 {
 	fill(C_FACE, 0, PH * 2, WIN_W, BAR_H);
 #ifdef SXLINUX
 	button(4, "387", 1);		/* emulated by the kernel without one */
 	button(4 + BTN_W + 4, "Integer", 1);
+	show_status();
 #else
 	button(4, "387", have_fpu);
 	button(4 + BTN_W + 4, "Software", 1);
-#endif
 	text(C_BLACK, 4 + 2 * (BTN_W + 4) + 4, BTN_Y + (BTN_H - font_h) / 2, status);
+#endif
 }
+
+#ifdef SXLINUX
+/* the status, one line or two split at a newline, beside the buttons */
+static void show_status(void)
+{
+	int x = 4 + 2 * (BTN_W + 4) + 4;
+	char *nl = strchr(status, '\n');
+
+	if (!nl) {
+		text(C_BLACK, x, BTN_Y + (BTN_H - font_h) / 2, status);
+		return;
+	}
+	*nl = 0;
+	text(C_BLACK, x, PH * 2 + 2, status);
+	text(C_BLACK, x, PH * 2 + 2 + font_h + 1, nl + 1);
+	*nl = '\n';
+}
+#endif
 
 static void set_status(const char *s)
 {
 	strncpy(status, s, sizeof(status) - 1);
+#ifdef SXLINUX
+	fill(C_FACE, 4 + 2 * (BTN_W + 4), PH * 2 + 1, WIN_W - 2 * (BTN_W + 4) - 4, BAR_H - 2);
+	show_status();
+#else
 	fill(C_FACE, 4 + 2 * (BTN_W + 4), BTN_Y, WIN_W - 2 * (BTN_W + 4) - 4, BTN_H);
 	text(C_BLACK, 4 + 2 * (BTN_W + 4) + 4, BTN_Y + (BTN_H - font_h) / 2, status);
+#endif
 	GrFlush();
 }
 
@@ -288,22 +328,31 @@ static unsigned long now_ms(void)
 static int compute(GR_EVENT *ev)
 {
 	unsigned long t0 = now_ms(), ms;
+#ifdef SXLINUX
+	unsigned long sums = 0, t1;	/* time in the sums alone */
+#endif
 	double step = span / PW, cr, ci;
 	int r, x;
 	char buf[64];
 
 	rows_done = 0;
 #ifdef SXLINUX
-	set_status(use_fpu ? "Drawing with the 387..." : "Drawing in integers...");
+	set_status(use_fpu ? "Drawing with\nthe 387..." : "Drawing in\nintegers...");
 #else
 	set_status(use_fpu ? "Drawing with the 387..." : "Drawing in software...");
 #endif
 	for (r = 0; r < PH; r++) {
 		ci = cy + (r - PH / 2) * step;
+#ifdef SXLINUX
+		t1 = now_ms();
+#endif
 		for (x = 0; x < PW; x++) {
 			cr = cx + (x - PW / 2) * step;
 			pic[r][x] = use_fpu ? iter_387(cr, ci) : iter_soft(cr, ci);
 		}
+#ifdef SXLINUX
+		sums += now_ms() - t1;
+#endif
 		rows_done = r + 1;
 		draw_row(r);
 		GrGetNextEventTimeout(ev, 1L);
@@ -319,9 +368,9 @@ static int compute(GR_EVENT *ev)
 	}
 	ms = now_ms() - t0;
 #ifdef SXLINUX
-	snprintf(buf, sizeof(buf), "%lu.%lu s %s", ms / 1000, (ms % 1000) / 100,
-		!use_fpu ? "in integers" : have_fpu ? "with the 387" :
-		"(387 emulated)");
+	snprintf(buf, sizeof(buf), "%s: %lu.%lu s\n%lu.%lu s with drawing",
+		!use_fpu ? "Integer" : have_fpu ? "387" : "Emulated",
+		sums / 1000, (sums % 1000) / 100, ms / 1000, (ms % 1000) / 100);
 #else
 	snprintf(buf, sizeof(buf), "%lu.%lu s %s", ms / 1000, (ms % 1000) / 100,
 		use_fpu ? "with the 387" : have_fpu ? "in software" :
