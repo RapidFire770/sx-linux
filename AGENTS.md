@@ -142,12 +142,13 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   prints the chips' state before and after (`reboot: before: ...`).
   Empty, the default, restarts as before. `restarttest` (`rootfs/usr/bin`)
   runs a restart loop that alternates ways and logs to
-  `/boot/restlog.txt`. It tells a hang by a mark in memory:
-  `memmap=4K$0xE00000` on the kernel line keeps that page from Linux,
-  BusyBox `devmem` writes a magic and the restart's time there before
-  each restart, and a restart keeps it while switching off after a hang
-  loses it. The clock can't tell (see the RTC row below). The first
-  login shell carries the test on (`profile`).
+  `/boot/restlog.txt`. The first login shell carries it on (`profile`)
+  and asks after each boot whether the last restart hung (H within 15 s;
+  nothing = fine). The laptop can't tell by itself: the clock resets
+  when it is switched off (see the RTC row below), and the BIOS clears
+  memory on a `reboot=bios,warm` restart too (a mark left at 14 MB was
+  gone every time, 2026-12-17), so the warm flag doesn't skip its
+  memory test.
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
   `console=` wins). The BIOS prints nothing to the serial port.
