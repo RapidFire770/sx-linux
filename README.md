@@ -73,6 +73,11 @@ moved over to SX-Linux's own display server, `sxwin`:
   keeps the clock right while the network is up, and Set now asks once.
   Left and Right change the page, Up and Down the choice, Enter is OK.
 
+- Fractal (Start > Graphics > Fractal): draws the Mandelbrot set with
+  the 387 and says how long it took. Integer does the same sums on the
+  386 alone, to compare. Click the picture to zoom in, right-click to
+  zoom out.
+
 The other programs (Store, Backup, ...) come over from SX-ELKS next; each
 gets its Start menu entry and desktop icon when it arrives.
 
