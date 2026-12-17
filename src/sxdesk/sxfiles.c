@@ -2877,8 +2877,8 @@ static int item_on(const struct mitem *it)
 #if SXLINUX
 	case C_OPENEDIT:
 		return have && have_prog("nxedit");
-	case C_USB:			/* no USB stick driver yet */
-		return 0;
+	case C_USB:			/* only with the USB chip */
+		return usb_present();
 	case C_RENAME: case C_PROPS:
 		return have;
 #else

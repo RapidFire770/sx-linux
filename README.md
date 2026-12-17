@@ -56,7 +56,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
   (text files open in the Text Editor); right-click > Print... prints
-  it. The USB stick is greyed out until its driver comes over.
+  it. View > USB Stick shows a USB stick (FAT or FAT32, long names
+  too) as `/usb`; View > Eject USB Stick says when it can come out.
 - The Text Editor (Start > Accessories > Text Editor, the desktop icon,
   or open a text file in Files): File > New, Open, Save, Save As, Edit >
   Cut, Copy, Paste and Select All (also Ctrl+X/C/V, and right-click),
@@ -87,7 +88,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   (`/etc`), the home folder (`/root`) and the files on `/data` to the
   store server as one tar file; Restore puts a chosen one back. The
   start-up scripts in `/etc` are left out, so an older backup can't undo
-  a System Update. The USB stick choice waits for a USB driver.
+  a System Update. The USB stick choice puts the backups in
+  `sxbackup` on the stick instead.
 - Print (Files' right-click > Print..., or the Text Editor's File >
   Print...): prints a file on a printer of the PC that runs the store
   server, started with `--print` (`python3 tools/store-server.py --github

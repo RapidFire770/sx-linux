@@ -525,14 +525,22 @@ static int prog_there(const char *prog)
 	return access(path, X_OK) == 0;
 }
 
+#ifdef SXLINUX
+/* is there a USB chip (the kernel made /dev/usba for it); see sxusb.h */
+static int usb_present(void)
+{
+	return access("/dev/usba", F_OK) == 0;
+}
+#endif
+
 static int installed(char act, const char *arg)
 {
 	switch (act) {
 	case A_RUN:
 		return arg && prog_there(arg);
 #ifdef SXLINUX
-	case A_USB:			/* no USB stick driver yet */
-		return 0;
+	case A_USB:			/* only with the USB chip */
+		return usb_present() && prog_there("sxfiles");
 #endif
 	case A_TRASH:
 	case A_EMPTY_TRASH:

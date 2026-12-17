@@ -31,8 +31,9 @@
  * Keys: Up/Down choose a backup, Enter restores it and Delete deletes it
  * (both ask first), Ctrl+R (or F5) reads the list again.
  *
- * SX-Linux (#ifdef SXLINUX): there is no /bootopts and no USB driver yet,
- * so Settings is /etc and /root and the USB stick choice is hidden. /etc
+ * SX-Linux (#ifdef SXLINUX): there is no /bootopts, so Settings is /etc
+ * and /root, and the USB stick choice is only there with the USB chip
+ * (usb_present()). /etc
  * also holds the start-up scripts, which come with the system (a System
  * Update replaces them): they are not backed up or restored, so an older
  * backup can't undo an update.
@@ -211,16 +212,17 @@ static void draw_top(void)
 		snprintf(buf, sizeof(buf), "Server %.30s", server);
 	else
 		strcpy(buf, "Server (none set yet)");
-#ifdef SXLINUX			/* the server is the only place */
-	text(win, C_BLACK, 8, (TOP_H - font_h) / 2 + 2, buf);
-#else
-	sx_radio(win, gc, 8, (TOP_H - 12) / 2 + 2, !to_usb);
-	text(win, C_BLACK, 26, (TOP_H - font_h) / 2 + 2, buf);
+#ifdef SXLINUX
+	if (!usb_present())	/* no USB chip: the server is the only place */
+		text(win, C_BLACK, 8, (TOP_H - font_h) / 2 + 2, buf);
+	else
 #endif
-#ifndef SXLINUX			/* no USB driver yet */
-	sx_radio(win, gc, USB_X, (TOP_H - 12) / 2 + 2, to_usb);
-	text(win, C_BLACK, USB_X + 18, (TOP_H - font_h) / 2 + 2, "USB stick");
-#endif
+	{
+		sx_radio(win, gc, 8, (TOP_H - 12) / 2 + 2, !to_usb);
+		text(win, C_BLACK, 26, (TOP_H - font_h) / 2 + 2, buf);
+		sx_radio(win, gc, USB_X, (TOP_H - 12) / 2 + 2, to_usb);
+		text(win, C_BLACK, USB_X + 18, (TOP_H - font_h) / 2 + 2, "USB stick");
+	}
 	line(win, C_DKGRAY, 4, TOP_H + 2, WIN_W - 5, TOP_H + 2);
 	line(win, C_WHITE, 4, TOP_H + 3, WIN_W - 5, TOP_H + 3);
 	text(win, C_BLACK, 8, TOP_H + 10, to_usb ? "Back up to the USB stick:" :
@@ -1103,7 +1105,7 @@ static void click(GR_EVENT_BUTTON *e)
 		return;
 	}
 #ifdef SXLINUX
-	if (0) {			/* no USB stick choice */
+	if (usb_present() && y < TOP_H && (x < USB_X) == to_usb) {
 #else
 	if (y < TOP_H && (x < USB_X) == to_usb) {
 #endif	/* the other place */
