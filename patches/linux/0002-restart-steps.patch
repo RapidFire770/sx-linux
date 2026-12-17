@@ -1,0 +1,150 @@
+SX-Linux: restart can put the chips back the way the BIOS expects them
+
+On the Book386 the AMIBIOS hangs after "Pri Master: ... CF 2GB" about
+once in 8-10 restarts with reboot=bios,warm, but never after DOS's
+Ctrl+Alt+Del, which also jumps into the BIOS. Linux leaves the 8259s at
+vectors 0x30/0x38 with every line masked, timer 0 at 250 Hz and the CF
+card as libata set it up. SX-ELKS found that this BIOS doesn't program
+the 8259s again after a reset, which hung it in the same place.
+
+New run-time parameter /sys/module/reboot/parameters/steps (or
+reboot.steps= on the command line): a list of ide, kbd, timer, pic and
+cold, each a step done just before the jump into the BIOS. The state of
+the 8259s, the keyboard controller and the CF card is printed before and
+after, so a serial console shows what the BIOS was given. Empty (the
+default) restarts as before.
+
+diff --git a/arch/x86/kernel/reboot.c b/arch/x86/kernel/reboot.c
+index 76fa1e9a..69c08241 100644
+--- a/arch/x86/kernel/reboot.c
++++ b/arch/x86/kernel/reboot.c
+@@ -518,6 +518,121 @@ void __attribute__((weak)) mach_reboot_fixups(void)
+ {
+ }
+ 
++/*
++ * SX-Linux: put the PC's chips back the way the BIOS expects them before
++ * reboot=bios jumps into it. On the Book386 the AMIBIOS now and then hangs
++ * after "Pri Master: ... CF 2GB" when Linux restarts, but never when DOS
++ * does (Ctrl+Alt+Del also jumps into the BIOS). Linux leaves the
++ * interrupt controllers at vectors 0x30/0x38 with every line masked, the
++ * timer at 250 Hz, and the CF card as libata set it up; DOS leaves them
++ * as the BIOS made them. Which of these matters isn't known yet, so each
++ * step can be chosen at run time, for tests on the laptop:
++ *
++ *   echo ide,kbd,timer,pic > /sys/module/reboot/parameters/steps
++ *
++ *   ide    software reset (SRST) of the CF card with its interrupt on,
++ *          as after power-on; wait until it is ready
++ *   kbd    empty the keyboard controller's output buffer
++ *   timer  timer 0 back to the BIOS's 18.2 Hz
++ *   pic    interrupt controllers back to INT 0x08 and 0x70, timer,
++ *          keyboard, cascade and IRQ 14 unmasked, as under DOS
++ *   cold   a cold restart (memory test) instead of reboot=bios,warm
++ *
++ * The state of the chips is printed before and after (with
++ * console=ttyS0 it reaches a PC through the serial port).
++ */
++static char sx_steps[48];
++module_param_string(steps, sx_steps, sizeof(sx_steps), 0644);
++
++static bool sx_step(const char *name)
++{
++	return strstr(sx_steps, name) != NULL;
++}
++
++static void sx_show(const char *when)
++{
++	u8 mirr, misr, sirr, sisr;
++
++	outb(0x0a, 0x20);	/* OCW3: read IRR */
++	outb(0x0a, 0xa0);
++	mirr = inb(0x20);
++	sirr = inb(0xa0);
++	outb(0x0b, 0x20);	/* OCW3: read ISR */
++	outb(0x0b, 0xa0);
++	misr = inb(0x20);
++	sisr = inb(0xa0);
++	outb(0x0a, 0x20);
++	outb(0x0a, 0xa0);
++	pr_emerg("%s: pic irr %02x/%02x isr %02x/%02x imr %02x/%02x, kbc %02x, cf status %02x error %02x drive %02x\n",
++		 when, mirr, sirr, misr, sisr, inb(0x21), inb(0xa1),
++		 inb(0x64), inb(0x3f6), inb(0x1f1), inb(0x1f6));
++}
++
++/* Wait up to ms milliseconds for the CF card's BSY bit to clear. */
++static int sx_cf_wait(int ms)
++{
++	int i;
++
++	for (i = 0; i < ms; i++) {
++		if (!(inb(0x3f6) & 0x80))
++			return i;
++		mdelay(1);
++	}
++	return i;
++}
++
++static void sx_restart_prepare(void)
++{
++	int i, busy, reset;
++
++	if (!sx_steps[0])
++		return;
++	/* the PIC step moves IRQ 0 onto the CPU's exception vectors */
++	local_irq_disable();
++	sx_show("before");
++	if (sx_step("ide")) {
++		busy = sx_cf_wait(5000);	/* let a command finish */
++		outb(0xa0, 0x1f6);		/* the master drive */
++		outb(0x06, 0x3f6);		/* SRST, interrupt off */
++		udelay(20);
++		outb(0x00, 0x3f6);		/* SRST off, interrupt on */
++		mdelay(2);
++		reset = sx_cf_wait(10000);
++		inb(0x1f7);			/* clear a pending interrupt */
++		pr_emerg("ide: busy %d ms before, %d ms after the reset\n",
++			 busy, reset);
++	}
++	if (sx_step("kbd")) {
++		for (i = 0; i < 1000 && (inb(0x64) & 0x03); i++) {
++			if (inb(0x64) & 0x01)
++				inb(0x60);
++			udelay(100);
++		}
++	}
++	if (sx_step("timer")) {
++		outb_p(0x36, 0x43);	/* timer 0, mode 3, binary */
++		outb_p(0x00, 0x40);	/* count 65536: 18.2 Hz */
++		outb_p(0x00, 0x40);
++	}
++	if (sx_step("pic")) {
++		outb_p(0x20, 0xa0);	/* end any interrupt in service */
++		outb_p(0x20, 0x20);
++		outb_p(0x11, 0x20);	/* ICW1: edge, cascade, ICW4 */
++		outb_p(0x08, 0x21);	/* ICW2: INT 0x08 */
++		outb_p(0x04, 0x21);	/* ICW3: slave on IRQ 2 */
++		outb_p(0x01, 0x21);	/* ICW4: 8086 mode */
++		outb_p(0x11, 0xa0);
++		outb_p(0x70, 0xa1);	/* INT 0x70 */
++		outb_p(0x02, 0xa1);
++		outb_p(0x01, 0xa1);
++		outb_p(0xf8, 0x21);	/* timer, keyboard, cascade */
++		outb_p(0xbf, 0xa1);	/* IRQ 14, the CF card */
++	}
++	if (sx_step("cold"))
++		*((unsigned short *)__va(0x472)) = 0;
++	sx_show("after");
++}
++
+ /*
+  * Windows compatible x86 hardware expects the following on reboot:
+  *
+@@ -573,6 +688,7 @@ static void native_machine_emergency_restart(void)
+ 			break;
+ 
+ 		case BOOT_BIOS:
++			sx_restart_prepare();
+ 			machine_real_restart(MRR_BIOS);
+ 
+ 			reboot_type = BOOT_KBD;
