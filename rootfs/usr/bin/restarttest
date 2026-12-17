@@ -12,22 +12,17 @@
 # a list of the kernel's steps such as "pic" or "ide,pic".
 #
 # Each round restarts once in each way. The first login shell runs
-# "restarttest next" after every boot: it notes how long the last restart
-# took by the hardware clock, waits 15 seconds (any key stops the test),
-# opens the desktop's screen for a moment and restarts the next way.
-# A restart that took more than HANG seconds counts as a hang: after a
-# hang, leave the laptop for two minutes before switching it off and on.
-# The results are in /boot/restlog.txt (readable on a PC: the card's
-# first partition).
+# "restarttest next" after every boot. It asks whether the last restart
+# hung: after a hang you switch the laptop off and on, then press H
+# within 15 seconds. Nothing pressed means the restart was fine. Any
+# other key stops the test. It then opens the desktop's screen for a
+# moment and restarts the next way. (The laptop can't tell by itself:
+# its clock starts again at 2001 whenever it is switched off, and its
+# BIOS clears all memory on a restart too.) The results are in
+# /boot/restlog.txt (readable on a PC: the card's first partition).
 CFG=/boot/resttest.cfg
 LOG=/boot/restlog.txt
-HANG=120
 PARAM=/sys/module/reboot/parameters/steps
-
-rtc() {
-	cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null || date +%s
-}
-
 steps_of() {
 	case $1 in
 	now) echo none ;;
@@ -36,10 +31,11 @@ steps_of() {
 	esac
 }
 
-# The results: restarts and hangs for each way.
+# The results of the last test: restarts and hangs for each way.
 report() {
 	[ -f "$LOG" ] || { echo "No restart test results yet."; return; }
-	awk '$1 == "#" { next }
+	awk '/^# restart test started/ { split("", n); split("", h); split("", seen); k = 0; next }
+		$1 == "#" { next }
 		$3 == "ok" || $3 == "HUNG" { n[$2]++; if ($3 == "HUNG") h[$2]++; if (!($2 in seen)) { seen[$2] = 1; order[++k] = $2 } }
 		END {
 			if (!k) print "No restarts finished yet."
@@ -52,10 +48,11 @@ finish() {
 	echo "none" > "$PARAM" 2>/dev/null
 	echo "# test ended $(date)" >> "$LOG"
 	sync
-	echo "Restart test finished. Results (also in $LOG):"
+	echo "Restart test ended. Results (also in $LOG):"
 	report
 }
 
+# restart_now WAY
 restart_now() {
 	steps=$(steps_of "$1")
 	echo "$steps" > "$PARAM" || { echo "restarttest: this kernel has no restart steps"; exit 1; }
@@ -73,26 +70,38 @@ start)
 	set -- $ways
 	{
 		echo "# restart test started $(date), $rounds rounds of: $ways"
-		echo "# restart way result seconds"
+		echo "# restart way result"
 	} >> "$LOG"
 	echo "ROUNDS=$rounds" > "$CFG"
 	echo "WAYS=\"$ways\"" >> "$CFG"
 	echo "COUNT=1" >> "$CFG"
 	echo "WAY=$1" >> "$CFG"
-	echo "TIME=$(rtc)" >> "$CFG"
 	restart_now "$1"
 	;;
 next)
 	[ -f "$CFG" ] || exit 0
 	. "$CFG"
-	took=$(( $(rtc) - TIME ))
-	if [ "$took" -gt "$HANG" ]; then result=HUNG; else result=ok; fi
-	echo "$COUNT $WAY $result $took" >> "$LOG"
-	sync
 	set -- $WAYS
 	total=$(( ROUNDS * $# ))
 	echo
-	echo "Restart test: restart $COUNT of $total ($WAY) took $took seconds: $result."
+	echo "Restart test: restart $COUNT of $total ($WAY) is done."
+	echo "If it hung and you switched the laptop off and on, press H now."
+	echo "Any other key stops the test. Nothing in 15 seconds: it was fine."
+	result=ok
+	if read -t 15 -n 1 key; then
+		echo
+		case $key in
+		h|H)
+			result=HUNG
+			echo "Noted: restart $COUNT hung." ;;
+		*)
+			echo "$COUNT $WAY $result" >> "$LOG"
+			finish
+			exit 0 ;;
+		esac
+	fi
+	echo "$COUNT $WAY $result" >> "$LOG"
+	sync
 	if [ "$COUNT" -ge "$total" ]; then
 		finish
 		exit 0
@@ -102,9 +111,8 @@ next)
 	i=$(( COUNT % $# + 1 ))
 	eval next=\${$i}
 	echo
-	echo "Next: restart $(( COUNT + 1 )) of $total ($next) in 15 seconds."
-	echo "Press any key to stop the test."
-	if read -t 15 -n 1 key; then
+	echo "Next: restart $(( COUNT + 1 )) of $total ($next) in 10 seconds. Any key stops the test."
+	if read -t 10 -n 1 key; then
 		echo
 		finish
 		exit 0
@@ -116,7 +124,6 @@ next)
 		echo "WAYS=\"$WAYS\""
 		echo "COUNT=$(( COUNT + 1 ))"
 		echo "WAY=$next"
-		echo "TIME=$(rtc)"
 	} > "$CFG"
 	restart_now "$next"
 	;;

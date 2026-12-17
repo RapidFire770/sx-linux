@@ -22,9 +22,7 @@ inputattach --daemon -ms /dev/ttyS1
 # Network: DHCP in the background, then the clock from the internet.
 if ifconfig eth0 up 2>/dev/null; then
 	udhcpc -b -S -i eth0 -s /usr/share/udhcpc/default.script > /dev/null 2>&1
-	# not during a restart test: it times restarts by the hardware clock,
-	# which ntpd may set
-	[ -f /boot/resttest.cfg ] || ntpd -p pool.ntp.org
+	ntpd -p pool.ntp.org
 fi
 # The log lives in RAM (/tmp/messages), so it doesn't wear the card.
 syslogd -O /tmp/messages -s 200 -b 1

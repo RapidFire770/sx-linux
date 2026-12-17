@@ -141,11 +141,14 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   DOS's masks; `cold`), done just before the jump into the BIOS, and
   prints the chips' state before and after (`reboot: before: ...`).
   Empty, the default, restarts as before. `restarttest` (`rootfs/usr/bin`)
-  runs a restart loop that alternates ways, times each restart by the
-  RTC (`/sys/class/rtc/rtc0/since_epoch`; ntpd stays off during a test
-  so it can't move that clock) and logs to `/boot/restlog.txt`; more than
-  120 s means it hung. The first login shell carries the test on
-  (`profile`).
+  runs a restart loop that alternates ways and logs to
+  `/boot/restlog.txt`. The first login shell carries it on (`profile`)
+  and asks after each boot whether the last restart hung (H within 15 s;
+  nothing = fine). The laptop can't tell by itself: the clock resets
+  when it is switched off (see the RTC row below), and the BIOS clears
+  memory on a `reboot=bios,warm` restart too (a mark left at 14 MB was
+  gone every time, 2026-12-17), so the warm flag doesn't skip its
+  memory test.
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
   `console=` wins). The BIOS prints nothing to the serial port.
@@ -308,7 +311,7 @@ Confirmed on the laptop on 2026-12-15 (test card, `savelog`) and
 | CPU | 386SX/40 in an ALi M6117. Linux: "CPU: 386", 6.30 BogoMIPS. |
 | FPU | 387SX present (`fpu: yes`). `CONFIG_MATH_EMULATION` is on for machines without one. |
 | RAM | 16 MB; 13.6 MB total and about 11.4 MB free at a prompt. |
-| BIOS | AMIBIOS HiFlex 1.16. **Pri Master LBA Mode Off.** Starting Linux from DOS with LOADLIN resets the laptop while loading (with or without HIMEM/EMM386), so the system boots with SYSLINUX from its own card. Hard resets hang the next boot after "Pri Master" (see above). The RTC was at 2001-01-01 on the test laptop; NTP sets the clock. |
+| BIOS | AMIBIOS HiFlex 1.16. **Pri Master LBA Mode Off.** Starting Linux from DOS with LOADLIN resets the laptop while loading (with or without HIMEM/EMM386), so the system boots with SYSLINUX from its own card. Hard resets hang the next boot after "Pri Master" (see above). The RTC has no battery of its own: it starts again at 2001-01-01 every time the laptop is switched off (Josh, 2026-12-17). NTP sets the clock. |
 | Disk | CF "CF 2GB" on the primary IDE port, `pata_legacy` at 0x1F0 IRQ 14, PIO. Without PCI, `pata_legacy` also probed 0x1E0/IRQ 8 and 0x160/IRQ 12 and stole the PS/2 mouse's IRQ: `patches/linux/0001`. |
 | Network | RTL8019AS (NE2000) at 0x300 IRQ 9 (`netdev=9,0x300,eth0`), MAC `52:54:4c:...`. It is also ISA Plug and Play ("TOPSTAR Plug & Play Ethernet Card"): with `CONFIG_ISAPNP` on, `ne.c` activated it a second time at 0x220 IRQ 5. |
 | Keyboard, PS/2 mouse | i8042 at 0x60/0x64, keyboard IRQ 1, mouse IRQ 12 (ImPS/2 wheel mouse). `i8042.dumbkbd=1` (`boot: kb`) if the keyboard ever stops working. |
