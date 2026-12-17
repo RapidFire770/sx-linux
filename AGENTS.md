@@ -226,11 +226,20 @@ Pitfalls:
   (`top` showed gaps). The Terminal's pty gets the window size
   (`TIOCSWINSZ`) at start and on every resize, so the kernel sends
   `SIGWINCH`; `COLUMNS`/`LINES` are not set, since they would go stale.
-  Jump scroll: after 8 scrolls in one piece of output the Terminal only
-  updates its screen copy and paints the whole window from it at the
-  end, and output already waiting in the pty joins the same piece (up
-  to 32 KB). Under sxwin it never asks the server whether it is covered
-  (`term_covered`): each question was a round trip.
+  Drawing in pieces: while the Terminal handles a piece of output it only
+  changes its copy of the screen, and at the end draws the cells that
+  differ from what the window shows (a second copy, `sh_sch`/`sh_sat`).
+  Output already waiting in the pty joins the piece (up to 32 KB). After
+  a big erase (`top`'s clear-and-rewrite, `clear`, an editor) it waits up
+  to 150 ms for the rest while more keeps coming within 20 ms, so the
+  window never shows the erased screen. After 8 scrolls in one piece
+  only the copy scrolls (jump scroll). Under sxwin it never asks the
+  server whether it is covered (`term_covered`): each question was a
+  round trip.
+- The server can paint the screen between any two requests of a client.
+  Draw each pixel once in its final colour (no "clear, then draw on top")
+  or the half-drawn state flickers: the Terminal's scroll bar thumb
+  vanished while the wheel scrolled until the track was drawn around it.
   BusyBox `less` wraps long lines itself and adds an empty line after
   one exactly as wide as the window, on any terminal.
 - Switch the console to `KD_GRAPHICS` **before** vga16fb changes the
