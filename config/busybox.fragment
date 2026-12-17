@@ -45,3 +45,6 @@ CONFIG_FEATURE_DEVPTS=y
 CONFIG_FEATURE_ROTATE_LOGFILE=y
 # tty: /etc/profile starts the desktop only on the first console
 CONFIG_TTY=y
+# devmem: restarttest leaves a mark in reserved memory (memmap= in
+# syslinux.cfg) that only a restart, not a power cycle, keeps
+CONFIG_DEVMEM=y
