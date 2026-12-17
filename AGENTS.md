@@ -236,12 +236,12 @@ Pitfalls:
   only the copy scrolls (jump scroll). Under sxwin it never asks the
   server whether it is covered (`term_covered`): each question was a
   round trip.
+  BusyBox `less` wraps long lines itself and adds an empty line after
+  one exactly as wide as the window, on any terminal.
 - The server can paint the screen between any two requests of a client.
   Draw each pixel once in its final colour (no "clear, then draw on top")
   or the half-drawn state flickers: the Terminal's scroll bar thumb
   vanished while the wheel scrolled until the track was drawn around it.
-  BusyBox `less` wraps long lines itself and adds an empty line after
-  one exactly as wide as the window, on any terminal.
 - Switch the console to `KD_GRAPHICS` **before** vga16fb changes the
   mode. The console saves its text when it goes to graphics; in graphics
   mode the text memory reads `0xFF` and the shell comes back as white
