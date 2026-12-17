@@ -568,8 +568,9 @@ void wm_button_up(int x, int y)
 		scr_outline(0, 0, 0, 0);
 	if (!f || !find_win(f->id))
 		return;
-	if (mode == MOVE) {
-		/* the window jumps to where the outline was */
+	if (mode == MOVE && !drag.full) {
+		/* the window jumps to where the outline was (a whole-window
+		 * drag has already put it there) */
 		if (drag.nx != f->x || drag.ny != f->y)
 			move_win(f, drag.nx, drag.ny);
 	} else if (mode == SIZE) {
