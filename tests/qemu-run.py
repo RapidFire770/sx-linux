@@ -7,6 +7,8 @@ environment:
   IMG=out/sx-linux.img   the card to boot (default), or
   KERNEL=out/LINUX       boot this kernel directly (APPEND = its command line)
   QDIR=work/qemu         screenshots, serial.log, the monitor socket
+  QEMU_EXTRA="..."       more QEMU options, e.g. "-icount shift=7" to run
+                         the CPU at about a 386SX's speed
   SERMOUSE=1             add the touchpad (a Microsoft mouse on COM2); QEMU
                          then sends mouse events to it, not to the PS/2 mouse
 """
@@ -29,7 +31,8 @@ args = ['qemu-system-i386', '-m', '16', '-cpu', '486', '-vga', 'cirrus',
         '-device', 'ne2k_isa,netdev=n0,iobase=0x300,irq=9',
         ] + (['-chardev', 'msmouse,id=ms0', '-device', 'isa-serial,chardev=ms0,index=1'] if os.environ.get('SERMOUSE') else []) + [
         '-serial', 'file:%s/serial.log' % D,
-        '-monitor', 'unix:%s,server,nowait' % mon, '-no-reboot']
+        '-monitor', 'unix:%s,server,nowait' % mon, '-no-reboot'] + \
+       os.environ.get('QEMU_EXTRA', '').split()
 q = subprocess.Popen(args)
 for _ in range(50):
     if os.path.exists(mon):
@@ -57,7 +60,9 @@ KEYMAP = {' ': 'spc', '\n': 'ret', '-': 'minus', '.': 'dot', '/': 'slash',
           '_': 'shift-minus', '=': 'equal', ',': 'comma', ':': 'shift-semicolon',
           ';': 'semicolon', '|': 'shift-backslash', '"': 'shift-apostrophe',
           "'": 'apostrophe', '>': 'shift-dot', '<': 'shift-comma', '&': 'shift-7',
-          '$': 'shift-4', '*': 'shift-8', '~': 'shift-grave_accent'}
+          '$': 'shift-4', '*': 'shift-8', '~': 'shift-grave_accent',
+          '(': 'shift-9', ')': 'shift-0', '#': 'shift-3', '!': 'shift-1',
+          '[': 'bracket_left', ']': 'bracket_right', '+': 'shift-equal'}
 
 def keys(t):
     for ch in t:

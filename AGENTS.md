@@ -196,6 +196,18 @@ SX-ELKS programs port with small changes; the server underneath is new.
   events go first. `GrNewCursor` is accepted but the pointer stays the
   arrow. `MWINCLUDECOLORS` gives Microwindows' colour names (`BLACK`,
   `LTGRAY`, ...).
+- Pacing (`server.c`): requests are handled in slices of at most 40 ms,
+  the mouse and keyboard are read first in every round, and damage is
+  painted once programs have been quiet for 20 ms or 100 ms after it
+  came, not after every batch; the pointer moves at once. Painting a
+  whole window is tens of milliseconds of VGA writes on the laptop, so
+  painting after each batch of a terminal's output froze the desktop.
+- Drawing speed (`pic.c`), measured with callgrind on the i386 build:
+  text is put together a row of the whole string at a time and written
+  plane by plane (about 500 instructions a character; it was 1600), and
+  copies whose source and destination start at the same bit of a byte
+  are memmoves (a terminal scroll). Check new drawing code the same way:
+  a 386SX runs roughly 5-8 million instructions a second.
 - A second `sxwin` refuses to start while one answers on the socket; a
   socket left by a killed server is replaced.
 - `SXWIN_HEADLESS=1` keeps the screen in memory (no VGA, no input) so the
@@ -211,6 +223,11 @@ Pitfalls:
   (`top` showed gaps). The Terminal's pty gets the window size
   (`TIOCSWINSZ`) at start and on every resize, so the kernel sends
   `SIGWINCH`; `COLUMNS`/`LINES` are not set, since they would go stale.
+  Jump scroll: after 8 scrolls in one piece of output the Terminal only
+  updates its screen copy and paints the whole window from it at the
+  end, and output already waiting in the pty joins the same piece (up
+  to 32 KB). Under sxwin it never asks the server whether it is covered
+  (`term_covered`): each question was a round trip.
   BusyBox `less` wraps long lines itself and adds an empty line after
   one exactly as wide as the window, on any terminal.
 - Switch the console to `KD_GRAPHICS` **before** vga16fb changes the
@@ -263,6 +280,10 @@ Nothing is done until it has been seen working.
      to `/usr/share/sxdesk/`, and run `sxwin -p src/sxdesk/sxdesk`.
      `make clean` in both before `build.sh`, or the musl link sees host
      objects (build.sh cleans, but a host build after it doesn't).
+   - `QEMU_EXTRA="-icount shift=7,sleep=on"` runs the CPU at about a
+     386SX's speed (boot takes about 90 s). VGA writes still cost
+     nothing there, so compare CPU time (`/proc/PID/stat` fields 14 and
+     15) between builds rather than how fast the screen looks.
    - QEMU's oldest CPU is a 486, so the 486-instruction emulator never
      runs there. QEMU sends mouse events to the last mouse added.
    - Restart steps: `restarttest start 2 now all` at a `boot: text`
