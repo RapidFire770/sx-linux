@@ -294,6 +294,8 @@ sh_setmode(GR_GC_ID gc, int mode)
     GrSetGCMode(gc, mode);
 }
 
+static int sh_dirty;            /* the screen gets painted from the copy */
+
 static void
 sh_text(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, void *str, int n,
     GR_TEXTFLAGS flags)  /* GR_TFTOP is a long: an int loses it on ELKS */
@@ -301,6 +303,9 @@ sh_text(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, void *str, int n,
     unsigned char *s = str;
     int     r = y / fonh, c = x / fonw, i;
 
+#if SXLINUX
+    if (!sh_dirty || sh_xor)    /* dirty: painted from the copy later */
+#endif
     GrText(w, gc, x, y, str, n, flags);
     if (sh_xor)
         return;
@@ -327,6 +332,9 @@ sh_fill(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, int wd, int ht)
 {
     int     c0, r0, c1, r1, r, c;
 
+#if SXLINUX
+    if (!sh_dirty || sh_xor)
+#endif
     GrFillRect(w, gc, x, y, wd, ht);
     if (sh_xor)
         return;
@@ -346,6 +354,19 @@ sh_fill(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, int wd, int ht)
  */
 static int cov_state = -1;      /* -1 not known yet, 0 clear, 1 covered */
 static int sh_dirty;
+#if SXLINUX
+/*
+ * Jump scroll: after JUMP_SCROLL scrolls in one piece of output, the
+ * rest of it only goes into the screen copy, and the whole terminal is
+ * painted from the copy once at the end (sh_dirty), instead of moving
+ * the window's pixels up for every line. A long listing then costs one
+ * repaint per piece instead of one copy of the window per line.
+ */
+#ifndef JUMP_SCROLL
+#define JUMP_SCROLL 8
+#endif
+static int batch_scrolls;
+#endif
 
 static int
 term_covered(void)
@@ -354,6 +375,11 @@ term_covered(void)
     GR_WINDOW_ID id, top;
     int     ax = 0, ay = 0, b;
 
+#if SXLINUX
+    /* sxwin's GrCopyArea copies the window's own pixels, never what
+     * covers it; and each question here is a round trip to the server */
+    return 0;
+#endif
     if (cov_state >= 0)
         return cov_state;
     cov_state = 1;
@@ -391,6 +417,13 @@ sh_copy(GR_WINDOW_ID d, GR_GC_ID gc, int x, int y, int wd, int ht,
 {
     int     c0, r0, c1, r1, dc, dr, r, n;
 
+#if SXLINUX
+    if (++batch_scrolls > JUMP_SCROLL)
+        sh_dirty = 1;
+    if (sh_dirty)
+        ;
+    else
+#endif
     if (term_covered())
         sh_dirty = 1;
     else
@@ -2211,10 +2244,31 @@ term(void)
                 sel_clear();
                 set_view(0);
                 cov_state = -1;
+#if SXLINUX
+                batch_scrolls = 0;
+                /*
+                 * Whatever more is waiting goes into the same piece (up
+                 * to 32 KB, so Ctrl+C still gets through a flood): fast
+                 * output then jump-scrolls instead of moving the window
+                 * once per line.
+                 */
+                for (bufflen = 0;;) {
+                    for (l = 0; l < in; l++)
+                        printc(buf[l]);
+                    bufflen += in;
+                    if (bufflen >= 32768 ||
+                        (in = read(termfd, buf, sizeof(buf))) <= 0)
+                        break;
+                }
+#else
                 for (l = 0; l < in; l++) {
                     printc(buf[l]);
                 }
+#endif
                 sflush();
+#if SXLINUX
+                batch_scrolls = 0;
+#endif
                 if (sh_dirty) {         /* scrolled while covered */
                     sh_dirty = 0;
                     sh_expose(0, 0, winw, winh);

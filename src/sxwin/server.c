@@ -611,9 +611,53 @@ static void new_client(void)
 	clients = c;
 }
 
-static void read_client(struct client *c)
+/*
+ * Pacing, so one program that draws a lot (a terminal printing a long
+ * listing) doesn't freeze the pointer and everything else:
+ * - requests are handled in slices of at most SLICE_MS; what is left
+ *   waits for the next round, after the mouse and keyboard;
+ * - damage is painted once programs have been quiet for PAINT_IDLE_MS,
+ *   or PAINT_MAX_MS after it first came, not after every batch: each
+ *   paint of a whole window is tens of milliseconds of VGA writes on
+ *   the laptop, and a terminal scroll damages the whole window;
+ * - the pointer moves at once in every round.
+ */
+#define SLICE_MS	40
+#define PAINT_IDLE_MS	20
+#define PAINT_MAX_MS	100
+
+/* handle whole requests until the deadline; returns how many */
+static int run_client(struct client *c, long deadline)
 {
 	size_t off = 0;
+	int done = 0;
+
+	c->busy = 0;
+	while (c->inlen - off >= sizeof(struct sx_hdr)) {
+		struct sx_hdr *h = (struct sx_hdr *)(c->in + off);
+		if (h->len < sizeof(*h) || h->len > (64u << 20)) {
+			c->dead = 1;
+			return done;
+		}
+		if (c->inlen - off < h->len)
+			break;
+		if ((done & 15) == 15 && now_ms() >= deadline) {
+			c->busy = 1;
+			break;
+		}
+		handle(c, h);
+		off += h->len;
+		done++;
+		if (c->dead)
+			break;
+	}
+	memmove(c->in, c->in + off, c->inlen - off);
+	c->inlen -= off;
+	return done;
+}
+
+static void read_client(struct client *c)
+{
 
 	for (;;) {
 		ssize_t n;
@@ -640,21 +684,6 @@ static void read_client(struct client *c)
 		if ((size_t)n < 4096)
 			break;
 	}
-	while (c->inlen - off >= sizeof(struct sx_hdr)) {
-		struct sx_hdr *h = (struct sx_hdr *)(c->in + off);
-		if (h->len < sizeof(*h) || h->len > (64u << 20)) {
-			c->dead = 1;
-			return;
-		}
-		if (c->inlen - off < h->len)
-			break;
-		handle(c, h);
-		off += h->len;
-		if (c->dead)
-			break;
-	}
-	memmove(c->in, c->in + off, c->inlen - off);
-	c->inlen -= off;
 }
 
 static void drop_dead(void)
@@ -749,6 +778,7 @@ static int listen_socket(void)
 int main(int argc, char **argv)
 {
 	int i;
+	long last_data = 0, dmg_since = 0;
 
 	headless = getenv("SXWIN_HEADLESS") != NULL;
 	for (i = 0; i < MAXSYSCOLORS; i++)
@@ -787,7 +817,8 @@ int main(int argc, char **argv)
 	while (!quit_wanted && !got_signal) {
 		struct pollfd pf[80];
 		struct client *cl[80];
-		int n = 0, k, ifds[4], ni;
+		int n = 0, k, ifds[4], ni, timeout = -1, busy = 0, did = 0;
+		long t;
 
 		if (child_done) {
 			int st;
@@ -816,11 +847,30 @@ int main(int argc, char **argv)
 				cl[n++] = c;
 			}
 		}
-		if (poll(pf, n, -1) < 0) {
+		{
+			struct client *c;
+			for (c = clients; c; c = c->next)
+				busy |= c->busy;
+		}
+		if (busy) {
+			timeout = 0;
+		} else if (screen_pending()) {
+			long due = last_data + PAINT_IDLE_MS;
+			if (due > dmg_since + PAINT_MAX_MS)
+				due = dmg_since + PAINT_MAX_MS;
+			timeout = due - now_ms();
+			if (timeout < 0)
+				timeout = 0;
+		}
+		if (poll(pf, n, timeout) < 0) {
 			if (errno == EINTR)
 				continue;
 			break;
 		}
+		/* the mouse and keyboard first */
+		for (k = 0; k < n; k++)
+			if (pf[k].revents && !cl[k] && pf[k].fd != lfd)
+				input_read(pf[k].fd);
 		for (k = 0; k < n; k++) {
 			if (!pf[k].revents)
 				continue;
@@ -831,12 +881,37 @@ int main(int argc, char **argv)
 					flush_client(cl[k]);
 			} else if (pf[k].fd == lfd) {
 				new_client();
-			} else {
-				input_read(pf[k].fd);
 			}
 		}
+		{
+			struct client *c;
+			long deadline = now_ms() + SLICE_MS;
+			for (c = clients; c; c = c->next)
+				if (!c->dead && c->inlen)
+					did += run_client(c, deadline);
+		}
 		drop_dead();
-		screen_update();
+		t = now_ms();
+		if (did)
+			last_data = t;
+		if (!screen_pending())
+			dmg_since = 0;
+		else if (!dmg_since)
+			dmg_since = t;
+		busy = 0;
+		{
+			struct client *c;
+			for (c = clients; c; c = c->next)
+				busy |= c->busy;
+		}
+		if (screen_pending() &&
+		    ((!busy && t - last_data >= PAINT_IDLE_MS) ||
+		     t - dmg_since >= PAINT_MAX_MS)) {
+			screen_update();
+			dmg_since = 0;
+		} else {
+			screen_pointer();
+		}
 		{
 			struct client *c;
 			for (c = clients; c; c = c->next)

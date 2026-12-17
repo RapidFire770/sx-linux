@@ -96,6 +96,7 @@ struct client {
 	u8 *out;
 	size_t outlen, outcap;
 	int dead;
+	int busy;		/* whole requests left over from a time slice */
 	struct client *next;
 };
 
@@ -139,6 +140,8 @@ int screen_open(void);
 void screen_close(void);
 void damage(int x0, int y0, int x1, int y1);
 void screen_update(void);
+int screen_pending(void);
+void screen_pointer(void);
 void screen_paint_all(void);
 void pointer_moved(void);
 void screen_shot(const char *path);

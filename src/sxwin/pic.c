@@ -94,6 +94,43 @@ static void bits_put(u8 *dst, int db, const u8 *in, int n)
 }
 
 /*
+ * Copy n bits of one row from bit sb of src to bit db of dst, all
+ * planes handled by the caller. When both start at the same bit of a
+ * byte (a terminal scrolling up or down, most copies), the middle is a
+ * memmove; bits_get/bits_put go a byte at a time with shifts and masks,
+ * which made every scrolled line cost a quarter of a second on the
+ * laptop. The edge bytes are read before the memmove and written after,
+ * so a copy along one row works in either direction.
+ */
+static void copy_bits(u8 *dst, int db, const u8 *src, int sb, int n, u8 *tmp)
+{
+	int b0, b1;
+	u8 lm, rm, ls, rs;
+
+	if ((db & 7) != (sb & 7)) {
+		bits_get(tmp, src, sb, n);
+		bits_put(dst, db, tmp, n);
+		return;
+	}
+	b0 = db >> 3;
+	b1 = (db + n - 1) >> 3;
+	src += (sb >> 3) - b0;		/* now src[i] goes to dst[i] */
+	lm = 0xFF >> (db & 7);
+	rm = (u8)(0xFF << (7 - ((db + n - 1) & 7)));
+	if (b0 == b1) {
+		lm &= rm;
+		dst[b0] = (dst[b0] & ~lm) | (src[b0] & lm);
+		return;
+	}
+	ls = src[b0];
+	rs = src[b1];
+	if (b1 - b0 > 1)
+		memmove(dst + b0 + 1, src + b0 + 1, b1 - b0 - 1);
+	dst[b0] = (dst[b0] & ~lm) | (ls & lm);
+	dst[b1] = (dst[b1] & ~rm) | (rs & rm);
+}
+
+/*
  * Give the picture a new place and size on the screen (a window moved or
  * was resized). keep: keep the pixels, which stay where they were in the
  * window. A move by a multiple of 8 pixels just changes the numbers.
@@ -345,11 +382,147 @@ static void put16(struct pic *p, int x, int y, unsigned bits, int valid,
 	}
 }
 
+/*
+ * Text, the fast way: each row of the whole string is first put together
+ * as bits (glyphs side by side, in the picture's byte alignment), then
+ * written to the four planes a byte at a time. Drawing glyph by glyph
+ * cost about 4000 instructions a character, most of a terminal's time.
+ */
+static int text_rows(struct pic *p, const struct rect *clip, int nclip,
+	int x, int y, const char *s, int n, const struct sxfont *f, int fg,
+	int bg, int usebg, int mode)
+{
+	int i, k, r, w = 0, nb, pl;
+	u8 stackbuf[2048], *buf;
+
+	for (i = 0; i < n; i++)
+		w += sx_charwidth(f, (unsigned char)s[i]);
+	if (w <= 0)
+		return 1;
+	nb = ((x & 7) + w + 7) / 8 + 3;
+	if ((size_t)nb * f->height <= sizeof(stackbuf))
+		buf = stackbuf;
+	else if (!(buf = malloc((size_t)nb * f->height)))
+		return 0;
+	memset(buf, 0, (size_t)nb * f->height);
+	{
+		int pos = x & 7;
+		for (i = 0; i < n; i++) {
+			int ch = (unsigned char)s[i];
+			int cw = sx_charwidth(f, ch);
+			const unsigned short *gb = f->bits + sx_glyph(f, ch) * f->height;
+			unsigned vm = cw >= 16 ? 0xFFFF : (0xFFFFu << (16 - cw)) & 0xFFFF;
+			u8 *b = buf + (pos >> 3);
+			int sh = 16 - (pos & 7);
+			for (r = 0; r < f->height; r++, b += nb) {
+				uint32_t v = (uint32_t)(*gb++ & vm) << sh;
+				b[0] |= v >> 24;
+				b[1] |= v >> 16;
+				b[2] |= v >> 8;
+			}
+			pos += cw;
+		}
+	}
+	for (k = 0; k < nclip; k++) {
+		int x0 = x, y0 = y, x1 = x + w, y1 = y + f->height, b, b0, b1;
+		u8 lm, rm;
+		if (!cut(p, &clip[k], &x0, &y0, &x1, &y1))
+			continue;
+		b0 = x0 >> 3;
+		b1 = (x1 - 1) >> 3;
+		lm = 0xFF >> (x0 & 7);
+		rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
+		if (b0 == b1)
+			lm = rm = lm & rm;
+		if (mode != GR_MODE_COPY) {
+			/* XOR, OR, AND: rare, the plain way */
+			for (r = y0; r < y1; r++) {
+				const u8 *row = buf + (r - y) * nb - (x >> 3);
+				for (b = b0; b <= b1; b++) {
+					u8 m = b == b0 ? lm : b == b1 ? rm : 0xFF;
+					put8(p, r * p->bpr + b, m & row[b], fg, mode);
+					if (usebg)
+						put8(p, r * p->bpr + b, m & ~row[b], bg,
+						     mode);
+				}
+			}
+			continue;
+		}
+		/* plane by plane: each plane's bits are 0, the text, the
+		 * text inverted or 1, so the middle bytes are a memset, a
+		 * memcpy or a short loop */
+		for (pl = 0; pl < 4; pl++) {
+			int on = (fg >> pl) & 1, bon = (bg >> pl) & 1;
+			for (r = y0; r < y1; r++) {
+				const u8 *row = buf + (r - y) * nb - (x >> 3);
+				u8 *d = p->pl[pl] + r * p->bpr;
+				for (b = b0; b <= b1; b++) {
+					u8 m, bits, v;
+					if (b == b0 + 1 && b1 - b0 > 1) {
+						/* the whole bytes in the middle */
+						int len = b1 - b0 - 1, i;
+						u8 *dd = d + b;
+						const u8 *ss = row + b;
+						if (usebg && on == bon) {
+							memset(dd, on ? 0xFF : 0, len);
+						} else if (usebg && on) {
+							memcpy(dd, ss, len);
+						} else {
+							/* four bytes at a time */
+							uint32_t a, t;
+							i = 0;
+							if (usebg)
+								for (; i + 4 <= len; i += 4) {
+									__builtin_memcpy(&t, ss + i, 4);
+									t = ~t;
+									__builtin_memcpy(dd + i, &t, 4);
+								}
+							else if (on)
+								for (; i + 4 <= len; i += 4) {
+									__builtin_memcpy(&t, ss + i, 4);
+									__builtin_memcpy(&a, dd + i, 4);
+									a |= t;
+									__builtin_memcpy(dd + i, &a, 4);
+								}
+							else
+								for (; i + 4 <= len; i += 4) {
+									__builtin_memcpy(&t, ss + i, 4);
+									__builtin_memcpy(&a, dd + i, 4);
+									a &= ~t;
+									__builtin_memcpy(dd + i, &a, 4);
+								}
+							for (; i < len; i++)
+								dd[i] = usebg ? ~ss[i] :
+									on ? dd[i] | ss[i] :
+									dd[i] & ~ss[i];
+						}
+						b = b1 - 1;
+						continue;
+					}
+					m = b == b0 ? lm : rm;
+					bits = row[b];
+					if (!usebg)
+						m &= bits;
+					v = (on ? bits : 0) | (bon ? ~bits : 0);
+					d[b] = (d[b] & ~m) | (v & m);
+				}
+			}
+		}
+	}
+	if (buf != stackbuf)
+		free(buf);
+	return 1;
+}
+
 void pic_text(struct pic *p, const struct rect *clip, int nclip, int x, int y,
 	const char *s, int n, int font, int fg, int bg, int usebg, int mode)
 {
 	const struct sxfont *f = sx_fonts[font ? 1 : 0];
 	int i, k, r;
+
+	if (n > 0 && text_rows(p, clip, nclip, x, y, s, n, f, fg, bg, usebg,
+			       mode))
+		return;
 
 	for (k = 0; k < nclip; k++) {
 		int cx0 = clip[k].x0, cx1 = clip[k].x1;
@@ -554,10 +727,10 @@ void pic_copy(struct pic *dst, const struct rect *clip, int nclip, int dx,
 		for (r = 0; r < y1 - y0; r++) {
 			int rr = up ? y1 - y0 - 1 - r : r;
 			int srow = sy + (y0 - dy) + rr, scol = sx + (x0 - dx);
-			for (pl = 0; pl < 4; pl++) {
-				bits_get(tmp, src->pl[pl] + srow * src->bpr, scol, n);
-				bits_put(dst->pl[pl] + (y0 + rr) * dst->bpr, x0, tmp, n);
-			}
+			for (pl = 0; pl < 4; pl++)
+				copy_bits(dst->pl[pl] + (y0 + rr) * dst->bpr, x0,
+					  src->pl[pl] + srow * src->bpr, scol, n,
+					  tmp);
 		}
 	}
 	free(tmp);

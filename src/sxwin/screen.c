@@ -521,6 +521,24 @@ void screen_update(void)
 	ptr_show();
 }
 
+/* is there damage not yet painted? */
+int screen_pending(void)
+{
+	return ndmg;
+}
+
+/* move the pointer only, leaving damage for a later screen_update */
+void screen_pointer(void)
+{
+	if (!pdirty)
+		return;
+	if (ptr_x != psx || ptr_y != psy || !pvis) {
+		ptr_hide();
+		ptr_show();
+	}
+	pdirty = 0;
+}
+
 void screen_paint_all(void)
 {
 	damage(0, 0, SW, SH);
