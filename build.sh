@@ -194,8 +194,15 @@ kernel() {
 
 image() {
 	log "Card image"
+	# The System Update's version: the commit time (UTC). The card keeps
+	# its own in /etc/sxsys.ver, which the Store compares.
+	sysver=$(TZ=UTC git -C "$TOP" log -1 --format=%cd --date=format-local:%y%m%d.%H%M 2>/dev/null ||
+		date -u +%y%m%d.%H%M)
+	SX_SYSVER=$sysver \
 	SX_VERSION=$(git -C "$TOP" describe --always --dirty 2>/dev/null || echo unknown) \
 		"$TOP/tools/mkimage.sh" "$STAGE" "$OUT/LINUX" "$OUT/sx-linux.img"
+	log "System Update"
+	"$TOP/tools/mksysupdate.sh" "$STAGE" "$OUT/LINUX" "$sysver" "$OUT"
 }
 
 case "${1:-all}" in

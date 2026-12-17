@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""store-server.py - the SX-Linux software store (from SX-ELKS), served from a PC on the LAN.
+
+Usage:  python3 tools/store-server.py [FOLDER] [--port 8386] [--github] [--print]
+
+FOLDER (default ./store) holds program packages: .tar files made by
+tools/mkpkg.sh, or folders with app.txt, bin/ and lib/, which are packed
+into .tar files when the list is asked for. The Store program on the laptop
+(sxstore) reads http://<this PC>:8386/index.txt and downloads packages from
+here. Set the address in the Store with Server... (it is kept in
+/etc/sxstore.conf on the laptop).
+
+index.txt has one line per package:  id|version|name|KB|file|about|category
+(category= from app.txt: games, office, ... see src/sxdesk/sxcat.h)
+Package file names are kept 8.3 so the laptop's FAT partition can hold them.
+
+--github keeps FOLDER up to date with the latest build on GitHub: the
+packages of the "nightly" release (sx-linux-store.tar.gz), fetched at start
+and again when the Store asks for the list, at most every 10 minutes. They
+include the System Update (sxsys.tar), which brings the desktop and its
+programs on the laptop up to that build without writing the card again.
+Packages of your own in FOLDER are kept.
+
+Backups: the Backup program on the laptop (sxbackup) sends a tar file of
+its settings and files with PUT /backup/<name>.tar (chunked); it is kept
+as FOLDER/backups/<name>.tar. GET /backups.txt lists them
+(name|KB|date), and GET /backups/<name>.tar sends one back for a restore.
+DELETE /backups/<name>.tar (the Backup program's Delete...) moves it to
+FOLDER/backups/deleted/, out of the list; empty that folder by hand.
+
+Printing (only with --print): the laptop's Print window (sxprint) asks
+GET /printers.txt for this PC's printers (name|1 for the default|) and
+sends a file with PUT /print/<file name>?printer=P&copies=N&layout=landscape,
+which is printed here: with `lp` on Linux and macOS (CUPS), with PowerShell
+on Windows (Out-Printer for text, the file's own program for anything
+else). Off by default, so a store server doesn't print for anyone on the
+LAN unless you ask it to.
+"""
+import argparse
+import http.server
+import io
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+GITHUB_STORE = ('https://github.com/RapidFire770/sx-linux/releases/download/'
+                'nightly/sx-linux-store.tar.gz')
+GITHUB_EVERY = 600          # seconds between checks
+github_lock = threading.Lock()
+github_last = [0.0]
+
+SHORT = re.compile(r'^[a-z0-9_-]{1,8}(\.[a-z0-9_-]{1,3})?$')
+BACKUP_NAME = re.compile(r'^[A-Za-z0-9_-]{1,24}$')
+PRINT_MAX = 4 * 1024 * 1024     # bytes in one print job
+WINDOWS = os.name == 'nt'
+
+
+def app_info(text):
+    info = {}
+    for line in text.splitlines():
+        if '=' in line:
+            k, v = line.split('=', 1)
+            info[k.strip()] = v.strip()
+    return info
+
+
+def pack_folder(folder, out):
+    """Pack a package folder (app.txt, bin/, lib/) into out, like mkpkg.sh."""
+    with tarfile.open(out, 'w', format=tarfile.USTAR_FORMAT) as t:
+        def norm(ti):
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = 'root'
+            return ti
+        t.add(os.path.join(folder, 'app.txt'), 'app.txt', filter=norm)
+        for part in ('bin', 'lib'):
+            p = os.path.join(folder, part)
+            if os.path.isdir(p):
+                t.add(p, part, filter=norm)
+
+
+def check_names(tar, system=False):
+    for m in tar.getmembers():
+        if m.name == 'app.txt':
+            continue
+        # a System Update's files go to the root (ext4) and /boot, so
+        # their names need not be 8.3
+        if system and m.name.strip('./').split('/')[0] == 'sys':
+            continue
+        for part in m.name.strip('./').split('/'):
+            if part not in ('bin', 'lib') and not SHORT.match(part):
+                return part
+    return None
+
+
+def build_index(folder):
+    lines, problems = [], []
+    # package folders first: (re)pack them when they changed
+    for name in sorted(os.listdir(folder)):
+        p = os.path.join(folder, name)
+        if os.path.isdir(p) and os.path.isfile(os.path.join(p, 'app.txt')):
+            info = app_info(open(os.path.join(p, 'app.txt')).read())
+            pid = info.get('id', '')
+            if not re.match(r'^[a-z0-9_-]{1,8}$', pid):
+                problems.append(f'{name}: app.txt needs id= (up to 8 letters/digits)')
+                continue
+            out = os.path.join(folder, pid + '.tar')
+            newest = max(os.path.getmtime(os.path.join(r, f))
+                         for r, _, fs in os.walk(p) for f in fs)
+            if not os.path.exists(out) or os.path.getmtime(out) < newest:
+                pack_folder(p, out)
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith('.tar'):
+            continue
+        p = os.path.join(folder, name)
+        if not SHORT.match(name):
+            problems.append(f'{name}: the file name must be 8.3 (e.g. pong.tar)')
+            continue
+        try:
+            with tarfile.open(p) as t:
+                info = app_info(t.extractfile('app.txt').read().decode('latin-1'))
+                bad = check_names(t, info.get('system') == 'yes')
+                if bad:
+                    problems.append(f'{name}: {bad} is not an 8.3 lower-case name')
+                    continue
+        except (KeyError, tarfile.TarError, OSError) as e:
+            problems.append(f'{name}: not a package ({e})')
+            continue
+        system = info.get('system') == 'yes'
+        if not info.get('id') or not (info.get('run') or system):
+            problems.append(f'{name}: app.txt needs id= and run=')
+            continue
+        kb = (os.path.getsize(p) + 1023) // 1024
+        fields = [info['id'], info.get('version', ''), info.get('name', info['id']),
+                  str(kb), name, info.get('about', ''), info.get('category', '')]
+        lines.append('|'.join(f.replace('|', '/') for f in fields))
+    return ''.join(l + '\n' for l in lines), problems
+
+
+def github_update(folder, url, force=False):
+    """Fetch the nightly packages into folder; quietly keep the old ones on errors."""
+    with github_lock:
+        if not force and time.time() - github_last[0] < GITHUB_EVERY:
+            return
+        github_last[0] = time.time()
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'sx-linux-store'})
+            data = urllib.request.urlopen(req, timeout=30).read()
+            with tarfile.open(fileobj=io.BytesIO(data)) as t:
+                got = []
+                for m in t.getmembers():
+                    base = os.path.basename(m.name)
+                    if not m.isfile() or not SHORT.match(base) or not base.endswith('.tar'):
+                        continue
+                    body = t.extractfile(m).read()
+                    dest = os.path.join(folder, base)
+                    if os.path.exists(dest) and open(dest, 'rb').read() == body:
+                        continue
+                    with open(dest + '.new', 'wb') as f:
+                        f.write(body)
+                    os.replace(dest + '.new', dest)
+                    got.append(base)
+            print('GitHub: ' + (', '.join(got) + ' updated' if got else 'up to date'))
+        except (OSError, tarfile.TarError) as e:
+            print(f'GitHub: could not fetch the nightly packages ({e})', file=sys.stderr)
+
+
+def backup_list(folder):
+    """backups.txt: name|KB|date, newest first"""
+    d = os.path.join(folder, 'backups')
+    rows = []
+    if os.path.isdir(d):
+        for f in os.listdir(d):
+            p = os.path.join(d, f)
+            if f.endswith('.tar') and os.path.isfile(p):
+                st = os.stat(p)
+                rows.append((st.st_mtime, f[:-4], (st.st_size + 1023) // 1024))
+    rows.sort(reverse=True)
+    return ''.join('%s|%d|%s\n' % (n, kb, time.strftime('%Y-%m-%d %H:%M', time.localtime(t)))
+                   for t, n, kb in rows)
+
+
+# ---------- printing (--print) ----------
+
+def run(cmd, data=None):
+    """run a command; (exit code, output) and never an exception"""
+    try:
+        r = subprocess.run(cmd, input=data, capture_output=True, text=True, timeout=60)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        return -1, str(e)
+
+
+def powershell(script):
+    return run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script])
+
+
+def printers():
+    """[(name, is_default)] of the printers this PC can print to"""
+    names, default = [], ''
+    if WINDOWS:
+        code, out = powershell('Get-Printer | ForEach-Object { $_.Name }')
+        if code == 0:
+            names = [n.strip() for n in out.splitlines() if n.strip()]
+        code, out = powershell("(Get-CimInstance Win32_Printer -Filter 'Default=true').Name")
+        if code == 0:
+            default = out.strip()
+    else:
+        code, out = run(['lpstat', '-e'])
+        if code == 0:
+            names = [n.strip() for n in out.splitlines() if n.strip()]
+        code, out = run(['lpstat', '-d'])
+        if code == 0 and ':' in out:
+            default = out.split(':', 1)[1].strip()
+            if default.startswith('no '):
+                default = ''
+    return [(n, n == default) for n in names]
+
+
+def is_text(data):
+    """plain text (what the laptop's programs write), not a picture or a program"""
+    return b'\0' not in data[:4096]
+
+
+CUPS_HELP = """\
+  CUPS has to be installed and running on this computer for printing:
+    Alpine:          sudo apk add cups cups-client cups-filters
+                     sudo rc-service cupsd start; sudo rc-update add cupsd
+    Debian/Ubuntu:   sudo apt install cups cups-client cups-filters
+                     sudo systemctl enable --now cups
+  Then check with:   lpstat -r     (should say "scheduler is running")
+                     lp -d PRINTER /etc/hostname   (prints a test page)"""
+HOSTS_HELP = """\
+  print: if CUPS's log (sudo tail /var/log/cups/error_log) says
+  "Unable to connect to NAME.local ... Name does not resolve", this computer
+  can't look up .local names (Alpine and other musl systems can't). Give the
+  printer a fixed IP address in the router and add it to /etc/hosts:
+    echo 'PRINTER-IP NAME.local' | sudo tee -a /etc/hosts"""
+FILTER_DIRS = ('/usr/lib/cups/filter', '/usr/libexec/cups/filter')
+
+
+def cups_problems():
+    """what is missing for printing through CUPS here, in plain words"""
+    if WINDOWS:
+        return []
+    found = []
+    for tool in ('lp', 'lpstat'):
+        if not shutil.which(tool):
+            found.append('the %s command is missing (install cups-client)' % tool)
+    if found:
+        return found
+    code, out = run(['lpstat', '-r'])
+    if 'not running' in out or code != 0:
+        # printers found on the network still show up in lpstat -e, but
+        # lp can only print through the CUPS scheduler (cupsd)
+        found.append('the CUPS scheduler (cupsd) is not running')
+    if not any(os.path.exists(os.path.join(d, f)) for d in FILTER_DIRS
+               for f in ('texttopdf', 'universal')):
+        found.append('text files need cups-filters (no texttopdf filter)')
+    return found
+
+
+def print_file(path, text, printer, copies, landscape):
+    """print one file; (ok, a short message for the laptop)"""
+    if WINDOWS:
+        q = printer.replace("'", "''")
+        f = path.replace("'", "''")
+        if text:
+            script = ("$t = Get-Content -LiteralPath '%s'; for ($i = 0; $i -lt %d; $i++) "
+                      "{ $t | Out-Printer -Name '%s' }" % (f, copies, q))
+        else:
+            script = ("for ($i = 0; $i -lt %d; $i++) { Start-Process -FilePath '%s' "
+                      "-Verb PrintTo -ArgumentList '\"%s\"' -Wait }" % (copies, f, q))
+        code, out = powershell(script)
+        if code != 0:
+            return False, out.splitlines()[-1][:70] if out else 'Windows could not print it'
+        return True, 'Sent to ' + printer + (' (landscape is not offered here)' if landscape and text else '')
+    cmd = ['lp', '-d', printer, '-n', str(copies)]
+    if landscape:
+        cmd += ['-o', 'landscape']
+    code, out = run(cmd + [path])
+    if code != 0:
+        problems = cups_problems()
+        if problems:
+            print('print: ' + '; '.join(problems) + '\n' + CUPS_HELP, file=sys.stderr)
+            if 'scheduler' in problems[0]:
+                return False, "The PC's printing service (CUPS) isn't running"
+            return False, "The PC's printing isn't set up: see the server's window"
+        if 'No such file or directory' in out:
+            # what lp says when CUPS can't make a queue for a printer it
+            # only found on the network, usually because NAME.local
+            # doesn't resolve here
+            print(HOSTS_HELP, file=sys.stderr)
+            return False, "The PC can't reach the printer: see the server's window"
+        return False, (out.splitlines()[-1] if out else 'lp failed')[:70]
+    m = re.search(r'request id is (\S+)', out)
+    return True, 'Sent to %s%s' % (printer, ' as ' + m.group(1) if m else '')
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    github = None               # the URL, with --github
+    printing = False            # --print
+
+    def send_text(self, code, text):
+        body = text.encode('latin-1', 'replace')
+        self.send_response(code)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_body(self, out, limit=None):
+        """the request's body into out (chunked or with a length); its size"""
+        got = 0
+        if self.headers.get('Transfer-Encoding', '').lower() == 'chunked':
+            while True:
+                line = self.rfile.readline(64)
+                size = int(line.split(b';')[0].strip() or b'0', 16)
+                if size == 0:
+                    self.rfile.readline(64)
+                    break
+                data = self.rfile.read(size)
+                if len(data) != size:
+                    raise IOError('cut short')
+                out.write(data)
+                got += size
+                self.rfile.readline(64)  # CRLF after the chunk
+                if limit and got > limit:
+                    raise IOError('too big')
+        else:
+            left = int(self.headers.get('Content-Length', '0'))
+            if limit and left > limit:
+                raise IOError('too big')
+            while left > 0:
+                data = self.rfile.read(min(left, 65536))
+                if not data:
+                    raise IOError('cut short')
+                out.write(data)
+                got += len(data)
+                left -= len(data)
+        return got
+
+    def do_print(self):
+        """PUT /print/<name>?printer=P&copies=N&layout=landscape"""
+        if not self.printing:
+            self.send_text(404, 'This server does not print (start it with --print)\n')
+            return
+        url = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(url.query)
+        name = os.path.basename(urllib.parse.unquote(url.path[len('/print/'):])) or 'file'
+        printer = q.get('printer', [''])[0]
+        try:
+            copies = max(1, min(99, int(q.get('copies', ['1'])[0])))
+        except ValueError:
+            copies = 1
+        landscape = q.get('layout', [''])[0] == 'landscape'
+        names = dict(printers())
+        if not printer:
+            printer = next((n for n, d in names.items() if d), '')
+        if printer not in names:
+            self.send_text(404, 'No printer called %s here\n' % (printer or '(default)'))
+            return
+        ext = os.path.splitext(name)[1][:5]
+        fd, path = tempfile.mkstemp(prefix='sxprint-', suffix=ext)
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                got = self.read_body(out, PRINT_MAX)
+            with open(path, 'rb') as f:
+                text = is_text(f.read(4096))
+            ok, msg = print_file(path, text, printer, copies, landscape)
+        except (IOError, ValueError) as e:
+            ok, msg = False, 'The file did not arrive whole (%s)' % e
+            got = 0
+        finally:
+            if not WINDOWS:          # Windows' print program may still read it
+                os.unlink(path)
+        print('print %s (%d bytes) on %s x%d: %s' % (name, got, printer, copies, msg))
+        self.send_text(200 if ok else 500, msg + '\n')
+
+    def do_PUT(self):
+        """a backup from the laptop: PUT /backup/<name>.tar, chunked or with a length"""
+        if self.path.startswith('/print/'):
+            self.do_print()
+            return
+        m = re.match(r'^/backup/([^/]+)\.tar$', self.path)
+        if not m or not BACKUP_NAME.match(m.group(1)):
+            self.send_text(400, 'bad backup name\n')
+            return
+        d = os.path.join(self.directory, 'backups')
+        os.makedirs(d, exist_ok=True)
+        name = m.group(1)
+        path = os.path.join(d, name + '.tar')
+        n = 1
+        while os.path.exists(path):          # never overwrite a backup
+            n += 1
+            path = os.path.join(d, '%s-%d.tar' % (name, n))
+        tmp = path + '.part'
+        got = 0
+        try:
+            with open(tmp, 'wb') as out:
+                got = self.read_body(out)
+            if got < 1024:
+                raise IOError('too short to be a backup')
+            os.replace(tmp, path)
+        except (IOError, ValueError) as e:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            print(f'backup {name}: failed ({e})', file=sys.stderr)
+            self.send_text(400, 'the backup did not arrive whole\n')
+            return
+        print(f'backup saved: {path} ({got // 1024} KB)')
+        self.send_text(200, os.path.basename(path)[:-4] + '\n')
+
+    def do_DELETE(self):
+        """DELETE /backups/<name>.tar: move it to backups/deleted, so a slip can be undone"""
+        m = re.match(r'^/backups/([^/]+)\.tar$', self.path)
+        if not m or not BACKUP_NAME.match(m.group(1)):
+            self.send_text(400, 'bad backup name\n')
+            return
+        d = os.path.join(self.directory, 'backups')
+        path = os.path.join(d, m.group(1) + '.tar')
+        if not os.path.isfile(path):
+            self.send_text(404, 'That backup is not on the server any more\n')
+            return
+        gone = os.path.join(d, 'deleted')
+        os.makedirs(gone, exist_ok=True)
+        dest = os.path.join(gone, m.group(1) + '.tar')
+        n = 1
+        while os.path.exists(dest):
+            n += 1
+            dest = os.path.join(gone, '%s-%d.tar' % (m.group(1), n))
+        try:
+            os.replace(path, dest)
+        except OSError as e:
+            self.send_text(500, 'The server could not delete it (%s)\n' % e.strerror)
+            return
+        print(f'backup deleted: {path} (kept as {dest})')
+        self.send_text(200, 'deleted\n')
+
+    def do_GET(self):
+        if self.path.split('?')[0] == '/backups.txt':
+            self.send_text(200, backup_list(self.directory))
+            return
+        if self.path.split('?')[0] == '/printers.txt':
+            if not self.printing:
+                self.send_text(404, 'This server does not print (start it with --print)\n')
+            else:
+                self.send_text(200, ''.join('%s|%d|\n' % (n, d) for n, d in printers()))
+            return
+        if self.path.split('?')[0] in ('/index.txt', '/'):
+            if self.github:
+                github_update(self.directory, self.github)
+            text, problems = build_index(self.directory)
+            for p in problems:
+                print('  skipped', p, file=sys.stderr)
+            body = text.encode('latin-1', 'replace')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Serve SX-Linux packages to the Store program.')
+    ap.add_argument('folder', nargs='?', default='store')
+    ap.add_argument('--port', type=int, default=8386)
+    ap.add_argument('--github', nargs='?', const=GITHUB_STORE, metavar='URL',
+                    help='keep the packages up to date with the nightly build on GitHub')
+    ap.add_argument('--print', action='store_true',
+                    help="print files the laptop sends on this PC's printers")
+    a = ap.parse_args()
+    folder = os.path.abspath(a.folder)
+    os.makedirs(folder, exist_ok=True)
+    if a.github:
+        Handler.github = a.github
+        github_update(folder, a.github, force=True)
+    if a.print:
+        Handler.printing = True
+        ps = printers()
+        problems = cups_problems()
+        if problems:
+            print('Printing may not work: ' + '; '.join(problems) + '.\n' + CUPS_HELP)
+        print('Printing on: ' + (', '.join(n + (' (default)' if d else '') for n, d in ps)
+                                 if ps else 'no printers found'))
+    text, problems = build_index(folder)
+    for p in problems:
+        print('  skipped', p)
+    print(f'{len(text.splitlines())} package(s) in {folder}')
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('192.0.2.1', 9))     # no packet is sent; finds the LAN address
+        ip = s.getsockname()[0]
+        s.close()
+    except OSError:
+        ip = '<this PC>'
+    print(f'Store server on port {a.port}. In the Store on the laptop, set the server to {ip}:{a.port}')
+    handler = lambda *args, **kw: Handler(*args, directory=folder, **kw)
+    http.server.ThreadingHTTPServer(('0.0.0.0', a.port), handler).serve_forever()
+
+
+if __name__ == '__main__':
+    main()

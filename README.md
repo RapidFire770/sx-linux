@@ -73,8 +73,22 @@ moved over to SX-Linux's own display server, `sxwin`:
   keeps the clock right while the network is up, and Set now asks once.
   Left and Right change the page, Up and Down the choice, Enter is OK.
 
-The other programs (Store, Backup, ...) come over from SX-ELKS next; each
-gets its Start menu entry and desktop icon when it arrives.
+- Fractal (Start > Graphics > Fractal): draws the Mandelbrot set with
+  the 387 and says how long it took. Integer does the same sums on the
+  386 alone, to compare. Click the picture to zoom in, right-click to
+  zoom out.
+
+- The Store (Start > System > Store): installs programs from a store
+  server on a PC, and the System Update (see "Updating a card" below).
+  Server... sets the PC's address, kept in `/etc/sxstore.conf`.
+- Backup (Start > System > Backup): Back Up Now sends the settings
+  (`/etc`), the home folder (`/root`) and the files on `/data` to the
+  store server as one tar file; Restore puts a chosen one back. The
+  start-up scripts in `/etc` are left out, so an older backup can't undo
+  a System Update. The USB stick choice waits for a USB driver.
+
+The other programs (Print, the Music Player, ...) come over from SX-ELKS
+next; each gets its Start menu entry and desktop icon when it arrives.
 
 While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
 ssh or telnet from a PC, or leave the desktop first.
@@ -102,6 +116,27 @@ bs=1M conv=fsync` writes the system without `/data`.
 
 BIOS settings are the same as for SX-ELKS: **Pri Master LBA Mode Off**.
 
+## Updating a card
+
+A card can catch up with the newest build without being written again.
+On a PC on the same network, run the store server from this repo:
+
+```sh
+python3 tools/store-server.py --github
+```
+
+It fetches the System Update of the newest nightly (and checks again at
+most every 10 minutes) and keeps backups in `store/backups/`. On the
+laptop, open the Store, press Server... and type the PC's address (the
+server prints it), then choose System Update and Update. It replaces the
+kernel, the programs and the start-up scripts, but not your settings or
+files. Restart afterwards. The kernel that was there stays as
+`/boot/LINUX.OLD`: if the new one doesn't start, type `old` at the
+`boot:` prompt.
+
+A program that BusyBox gained since the card was written needs the card
+written again: the update only replaces files that are there.
+
 ## Using it
 
 At the `boot:` prompt press Enter, or wait two seconds. You can also type:
@@ -112,6 +147,7 @@ At the `boot:` prompt press Enter, or wait two seconds. You can also type:
 | `kb` | The same system, if the keyboard does not work. |
 | `debug` | Prints every start-up message slowly. Film the screen if it stops. |
 | `shell` | A bare shell with nothing started, to repair the system. |
+| `old` | The kernel from before the last System Update. |
 
 Once it is up you are on the desktop. Without it (`boot: text`, or after
 leaving it) you are root at a `#` prompt, and Ctrl+Alt+F2 gives a spare

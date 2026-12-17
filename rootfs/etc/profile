@@ -1,5 +1,6 @@
 # SX-Linux login shell settings.
-export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+# /data/bin: programs installed from the Store (sxpkg)
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/data/bin
 export HOME=/root TERM=${TERM:-linux}
 PS1='root@book386:\w# '
 # The clock runs in UTC; /etc/TZ holds the local time zone as a POSIX TZ

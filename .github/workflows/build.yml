@@ -41,4 +41,4 @@ jobs:
         run: |
           gh release view nightly >/dev/null 2>&1 ||
             gh release create nightly --prerelease --title "SX-Linux nightly" --notes "Latest build of main. Flash with tools/flash-card.sh."
-          gh release upload nightly out/sx-linux.img.gz out/LINUX --clobber
+          gh release upload nightly out/sx-linux.img.gz out/LINUX out/sx-linux-store.tar.gz --clobber
