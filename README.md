@@ -115,6 +115,22 @@ moved over to SX-Linux's own display server, `sxwin`:
   security certificate changed (after a firmware update, for example)
   needs its old certificate removed on the PC:
   `sudo rm /etc/cups/ssl/NAME*`, then restart CUPS.
+- Scan (Start > Accessories > Scan): scans a page on a scanner on the
+  network, such as a printer that scans, through the PC that runs the
+  store server, started with `--scan` (`python3 tools/store-server.py
+  --github --print --scan`). The PC finds scanners that speak eSCL
+  ("AirScan", which most network printers that scan do) by themselves;
+  if it finds none, give the scanner's address:
+  `--scan http://PRINTER/eSCL`. Choose the glass or the document feeder,
+  grey or colour, the resolution, the paper size and PDF or JPEG, then
+  Scan (or Enter). The page is saved in `/data/scans` (or `/root/scans`
+  without a data partition) and shown in grey on the right; Open Folder
+  shows it in Files, and Print there prints it. Pages from the feeder
+  go into one PDF, or one JPEG each. The PC keeps a copy in its
+  `scans` folder. The grey preview needs Pillow on the PC (`pip install
+  pillow`, or `apk add py3-pillow` on Alpine). `sxscan -l` lists the
+  scanners and their choices, `sxscan -t [-o res=150 ...]` scans
+  without the window.
 
 - Calculator (Start > Accessories > Calculator, or the desktop icon):
   click the buttons or type: digits, `.`, `+ - * /` (also on the

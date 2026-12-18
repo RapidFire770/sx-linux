@@ -651,6 +651,34 @@ def backup16():
     return i
 
 
+def scan32():
+    """a flatbed scanner with a page coming out and its light (Scan)"""
+    i = Icon(32)
+    i.poly('w', [(8, 2), (24, 2), (24, 15), (8, 15)], outline='k')    # the page
+    for y in (5, 7, 9, 11):
+        i.line('d', 11, y, 21, y)
+    i.bevel(1, 14, 30, 22)                 # the lid
+    i.fill('d', 1, 23, 30, 29)             # the body
+    i.box('k', 1, 23, 30, 29)
+    i.line('l', 2, 24, 29, 24)
+    i.fill('G', 4, 26, 20, 26)             # the scanning light
+    i.fill('k', 24, 26, 27, 27)            # its button
+    return i
+
+
+def scan16():
+    i = Icon(16)
+    i.fill('w', 4, 0, 11, 7)
+    i.box('k', 4, 0, 11, 7)
+    i.line('d', 6, 2, 9, 2)
+    i.line('d', 6, 4, 9, 4)
+    i.bevel(0, 7, 15, 11)
+    i.fill('d', 0, 12, 15, 15)
+    i.box('k', 0, 12, 15, 15)
+    i.line('G', 2, 13, 10, 13)
+    return i
+
+
 def clock32():
     i = Icon(32)
     i.oval('l', 1, 1, 30, 30, outline='k')
@@ -753,6 +781,7 @@ ICONS = [
     ('store32', store32), ('store16', store16),
     ('trash32', trash32), ('trash16', trash16), ('trashfull32', trashfull32),
     ('backup32', backup32), ('backup16', backup16),
+    ('scan32', scan32), ('scan16', scan16),
     ('usb32', usb32), ('usb16', usb16),
     ('clock32', clock32), ('world32', world32), ('tetris32', tetris32),
     ('app32', app32),
