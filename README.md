@@ -99,10 +99,17 @@ moved over to SX-Linux's own display server, `sxwin`:
 - Print (Files' right-click > Print..., or the Text Editor's File >
   Print...): prints a file on a printer of the PC that runs the store
   server, started with `--print` (`python3 tools/store-server.py --github
-  --print`). Pick the printer, the copies and landscape; Enter prints.
-  Text files print as they are; the PC's own programs print the rest.
-  `sxprint -l` lists the printers, `sxprint -t FILE` prints without the
-  window. When the PC's printing has stopped the printer, the Print
+  --print`). Pick the printer, the copies, the pages (`1-3,5`; empty
+  is all of them) and portrait or landscape. The PC asks the printer
+  what else it can do and the window offers that too: colour or black
+  and white, one side or both, paper size, paper type, tray, quality,
+  scaling (fit to page, fill the page, actual size) and pages per
+  sheet. Click a box for its list; the wheel or Up/Down and Enter pick
+  from it. Enter prints. Text files print as they are; the PC's own
+  programs print the rest. `sxprint -l` lists the printers, `sxprint -O`
+  a printer's choices, `sxprint -t [-p PAGES] [-o sides=...] FILE`
+  prints without the window. The choices need CUPS (Linux or macOS); a
+  Windows PC gives the copies, pages and layout. When the PC's printing has stopped the printer, the Print
   window says so ("PC's printer stopped: ...") instead of "Sent", and
   the store server's window says how to start it again. A printer whose
   security certificate changed (after a firmware update, for example)
