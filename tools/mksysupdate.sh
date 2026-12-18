@@ -1,12 +1,13 @@
 #!/bin/bash
 # mksysupdate.sh - make the System Update package and the Store's bundle.
 #
-# Usage:  tools/mksysupdate.sh STAGE KERNEL VERSION OUTDIR
+# Usage:  tools/mksysupdate.sh STAGE KERNEL VERSION OUTDIR [PACKAGE.tar...]
 #
 # STAGE is the root file system as tools/mkimage.sh staged it, KERNEL the
 # kernel. Writes OUTDIR/sxsys.tar, a package for sxpkg (src/sxpkg) with
-# system=yes, and OUTDIR/sx-linux-store.tar.gz holding it, which CI puts
-# in the nightly release for tools/store-server.py --github.
+# system=yes, and OUTDIR/sx-linux-store.tar.gz holding it and the other
+# Store packages given (from tools/mkpkg.sh), which CI puts in the
+# nightly release for tools/store-server.py --github.
 #
 # The update holds the programs and system scripts of this build:
 #   sys/<path>           every plain file of the root, except /etc
@@ -23,10 +24,12 @@ STAGE=$1
 KERNEL=$2
 VERSION=$3
 OUT=$4
+shift 4
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 
 pkg=$(mktemp -d)
-trap 'rm -rf "$pkg"' EXIT
+bundle=$(mktemp -d)
+trap 'rm -rf "$pkg" "$bundle"' EXIT
 mkdir -p "$pkg/sys/boot" "$pkg/sys/etc/init.d"
 (cd "$STAGE" && find . -path ./etc -prune -o -type f -print) |
 while read -r f; do
@@ -43,6 +46,8 @@ printf 'id=system\nname=System Update\nversion=%s\nsystem=yes\nabout=%s\n' \
 	> "$pkg/app.txt"
 mkdir -p "$OUT"
 tar --format=ustar --owner=0 --group=0 -C "$pkg" -cf "$OUT/sxsys.tar" app.txt sys
-tar --format=ustar --owner=0 --group=0 -C "$OUT" -czf "$OUT/sx-linux-store.tar.gz" sxsys.tar
+cp "$OUT/sxsys.tar" "$@" "$bundle/"
+tar --format=ustar --owner=0 --group=0 -C "$bundle" -czf "$OUT/sx-linux-store.tar.gz" \
+	sxsys.tar $(for p in "$@"; do basename "$p"; done)
 echo "System Update $VERSION: $(tar -tf "$OUT/sxsys.tar" | grep -c -v '/$') files," \
 	"$(( $(stat -c %s "$OUT/sxsys.tar") / 1024 )) KB"

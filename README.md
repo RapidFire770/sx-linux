@@ -109,8 +109,37 @@ moved over to SX-Linux's own display server, `sxwin`:
   needs its old certificate removed on the PC:
   `sudo rm /etc/cups/ssl/NAME*`, then restart CUPS.
 
-The other programs (the Music Player, ...) come over from SX-ELKS
-next; each gets its Start menu entry and desktop icon when it arrives.
+- Calculator (Start > Accessories > Calculator, or the desktop icon):
+  click the buttons or type: digits, `.`, `+ - * /` (also on the
+  keypad), Enter or `=` for the result, Backspace to rub out a digit,
+  Esc, Delete or `C` to clear. It works out each step as you go, like a
+  pocket calculator: 2 + 3 * 4 is 20.
+- Minesweeper (Start > Games > Minesweeper, or the desktop icon): walk
+  from the top left corner to the bottom right without stepping on the
+  hidden mines. Click a square next to one you have stood on to step
+  there; its number says how many mines are around it. Point at a square
+  and press Space to mark a mine. A mine costs a leg; with both gone the
+  game is over.
+- Tetris (Start > Games > Tetris): press New Game (or N). Left and Right
+  (or J and K) move the shape, Up and Down (or D and F) turn it, Space
+  drops it, P pauses, Q quits. The buttons under the next shape do the
+  same with the mouse.
+- The Music Player is in the Store (Store > Music Player; it installs
+  on `/data`, so the card needs that partition): it plays MIDI songs
+  (`.mid`) on the FM sound chip. Start > Sound > Music Player lists the
+  songs in `/data/music` (put yours there; long names are
+  fine) and three samples that come with it. Double-click a song or
+  press Play (Enter); Stop (Esc); Next (N). It goes on to the next song
+  by itself. Click the bar under the list or drag its slider to jump;
+  Left and Right jump 10 seconds. Opening a `.mid` in Files plays it.
+  `sxmusic -t FILE.mid` plays a song in the Terminal, without the window.
+
+A desktop that was set up before a program came keeps its icons: add the
+new one with right-click on the desktop > Add Icon.
+
+The other programs (Clock, World Map, the Image Viewer) come over from
+SX-ELKS next; each gets its Start menu entry and desktop icon when it
+arrives.
 
 While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
 ssh or telnet from a PC, or leave the desktop first.
@@ -147,8 +176,8 @@ On a PC on the same network, run the store server from this repo:
 python3 tools/store-server.py --github
 ```
 
-It fetches the System Update of the newest nightly (and checks again at
-most every 10 minutes) and keeps backups in `store/backups/`. On the
+It fetches the System Update and the Store's programs (the Music
+Player) of the newest nightly (and checks again at most every 10 minutes) and keeps backups in `store/backups/`. On the
 laptop, open the Store, press Server... and type the PC's address (the
 server prints it), then choose System Update and Update. It replaces the
 kernel, the programs and the start-up scripts, but not your settings or

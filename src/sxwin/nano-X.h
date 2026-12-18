@@ -67,6 +67,13 @@ typedef struct {
 	GR_COORD y;
 } GR_POINT;
 
+typedef struct {
+	GR_COORD x;
+	GR_COORD y;
+	GR_SIZE width;
+	GR_SIZE height;
+} GR_RECT;
+
 #define GR_FALSE		0
 #define GR_TRUE			1
 
