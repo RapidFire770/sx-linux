@@ -37,6 +37,7 @@ int ptr_x = SW / 2, ptr_y = SH / 2;
 static volatile u8 *vga;		/* video memory */
 static u8 *mem[4];			/* headless screen planes */
 static int fbfd = -1;
+static int suspended;		/* another console has the screen */
 static unsigned short old_r[16], old_g[16], old_b[16];
 static int have_old_cmap;
 
@@ -120,9 +121,11 @@ static void restore_palette(void)
 	ioctl(fbfd, FBIOPUTCMAP, &cm);
 }
 
+static int fb_open(void);
+static void ptr_hide(void);
+
 int screen_open(void)
 {
-	struct fb_var_screeninfo var;
 	int i;
 
 	if (headless) {
@@ -135,7 +138,22 @@ int screen_open(void)
 		perror("sxwin: ioperm (run as root)");
 		return -1;
 	}
-	fbfd = open("/dev/fb0", O_RDWR);
+	if (fb_open() < 0)
+		return -1;
+	save_palette();
+	set_palette();
+	vga_reset();
+	return 0;
+}
+
+/* vga16fb: open it and switch the VGA to 640x480 in 16 colours */
+static int fb_open(void)
+{
+	struct fb_var_screeninfo var;
+
+	/* not passed on to the programs the server starts: vga16fb puts the
+	 * text mode back only when the last user closes it */
+	fbfd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
 	if (fbfd < 0) {
 		perror("sxwin: /dev/fb0");
 		return -1;
@@ -169,13 +187,11 @@ int screen_open(void)
 		fbfd = -1;
 		return -1;
 	}
-	save_palette();
-	set_palette();
-	vga_reset();
 	return 0;
 }
 
-void screen_close(void)
+/* the VGA back to the console: text mode, its colours, a black screen */
+static void fb_close(void)
 {
 	if (vga) {
 		/* leave the VGA as the console's driver expects it: plain
@@ -192,6 +208,45 @@ void screen_close(void)
 	if (fbfd >= 0)
 		close(fbfd);	/* vga16fb puts the text mode back */
 	fbfd = -1;
+}
+
+void screen_close(void)
+{
+	fb_close();
+}
+
+/*
+ * Another console (Ctrl+Alt+F2) takes the screen: give the VGA back in
+ * text mode and draw nothing until it comes back. Programs keep drawing
+ * into their pictures; screen_resume paints the whole screen from them.
+ */
+void screen_suspend(void)
+{
+	if (headless || suspended)
+		return;
+	ptr_hide();
+	fb_close();
+	out_on = 0;
+	suspended = 1;
+}
+
+void screen_resume(void)
+{
+	if (headless || !suspended)
+		return;
+	if (fb_open() < 0)
+		return;		/* stays suspended: nothing to draw on */
+	suspended = 0;
+	set_palette();
+	vga_reset();
+	pvis = 0;
+	damage(0, 0, SW, SH);
+	pdirty = 1;
+}
+
+int screen_suspended(void)
+{
+	return suspended;
 }
 
 /* ---- the pointer: an arrow, black outline, white inside ---- */
@@ -338,6 +393,10 @@ void scr_outline(int x, int y, int w, int h)
 {
 	int hid = pvis;
 
+	if (suspended) {
+		out_on = 0;	/* the outline goes with the screen */
+		return;
+	}
 	ptr_hide();
 	if (out_on)
 		xor_rect(out_x, out_y, out_w, out_h);
@@ -501,7 +560,7 @@ void screen_update(void)
 {
 	int i, hide = 0, outline = out_on;
 
-	if (!ndmg && !pdirty)
+	if (suspended || (!ndmg && !pdirty))
 		return;
 	for (i = 0; i < ndmg; i++)
 		if (ptr_hits(&dmg[i]))
@@ -524,13 +583,13 @@ void screen_update(void)
 /* is there damage not yet painted? */
 int screen_pending(void)
 {
-	return ndmg;
+	return suspended ? 0 : ndmg;
 }
 
 /* move the pointer only, leaving damage for a later screen_update */
 void screen_pointer(void)
 {
-	if (!pdirty)
+	if (!pdirty || suspended)
 		return;
 	if (ptr_x != psx || ptr_y != psy || !pvis) {
 		ptr_hide();
@@ -594,7 +653,7 @@ int move_top(struct win *t, int ox, int oy)
 	struct win *a;
 	int b0, b1;
 
-	if (((nx - ox) & 7) || ndmg || out_on)
+	if (((nx - ox) & 7) || ndmg || out_on || suspended)
 		return 0;
 	if (ox < 0 || oy < 0 || ox + w > SW || oy + h > SH ||
 	    nx < 0 || ny < 0 || nx + w > SW || ny + h > SH)
@@ -653,6 +712,10 @@ void screen_shot(const char *path)
 
 	if (!f)
 		return;
+	if (suspended) {
+		fclose(f);
+		return;
+	}
 	ptr_hide();
 	fprintf(f, "P6\n%d %d\n255\n", SW, SH);
 	for (y = 0; y < SH; y++) {

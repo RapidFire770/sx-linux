@@ -39,6 +39,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
@@ -453,6 +454,25 @@ static void scroll_to_sel(int p)
 
 /* ---------- drawing ---------- */
 
+#if SXLINUX
+/* a picture the Image Viewer (sxview) shows */
+static int is_picture(const char *name)
+{
+	static const char *const ext[] = {
+		".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".gif", ".pgm", ".ppm",
+		".pbm", ".pnm"
+	};
+	const char *dot = strrchr(name, '.');
+	unsigned i;
+
+	if (dot)
+		for (i = 0; i < sizeof(ext) / sizeof(ext[0]); i++)
+			if (!strcasecmp(dot, ext[i]))
+				return 1;
+	return 0;
+}
+#endif
+
 static const char *icon_for(const struct ent *e)
 {
 	const char *dot;
@@ -462,9 +482,14 @@ static const char *icon_for(const struct ent *e)
 	if (is_dir(e))
 		return ic_folder16;
 	dot = strrchr(e->name, '.');
+#if SXLINUX
+	if (is_picture(e->name) || (dot && !strcmp(dot, ".sxw")))
+		return ic_pic16;
+#else
 	if (dot && (!strcmp(dot, ".jpg") || !strcmp(dot, ".jpeg") ||
 	            !strcmp(dot, ".JPG") || !strcmp(dot, ".sxw")))
 		return ic_pic16;
+#endif
 	if (e->mode & 0111)
 		return ic_exe16;
 	if (dot && (!strcmp(dot, ".txt") || !strcmp(dot, ".c") || !strcmp(dot, ".h") ||
@@ -1149,10 +1174,17 @@ static void open_entry(int p, int i, int with_editor)
 		return;
 	}
 	dot = strrchr(e->name, '.');
+#if SXLINUX
+	if (is_picture(e->name)) {
+		run("sxview", path);
+		return;
+	}
+#else
 	if (dot && (!strcmp(dot, ".jpg") || !strcmp(dot, ".jpeg") || !strcmp(dot, ".JPG"))) {
 		run("nxjpeg", path);
 		return;
 	}
+#endif
 	if (dot && (!strcmp(dot, ".mid") || !strcmp(dot, ".MID"))) {
 		/* a song: the Music Player, if it is installed from the Store */
 		if (access(MUSIC_PLAYER, X_OK) == 0)

@@ -14,6 +14,15 @@
  * Windows key sends Up). Ctrl+Alt+Backspace stops the server; Alt+F4
  * closes the active window.
  *
+ * Consoles: Ctrl+Alt+F1..F6 switch to that console, as in text mode.
+ * The server's console is in VT_PROCESS mode, so the kernel asks before
+ * it switches away (SIGUSR1) and says when it is back (SIGUSR2). The
+ * signals only write to a pipe that the main loop polls, and the work
+ * is done there: on the way out the VGA goes back to text mode (closing
+ * vga16fb does that), so the other console's text shows; on the way
+ * back the whole screen is painted from the pictures. In between the
+ * mouse is read but ignored.
+ *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
 #include <errno.h>
@@ -24,6 +33,8 @@
 #include <termios.h>
 #include <unistd.h>
 #include <linux/kd.h>
+#include <linux/vt.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 
 #include "sxwin.h"
@@ -36,6 +47,9 @@ static struct termios old_tio;
 static int tio_saved;
 static int caps, num;
 static int lshift, rshift, lctrl, rctrl, lalt, ralt;
+static int vtpipe[2] = { -1, -1 };	/* the console switch signals */
+static struct vt_mode old_vtmode;
+static int vt_set;
 
 /* ---- mouse ---- */
 
@@ -45,9 +59,9 @@ static int open_mouse(void)
 	unsigned char b[32];
 	int i;
 
-	mfd = open("/dev/input/mice", O_RDWR | O_NONBLOCK);
+	mfd = open("/dev/input/mice", O_RDWR | O_NONBLOCK | O_CLOEXEC);
 	if (mfd < 0) {
-		mfd = open("/dev/input/mice", O_RDONLY | O_NONBLOCK);
+		mfd = open("/dev/input/mice", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 		return mfd;
 	}
 	if (write(mfd, imps2, sizeof(imps2)) != sizeof(imps2))
@@ -74,6 +88,13 @@ static void read_mouse(void)
 	unsigned char b[128];
 	int n, i, mx = ptr_x, my = ptr_y, mb = buttons, moved = 0;
 
+	if (screen_suspended()) {
+		/* another console is showing: the desktop gets nothing */
+		while (read(mfd, b, sizeof(b)) > 0)
+			;
+		pn = 0;
+		return;
+	}
 	while ((n = read(mfd, b, sizeof(b))) > 0)
 		for (i = 0; i < n; i++) {
 			int dx, dy, dz, nb;
@@ -159,6 +180,12 @@ static void key(int code, int down)
 			return;
 		}
 	} else if (code >= 59 && code <= 68) {
+		if (ctrl && alt) {
+			/* Ctrl+Alt+F1..F6: that console */
+			if (down && code <= 64)
+				ioctl(kfd, VT_ACTIVATE, code - 58);
+			return;
+		}
 		k = MWKEY_F1 + code - 59;
 	} else {
 		static const struct { unsigned char code; GR_KEY k, numk; } t[] = {
@@ -217,6 +244,62 @@ static void read_keys(void)
 		}
 }
 
+/* the kernel's console switch signals: only a byte into the pipe */
+static void vt_signal(int s)
+{
+	char c = s == SIGUSR1 ? 'r' : 'a';
+	int e = errno;
+
+	if (write(vtpipe[1], &c, 1) < 0)
+		;
+	errno = e;
+}
+
+static void read_vt(void)
+{
+	char b[16];
+	int n, i;
+
+	while ((n = read(vtpipe[0], b, sizeof(b))) > 0)
+		for (i = 0; i < n; i++) {
+			if (b[i] == 'r') {
+				/* another console wants the screen */
+				screen_suspend();
+				lshift = rshift = lctrl = rctrl = lalt = ralt = 0;
+				ioctl(kfd, VT_RELDISP, 1);
+			} else {
+				ioctl(kfd, VT_RELDISP, VT_ACKACQ);
+				screen_resume();
+			}
+		}
+}
+
+/* switch consoles only when the server says so (see the top) */
+static void setup_vt(void)
+{
+	struct vt_mode m;
+	struct sigaction sa;
+
+	if (ioctl(kfd, VT_GETMODE, &old_vtmode) < 0 || pipe(vtpipe) < 0)
+		return;
+	fcntl(vtpipe[0], F_SETFL, O_NONBLOCK);
+	fcntl(vtpipe[1], F_SETFL, O_NONBLOCK);
+	fcntl(vtpipe[0], F_SETFD, FD_CLOEXEC);
+	fcntl(vtpipe[1], F_SETFD, FD_CLOEXEC);
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = vt_signal;
+	sa.sa_flags = SA_RESTART;
+	sigaction(SIGUSR1, &sa, NULL);
+	sigaction(SIGUSR2, &sa, NULL);
+	m = old_vtmode;
+	m.mode = VT_PROCESS;
+	m.relsig = SIGUSR1;
+	m.acqsig = SIGUSR2;
+	m.frsig = 0;
+	if (ioctl(kfd, VT_SETMODE, &m) == 0)
+		vt_set = 1;
+}
+
 static int open_console(void)
 {
 	struct termios t;
@@ -225,7 +308,7 @@ static int open_console(void)
 	if (isatty(0) && ioctl(0, KDGKBMODE, &m) == 0)
 		kfd = 0;
 	else
-		kfd = open("/dev/tty0", O_RDWR | O_NOCTTY);
+		kfd = open("/dev/tty0", O_RDWR | O_NOCTTY | O_CLOEXEC);
 	if (kfd < 0)
 		return -1;
 	if (ioctl(kfd, KDGKBMODE, &m) == 0)
@@ -247,6 +330,7 @@ static int open_console(void)
 	if (ioctl(kfd, KDSKBMODE, K_MEDIUMRAW) < 0)
 		perror("sxwin: KDSKBMODE");
 	fcntl(kfd, F_SETFL, fcntl(kfd, F_GETFL) | O_NONBLOCK);
+	setup_vt();
 	return 0;
 }
 
@@ -265,6 +349,11 @@ int input_open(void)
 void input_close(void)
 {
 	if (kfd >= 0) {
+		if (vt_set) {
+			old_vtmode.mode = VT_AUTO;
+			ioctl(kfd, VT_SETMODE, &old_vtmode);
+			vt_set = 0;
+		}
 		ioctl(kfd, KDSKBMODE, old_kbmode >= 0 ? old_kbmode : K_XLATE);
 		if (tio_saved)
 			tcsetattr(kfd, TCSANOW, &old_tio);
@@ -285,6 +374,8 @@ int input_fds(int *fds, int max)
 		fds[n++] = mfd;
 	if (kfd >= 0 && n < max)
 		fds[n++] = kfd;
+	if (vtpipe[0] >= 0 && n < max)
+		fds[n++] = vtpipe[0];
 	return n;
 }
 
@@ -294,4 +385,6 @@ void input_read(int fd)
 		read_mouse();
 	else if (fd == kfd)
 		read_keys();
+	else if (fd == vtpipe[0])
+		read_vt();
 }

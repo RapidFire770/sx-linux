@@ -424,6 +424,14 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
 		break;
 	}
+	case SX_AREA:
+		if (a[2] <= 0 || a[3] <= 0 || a[2] > 4096 || a[3] > 4096 ||
+		    len < sizeof(*d) + (size_t)a[2] * a[3])
+			return;
+		pic_area(p, clip, n, ox + a[0], oy + a[1], a[2], a[3],
+			 (const unsigned char *)(d + 1));
+		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
+		break;
 	default:
 		return;
 	}
@@ -436,7 +444,7 @@ static void handle(struct client *c, struct sx_hdr *h)
 	size_t len = h->len;
 	struct win *w = NULL;
 
-	if (h->type >= SX_POINTS && h->type <= SX_COPYAREA) {
+	if (h->type >= SX_POINTS && h->type <= SX_AREA) {
 		if (len >= sizeof(struct sx_draw))
 			do_draw(c, (struct sx_draw *)h, len);
 		return;

@@ -71,6 +71,7 @@ enum {
 	SX_TEXT,
 	SX_BITMAP,
 	SX_COPYAREA,
+	SX_AREA,	/* a[0..3] x y w h; then w*h colour numbers */
 	SX_INJECTPTR,
 	SX_INJECTKEY,
 	SX_SCREENSHOT,

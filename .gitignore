@@ -23,4 +23,6 @@
 /src/nxmine/nxmine
 /src/nxtetris/nxtetris
 /src/sxmusic/sxmusic
+/src/sxsound/sxsound
 __pycache__/
+/src/sxview/sxview

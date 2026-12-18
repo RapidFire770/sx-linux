@@ -3,5 +3,8 @@
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 killall5 -15 2>/dev/null || kill -15 -1
 sleep 1
+# The FM chip holds a note until it is told to let go, even through a
+# restart: stop any the Music Player left on.
+sxsound off >/dev/null 2>&1
 sync
 umount -a -r
