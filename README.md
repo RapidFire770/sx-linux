@@ -102,7 +102,12 @@ moved over to SX-Linux's own display server, `sxwin`:
   --print`). Pick the printer, the copies and landscape; Enter prints.
   Text files print as they are; the PC's own programs print the rest.
   `sxprint -l` lists the printers, `sxprint -t FILE` prints without the
-  window.
+  window. When the PC's printing has stopped the printer, the Print
+  window says so ("PC's printer stopped: ...") instead of "Sent", and
+  the store server's window says how to start it again. A printer whose
+  security certificate changed (after a firmware update, for example)
+  needs its old certificate removed on the PC:
+  `sudo rm /etc/cups/ssl/NAME*`, then restart CUPS.
 
 The other programs (the Music Player, ...) come over from SX-ELKS
 next; each gets its Start menu entry and desktop icon when it arrives.

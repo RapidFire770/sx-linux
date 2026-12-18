@@ -34,7 +34,10 @@ sends a file with PUT /print/<file name>?printer=P&copies=N&layout=landscape,
 which is printed here: with `lp` on Linux and macOS (CUPS), with PowerShell
 on Windows (Out-Printer for text, the file's own program for anything
 else). Off by default, so a store server doesn't print for anyone on the
-LAN unless you ask it to.
+LAN unless you ask it to. CUPS takes a job even when it then stops the
+printer's queue (it can't reach the printer, or the printer's certificate
+changed), so the server checks the queue before and for a few seconds
+after `lp`, and tells the laptop when it is stopped and here how to fix it.
 """
 import argparse
 import http.server
@@ -244,7 +247,20 @@ HOSTS_HELP = """\
   can't look up .local names (Alpine and other musl systems can't). Give the
   printer a fixed IP address in the router and add it to /etc/hosts:
     echo 'PRINTER-IP NAME.local' | sudo tee -a /etc/hosts"""
+PKI_HELP = """\
+  print: CUPS stopped %s: the printer's security certificate is
+  not the one CUPS saved the first time (a firmware update or a reset of
+  the printer makes a new one). Remove the saved one and restart CUPS:
+    ls /etc/cups/ssl/                    (find the printer's file)
+    sudo rm /etc/cups/ssl/PRINTER-FILE
+    Alpine:          sudo rc-service cupsd restart
+    Debian/Ubuntu:   sudo systemctl restart cups"""
+STOPPED_HELP = """\
+  print: CUPS has stopped %s (%s). Start it again with
+    sudo cupsenable '%s'
+  and see why in sudo tail -30 /var/log/cups/error_log"""
 FILTER_DIRS = ('/usr/lib/cups/filter', '/usr/libexec/cups/filter')
+STOP_WAIT = 8                   # seconds to watch a new job for a stop
 
 
 def cups_problems():
@@ -268,6 +284,38 @@ def cups_problems():
     return found
 
 
+def queue_stopped(printer):
+    """None while CUPS's queue for the printer runs, else (why, alerts).
+    A queue CUPS makes by itself for a printer found on the network is
+    only there once something was printed: then there is nothing to say."""
+    code, out = run(['lpstat', '-l', '-p', printer])
+    lines = out.splitlines()
+    if code != 0 or not lines or 'disabled' not in lines[0]:
+        return None
+    why, alerts = '', ''
+    for ln in lines[1:]:
+        t = ln.strip()
+        if t.startswith('Alerts:'):
+            alerts = t[7:].strip()
+        elif t and not why and ':' not in t:
+            why = t                     # the printer-state-message
+    return why or alerts or 'no reason given', alerts
+
+
+def stopped_reply(printer, why, alerts):
+    """explain a stopped queue on the server, and in short to the laptop"""
+    if 'cups-pki' in alerts or 'Credentials' in why:
+        print(PKI_HELP % printer, file=sys.stderr)
+        return "PC's printer stopped: certificate changed. See the server."
+    print(STOPPED_HELP % (printer, why, printer), file=sys.stderr)
+    return ("PC's printer stopped: " + why)[:56]
+
+
+def job_pending(job):
+    code, out = run(['lpstat', '-o'])
+    return code == 0 and any(ln.split()[:1] == [job] for ln in out.splitlines())
+
+
 def print_file(path, text, printer, copies, landscape):
     """print one file; (ok, a short message for the laptop)"""
     if WINDOWS:
@@ -283,6 +331,9 @@ def print_file(path, text, printer, copies, landscape):
         if code != 0:
             return False, out.splitlines()[-1][:70] if out else 'Windows could not print it'
         return True, 'Sent to ' + printer + (' (landscape is not offered here)' if landscape and text else '')
+    st = queue_stopped(printer)
+    if st:
+        return False, stopped_reply(printer, *st)
     cmd = ['lp', '-d', printer, '-n', str(copies)]
     if landscape:
         cmd += ['-o', 'landscape']
@@ -302,7 +353,18 @@ def print_file(path, text, printer, copies, landscape):
             return False, "The PC can't reach the printer: see the server's window"
         return False, (out.splitlines()[-1] if out else 'lp failed')[:70]
     m = re.search(r'request id is (\S+)', out)
-    return True, 'Sent to %s%s' % (printer, ' as ' + m.group(1) if m else '')
+    job = m.group(1) if m else None
+    # CUPS takes the job even when it can't reach the printer, then stops
+    # the queue a moment later: watch it for a few seconds, so the laptop
+    # doesn't say "sent" for a job that waits for ever
+    for _ in range(STOP_WAIT):
+        if job and not job_pending(job):
+            return True, 'Printed on %s (%s)' % (printer, job)
+        time.sleep(1)
+        st = queue_stopped(printer)
+        if st:
+            return False, stopped_reply(printer, *st)
+    return True, 'Sent to %s%s' % (printer, ' as ' + job if job else '')
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
