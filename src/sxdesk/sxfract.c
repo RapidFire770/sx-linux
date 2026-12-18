@@ -19,7 +19,11 @@
  * the kernel's math emulator runs the 387 instructions, and the status
  * line says so. The kernel saves the 387's state for each program.
  * The status line shows the time of the sums alone, then the time with
- * the drawing: on the laptop the drawing takes longer than the sums.
+ * the drawing. On the laptop (386SX/40 with a 387SX) the sums are most
+ * of it, and the 387 and Integer take about the same time: the 387SX's
+ * multiply is no quicker than the 386's 32-bit integer one.
+ * Each run first fills the picture grey, so a second run of the same
+ * view is seen being drawn again.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -337,6 +341,7 @@ static int compute(GR_EVENT *ev)
 
 	rows_done = 0;
 #ifdef SXLINUX
+	fill(C_DKGRAY, 0, 0, WIN_W, PH * 2);
 	set_status(use_fpu ? "Drawing with\nthe 387..." : "Drawing in\nintegers...");
 #else
 	set_status(use_fpu ? "Drawing with the 387..." : "Drawing in software...");

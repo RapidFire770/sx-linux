@@ -77,9 +77,10 @@ moved over to SX-Linux's own display server, `sxwin`:
 
 - Fractal (Start > Graphics > Fractal): draws the Mandelbrot set with
   the 387 and says how long it took: first the sums alone, then the
-  time with drawing the picture, which is most of it. Integer does the
-  same sums on the 386 alone, to compare. Click the picture to zoom in,
-  right-click to zoom out.
+  time with drawing the picture. Integer does the same sums on the 386
+  alone, to compare; on the Book386 the two take about the same time.
+  The picture turns grey at the start of each run, so you see it drawn
+  again. Click the picture to zoom in, right-click to zoom out.
 
 - The Store (Start > System > Store): installs programs from a store
   server on a PC, and the System Update (see "Updating a card" below).
