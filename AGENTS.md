@@ -55,7 +55,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `tools/serial-log.sh` | Shows and saves the laptop's COM1 output (kernel messages, 115200 baud) on a PC with a USB null-modem cable, a time in front of each line. |
 | `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
 | `tests/ch375/` | A CH375B model for QEMU (`ch375.c`, an ISA device backed by a raw stick image) and `build-qemu.sh`, which builds a QEMU with it and with `tests/m6117/` (the M6117 chipset's watchdog). Both from SX-ELKS. Stock QEMU has no CH375, so this is how the USB driver is tested. |
-| `.github/workflows/build.yml` | CI: builds the image on every push; on `main` publishes `sx-linux.img.gz`, `LINUX` and `sx-linux-store.tar.gz` (the System Update) to the `nightly` release. |
+| `.github/workflows/build.yml` | CI: builds the image on every push and keeps `sx-linux.img.gz` and `sx-linux-store.tar.gz` as the run's artifacts (a branch's Store packages can be tried with `store-server.py --github file://...`); on `main` publishes `sx-linux.img.gz`, `LINUX` and `sx-linux-store.tar.gz` (the System Update) to the `nightly` release. |
 | `work/`, `out/` | Build tree and output. Git-ignored. |
 
 ## Building

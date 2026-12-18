@@ -34,6 +34,13 @@ jobs:
           name: sx-linux.img.gz
           path: out/sx-linux.img.gz
 
+      # the System Update and the Store packages, to try a branch's with
+      # tools/store-server.py before it reaches the nightly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sx-linux-store.tar.gz
+          path: out/sx-linux-store.tar.gz
+
       - name: publish nightly
         if: github.ref == 'refs/heads/main'
         env:
