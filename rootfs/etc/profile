@@ -8,12 +8,6 @@ PS1='root@book386:\w# '
 [ -s /etc/TZ ] && export TZ="$(cat /etc/TZ)"
 cd
 
-# A restart test (restarttest) carries on by itself after each boot.
-if [ -f /boot/resttest.cfg ] && [ "$(tty)" = /dev/tty1 ]; then
-	rm -f /tmp/.autodesk
-	restarttest next
-fi
-
 # Start the desktop on the first console login after boot. Leaving it
 # (Start > Shut Down > Close the desktop, or Ctrl+Alt+Backspace) gives
 # this prompt; type desktop to go back.
