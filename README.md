@@ -122,7 +122,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   ("AirScan", which most network printers that scan do) by themselves;
   if it finds none, give the scanner's address:
   `--scan http://PRINTER/eSCL`. Choose the glass or the document feeder,
-  grey or colour, the resolution, the paper size and PDF or JPEG, then
+  grey or colour, the resolution, the paper size on the glass (the
+  feeder scans each page whole) and PDF or JPEG, then
   Scan (or Enter). The page is saved in `/data/scans` (or `/root/scans`
   without a data partition) and shown in grey on the right; Open Folder
   shows it in Files, and Print there prints it. Pages from the feeder
