@@ -176,6 +176,9 @@ userland() {
 	for p in dbclient ssh dropbearkey scp; do ln -sf dropbearmulti "$STAGE/usr/bin/$p"; done
 
 	log "Our programs"
+	# Store packages (src/sxmusic) go to $W/pkg, not on the card; image
+	# packs them
+	rm -rf "$W/pkg"
 	# the display server first: the others link with its library
 	for mk in "$TOP"/src/sxwin/Makefile "$TOP"/src/*/Makefile; do
 		case "$mk" in
@@ -187,7 +190,7 @@ userland() {
 		# clean first: objects left by a host test build are 64-bit
 		make -C "$(dirname "$mk")" -s clean
 		make -C "$(dirname "$mk")" -s CC="$SYSROOT/bin/musl-gcc" CFLAGS="$I386_CFLAGS" \
-			SYSROOT="$SYSROOT" DESTDIR="$STAGE" install
+			SYSROOT="$SYSROOT" DESTDIR="$STAGE" PKGDIR="$W/pkg" install
 	done
 }
 
@@ -220,8 +223,15 @@ image() {
 	SX_SYSVER=$sysver \
 	SX_VERSION=$(git -C "$TOP" describe --always --dirty 2>/dev/null || echo unknown) \
 		"$TOP/tools/mkimage.sh" "$STAGE" "$OUT/LINUX" "$OUT/sx-linux.img"
+	log "Store packages"
+	local pkgs=() d
+	for d in "$W"/pkg/*/; do
+		[ -f "$d/app.txt" ] || continue
+		"$TOP/tools/mkpkg.sh" "$d" "$OUT/$(basename "$d").tar"
+		pkgs+=("$OUT/$(basename "$d").tar")
+	done
 	log "System Update"
-	"$TOP/tools/mksysupdate.sh" "$STAGE" "$OUT/LINUX" "$sysver" "$OUT"
+	"$TOP/tools/mksysupdate.sh" "$STAGE" "$OUT/LINUX" "$sysver" "$OUT" "${pkgs[@]}"
 }
 
 case "${1:-all}" in
