@@ -56,8 +56,13 @@ moved over to SX-Linux's own display server, `sxwin`:
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
   (text files open in the Text Editor); right-click > Print... prints
-  it. View > USB Stick shows a USB stick (FAT or FAT32, long names
-  too) as `/usb`; View > Eject USB Stick says when it can come out.
+  it. View > USB Stick shows a USB stick as `/usb`: FAT and FAT32
+  (long names too), and ext2, ext3 and ext4. An ext4 stick made by a
+  newer Linux can often only be read, not changed; Files says so. View >
+  Eject USB Stick says when it can come out. View > Format USB Stick...
+  erases the stick and gives it an MS-DOS (every computer) or GPT (new
+  computers) partition table, with FAT32 (Windows, Mac and Linux) or
+  ext2 (Linux only) on it; Format asks once more before it erases.
 - The Text Editor (Start > Accessories > Text Editor, the desktop icon,
   or open a text file in Files): File > New, Open, Save, Save As, Edit >
   Cut, Copy, Paste and Select All (also Ctrl+X/C/V, and right-click),

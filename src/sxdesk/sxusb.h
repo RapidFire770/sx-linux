@@ -14,7 +14,10 @@
  * is only there when the kernel found the chip (usb_present()). Opening
  * it starts the stick and reads its partitions, which makes
  * /dev/usba1.. appear, so usb_mount() holds it open while it tries them.
- * The file systems are mounted as vfat.
+ * Each part is tried as vfat, then as ext4 (which also reads ext2 and
+ * ext3). An ext4 made by a newer Linux can have features this kernel
+ * only knows how to read: then it is mounted read-only and usb_readonly
+ * is set. Format USB Stick (sxformat) makes FAT32 or ext2 sticks.
  */
 #ifndef SXUSB_H
 #define SXUSB_H
@@ -43,6 +46,9 @@ static int mount(const char *d, const char *m, int t, int f)
 }
 #endif
 static int umount(const char *m) { (void)m; return 0; }
+#ifndef MS_RDONLY
+#define MS_RDONLY	1
+#endif
 #endif
 #ifdef SXLINUX
 #include <fcntl.h>
@@ -58,6 +64,8 @@ static const char *const usb_dev[] = {
 };
 
 #ifdef SXLINUX
+static int usb_readonly;	/* the stick is mounted, but read-only */
+
 /* is there a USB chip (the kernel made /dev/usba for it) */
 static int usb_present(void)
 {
@@ -107,18 +115,22 @@ static const char *usb_mount(void)
 		case ENOMEDIUM:
 			return "No USB stick found. Plug one in and try again.";
 		case EIO:
-			return "The USB stick doesn't answer. Take it out, put it back in and try again.";
+			return "The stick doesn't answer. Take it out and put it back in.";
 		}
 		return "There is no USB chip (or no USB driver) on this computer.";
 	}
+	usb_readonly = 0;
 	for (i = 0; usb_dev[i]; i++)
-		if (mount(usb_dev[i], USB_DIR, "vfat", 0, NULL) == 0) {
+		if (mount(usb_dev[i], USB_DIR, "vfat", 0, NULL) == 0 ||
+		    mount(usb_dev[i], USB_DIR, "ext4", 0, NULL) == 0 ||
+		    (mount(usb_dev[i], USB_DIR, "ext4", MS_RDONLY, NULL) == 0 &&
+		     (usb_readonly = 1))) {
 			close(fd);
 			return NULL;
 		}
-		/* no such partition, or not FAT: try the next */
+		/* no such partition, or not FAT or ext: try the next */
 	close(fd);
-	return "The USB stick has no FAT or FAT32 part that this computer can read.";
+	return "The stick has no FAT, FAT32 or ext part this computer reads.";
 }
 #else
 static const char *usb_mount(void)

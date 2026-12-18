@@ -45,3 +45,6 @@ CONFIG_FEATURE_DEVPTS=y
 CONFIG_FEATURE_ROTATE_LOGFILE=y
 # tty: /etc/profile starts the desktop only on the first console
 CONFIG_TTY=y
+# mke2fs: Files' Format USB Stick makes ext2 sticks with it
+CONFIG_MKE2FS=y
+CONFIG_MKFS_EXT2=y
