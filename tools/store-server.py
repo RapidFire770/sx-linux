@@ -648,12 +648,12 @@ def escl_caps(base):
                     return int(xtext(el, n, str(d)))
                 except ValueError:
                     return d
-            formats = [e.text.strip() for e in xall(el, 'DocumentFormat') + xall(el, 'DocumentFormatExt')
-                       if e.text]
+            ext = [e.text.strip() for e in xall(el, 'DocumentFormatExt') if e.text]
+            formats = [e.text.strip() for e in xall(el, 'DocumentFormat') if e.text] + ext
             caps['sources'][src] = {
                 'maxw': num('MaxWidth', 2550), 'maxh': num('MaxHeight', 3300),
                 'colours': [e.text.strip() for e in xall(el, 'ColorMode') if e.text],
-                'formats': formats,
+                'formats': formats, 'ext': bool(ext),
                 'res': sorted(set(int(e.text) for e in xall(el, 'XResolution')
                                   if e.text and e.text.strip().isdigit()))}
     # some feeders say "both sides" as an option of the one-sided feeder
@@ -830,28 +830,38 @@ def escl_scan(base, caps, o):
             st = ET.fromstring(r.read())
         if xtext(st, 'State', 'Idle') not in ('Idle', ''):
             raise ScanError('The scanner is busy. Try again soon.')
+        if src != 'Platen':
+            print('scan: the feeder says %s' % (xtext(st, 'AdfState') or 'nothing'))
         if src != 'Platen' and 'Empty' in xtext(st, 'AdfState'):
             raise ScanError('Put the pages in the document feeder')
     except (OSError, ET.ParseError):
         pass                            # some scanners have no status page
+    # The elements in the order of the eSCL schema, as sane-airscan sends
+    # them: a Brother took a feeder scan with them in another order as a
+    # scan from the glass. DocumentFormatExt only to a scanner that names
+    # it, and Duplex (true or false) only with the feeder.
+    feeder = src != 'Platen'
     settings = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                '<scan:ScanSettings xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" '
-                'xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">'
+                '<scan:ScanSettings xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" '
+                'xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03">'
                 '<pwg:Version>2.0</pwg:Version>'
                 '<pwg:ScanRegions><pwg:ScanRegion>'
                 '<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>'
                 '<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>'
                 '<pwg:Width>%d</pwg:Width><pwg:Height>%d</pwg:Height>'
                 '</pwg:ScanRegion></pwg:ScanRegions>'
-                '<pwg:InputSource>%s</pwg:InputSource>%s'
+                '<pwg:InputSource>%s</pwg:InputSource>'
                 '<scan:ColorMode>%s</scan:ColorMode>'
+                '<pwg:DocumentFormat>%s</pwg:DocumentFormat>%s'
                 '<scan:XResolution>%s</scan:XResolution><scan:YResolution>%s</scan:YResolution>'
-                '<pwg:DocumentFormat>%s</pwg:DocumentFormat>'
-                '<scan:DocumentFormatExt>%s</scan:DocumentFormatExt>'
-                '</scan:ScanSettings>' % (
-                    w, h, 'Platen' if src == 'Platen' else 'Feeder',
-                    '<scan:Duplex>true</scan:Duplex>' if src == 'Duplex' else '',
-                    o['colour'], o['res'], o['res'], fmt, fmt))
+                '%s</scan:ScanSettings>' % (
+                    w, h, 'Feeder' if feeder else 'Platen', o['colour'], fmt,
+                    '<scan:DocumentFormatExt>%s</scan:DocumentFormatExt>' % fmt if c.get('ext') else '',
+                    o['res'], o['res'],
+                    '<scan:Duplex>%s</scan:Duplex>' % ('true' if src == 'Duplex' else 'false')
+                    if feeder else ''))
+    print('scan: asking %s/ScanJobs for %s, %s, %s dpi' % (base, 'Feeder' if feeder else 'Platen',
+                                                       o['colour'], o['res']))
     try:
         with escl_open(base + '/ScanJobs', settings.encode(), timeout=30) as r:
             job = r.headers.get('Location', '')
@@ -868,6 +878,8 @@ def escl_scan(base, caps, o):
     job = urllib.parse.urljoin(base + '/', job).rstrip('/')
     pages, end = [], time.time() + 600
     while True:
+        if pages and src != 'Platen':
+            time.sleep(1)       # Brother feeders want a pause between pages (sane-airscan)
         try:
             with escl_open(job + '/NextDocument', timeout=120) as r:
                 pages.append(r.read())
