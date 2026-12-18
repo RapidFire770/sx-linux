@@ -34,7 +34,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `config/busybox.fragment` | Our BusyBox applets, merged the same way (`mke2fs` is there for Format USB Stick). |
 | `config/dropbear-localoptions.h` | Dropbear options (password logins on). |
 | `patches/linux/NNNN-*.patch` | Our kernel changes, `patch -p1` in `linux-3.7.10`. Preamble first, then `diff --git a/... b/...`. |
-| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop, `restarttest` the automatic restart test), `sbin/rtinit` (init for the `r0`-`r3` restart-test boot labels). |
+| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop). |
 | `boot/syslinux.cfg` | The `boot:` menu and the kernel command lines. |
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
@@ -146,56 +146,33 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
   zone changes; SX-ELKS moved UTC instead, to keep the clock face.
 - `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
-  The kernel restarts with `reboot=bios,warm`: back into the BIOS like
-  DOS's Ctrl+Alt+Del. Every hard reset tried so far (keyboard controller,
-  the M6117 watchdog, a triple fault) left the BIOS hanging after
-  "Pri Master" on the next boot. Linux's BIOS restart hung too, from
-  about once in 8-10 restarts to almost every time, until
-  `patches/linux/0004` (below) showed it was a triple fault as well. `poweroff` ends at "System halted"; the laptop is then switched
-  off by hand.
-- Linux leaves the 8259s at vectors 0x30/0x38 with every line masked
-  (`i8259A_shutdown`), timer 0 at 250 Hz and the CF card as libata set it
-  up, and the AMIBIOS doesn't program the 8259s again after a reset
-  (found on SX-ELKS). `patches/linux/0002` adds
-  `/sys/module/reboot/parameters/steps` (`ide`: SRST of the CF card with
-  its interrupt on; `kbd`; `timer`: 18.2 Hz; `pic`: INT 0x08/0x70 with
-  DOS's masks; `cold`), done just before the jump into the BIOS, and
-  prints the chips' state before and after (`reboot: before: ...`).
-  Empty, the default, restarts as before. `restarttest` (`rootfs/usr/bin`)
-  runs a restart loop that alternates ways and logs to
-  `/boot/restlog.txt`. The first login shell carries it on (`profile`)
-  and asks after each boot whether the last restart hung (H within 15 s;
-  nothing = fine). The laptop can't tell by itself: the clock resets
-  when it is switched off (see the RTC row below), and the BIOS clears
-  memory on a `reboot=bios,warm` restart too (a mark left at 14 MB was
-  gone every time, 2026-12-17), so the warm flag doesn't skip its
-  memory test.
-- The hang needs Linux to have run: Ctrl+Alt+Del at SYSLINUX's `boot:`
-  prompt never hung (about 15 tries), while `boot: shell` (init=/bin/sh,
-  no services) with `reboot -f` hung 9 of 10, and the `restarttest` steps
-  (`all`) didn't help (10 of 10 hung) (Josh, 2026-12-17).
-  `patches/linux/0003` adds `sxskip=` (floppy, parport, rtc, eisa,
+  `poweroff` ends at "System halted"; the laptop is then switched off by
+  hand.
+- The kernel restarts with `reboot=bios,warm`: a soft jump back into the
+  BIOS, like DOS's Ctrl+Alt+Del. Every hard reset (keyboard controller,
+  the M6117 watchdog, a triple fault) can leave this AMIBIOS hanging
+  after "Pri Master" on the next boot, until the laptop is switched off
+  and on. Linux's own jump into the BIOS (`arch/x86/realmode/rm/reboot.S`)
+  set CR0's 486 cache bits (CD, NW) and ran `wbinvd` if they read back
+  set. The 386's unused CR0 bits read back as 1 (the Book386 reads
+  `fffffffb`), so `wbinvd` always ran; on a 386 it is an invalid opcode,
+  and with the real-mode IDT loaded that is a triple fault. So every
+  restart was a hard reset and hung now and then, more often as time went
+  on. `patches/linux/0004` leaves the cache bits alone and runs no
+  `wbinvd`: this fixed the hang (Josh, 2026-12-18: 10 of 10 restarts,
+  and every restart from the desktop).
+- **No 486 instructions in anything that runs on the laptop**, above all
+  in kernel, real-mode or assembly code: the trap emulator only handles
+  user programs. QEMU's oldest CPU is a 486, so it can't show this kind
+  of bug; 86Box or the laptop can.
+- Hardware facts found on the way: the BIOS clears all memory on a
+  `reboot=bios,warm` restart too, and the clock resets whenever the
+  laptop is switched off (see the RTC row below), so the laptop can't
+  tell after a boot whether the last restart hung.
+- `patches/linux/0003` adds `sxskip=` (floppy, parport, rtc, eisa,
   i8042, ne, fb, serial, ata2 = pata_legacy's 0x170/IRQ 15 probe; `usb`
-  from patch 0005) to keep
-  drivers from starting; the boot labels `r0`-`r3` start the kernel with
-  `init=/sbin/rtinit` (read-only root, restarts with `reboot -f` after
-  8 s) and different `sxskip=` sets, to bisect the drivers on the laptop.
-  All four hung 3 of 3 (Josh, 2026-12-17), so no optional driver is
-  the cause.
-- Linux's own jump into the BIOS (`arch/x86/realmode/rm/reboot.S`) set
-  CR0's 486 cache bits (CD, NW) and, if they read back set, ran
-  `wbinvd`, which a 386 doesn't have: an invalid opcode there, with the
-  real-mode IDT loaded, is a triple fault, a hardware-style reset.
-  On the Book386 CR0 reads `fffffffb`: the 386's unused CR0 bits read
-  back as 1, so the old code always ran `wbinvd`, and it faults there
-  (`dmesg | grep sx:`). Every Linux restart was really a triple fault.
-  `patches/linux/0004` leaves CR0's cache bits alone and runs no
-  `wbinvd`: **this fixed the restart hang** (Josh, 2026-12-18: 10 of 10
-  restarts by `restarttest`, and every restart from the desktop). QEMU's
-  486 has both, so QEMU can't show this kind of bug: anything that runs
-  on the laptop must not use 486 instructions, also in real-mode or
-  assembly code the trap emulator doesn't cover (it only handles user
-  programs).
+  from patch 0005) to keep drivers from starting, for when a driver is
+  suspected of trouble: type it after a label, e.g. `boot: sx sxskip=usb`.
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
   `console=` wins). The BIOS prints nothing to the serial port.
@@ -379,9 +356,6 @@ Nothing is done until it has been seen working.
      -fn` on the partition (`dd skip=2048`). For a stick from a newer
      Linux, `mkfs.ext4` an image with defaults and `dd` it in at sector
      2048 behind an `sfdisk` table: it mounts read-only.
-   - Restart steps: `restarttest start 2 now all` at a `boot: text`
-     prompt runs four restarts (the QEMU harness's `-no-reboot` must be
-     off); the `reboot: before/after` lines are in the serial log.
 2. **86Box** (Josh's VM, a real 386SX instruction set): the check for
    missing-instruction crashes before a card goes to the laptop.
 3. **The Book386** (only Josh): speed, the CF card, the BIOS restart, the
