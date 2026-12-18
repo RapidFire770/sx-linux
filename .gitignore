@@ -18,3 +18,9 @@
 /src/sxdesk/sxbackup
 /src/sxdesk/sxprint
 /src/sxdesk/sxformat
+/src/sxdesk/sxscan
+/src/nxcalc/nxcalc
+/src/nxmine/nxmine
+/src/nxtetris/nxtetris
+/src/sxmusic/sxmusic
+__pycache__/

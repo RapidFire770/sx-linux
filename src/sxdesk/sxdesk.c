@@ -125,6 +125,7 @@ static const struct {
 } builtin[] = {
 	{ CAT_ACCESSORIES, { "Calculator",   ic_calc16,     A_RUN,   0, "nxcalc" } },
 	{ CAT_ACCESSORIES, { "Clock",        ic_clock16,    A_RUN,   0, "nxclock" } },
+	{ CAT_ACCESSORIES, { "Scan",         ic_scan16,     A_RUN,   0, "sxscan" } },
 	{ CAT_ACCESSORIES, { "Text Editor",  ic_editor16,   A_RUN,   0, "nxedit" } },
 	{ CAT_ACCESSORIES, { "World Map",    ic_world16,    A_RUN,   0, "nxworld" } },
 	{ CAT_GAMES,       { "Minesweeper",  ic_mine16,     A_RUN,   0, "nxmine" } },
@@ -233,7 +234,7 @@ static struct mitem start_menu[NCAT + NITEMS(start_tail)];
 static int nstart;
 
 /* desktop right-click > Add Icon: the programs that have no icon yet */
-#define NKNOWN		14
+#define NKNOWN		15
 static struct mitem add_menu[NKNOWN + MAXAPPS];
 
 static struct {
@@ -273,6 +274,7 @@ static const struct dicon known_icons[NKNOWN] = {
 	{ "Tetris",       ic_tetris32,   ic_tetris16,   A_RUN,   "nxtetris" },
 	{ "Fractal",      ic_fract32,    ic_fract16,    A_RUN,   "sxfract" },
 	{ "Backup",       ic_backup32,   ic_backup16,   A_RUN,   "sxbackup" },
+	{ "Scan",         ic_scan32,     ic_scan16,     A_RUN,   "sxscan" },
 	{ "USB Stick",    ic_usb32,      ic_usb16,      A_USB,   NULL },
 };
 #define NDEFAULT	8

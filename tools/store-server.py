@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """store-server.py - the SX-Linux software store (from SX-ELKS), served from a PC on the LAN.
 
-Usage:  python3 tools/store-server.py [FOLDER] [--port 8386] [--github] [--print]
+Usage:  python3 tools/store-server.py [FOLDER] [--port 8386] [--github] [--print] [--scan [URL]]
 
 FOLDER (default ./store) holds program packages: .tar files made by
 tools/mkpkg.sh, or folders with app.txt, bin/ and lib/, which are packed
@@ -42,6 +42,14 @@ LAN unless you ask it to. CUPS takes a job even when it then stops the
 printer's queue (it can't reach the printer, or the printer's certificate
 changed), so the server checks the queue before and for a few seconds
 after `lp`, and tells the laptop when it is stopped and here how to fix it.
+
+Scanning (only with --scan): the laptop's Scan window (sxscan) asks GET
+/scanners.txt for the scanners found on the network (eSCL, which printers
+that scan speak; give one with --scan http://PRINTER/eSCL if it isn't
+found), GET /scanopts.txt?scanner=S for its choices (same lines as
+options.txt) and POST /scan?scanner=S&o=KEY=VALUE... to scan. The files
+are kept in FOLDER/scans and the laptop fetches them from there, with a
+small grey picture of the first page for its preview (needs Pillow).
 """
 import argparse
 import http.server
@@ -50,14 +58,17 @@ import os
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 GITHUB_STORE = ('https://github.com/RapidFire770/sx-linux/releases/download/'
                 'nightly/sx-linux-store.tar.gz')
@@ -576,9 +587,348 @@ def print_file(path, text, printer, copies, landscape, extra=()):
     return True, 'Sent to %s%s' % (printer, ' as ' + job if job else '')
 
 
+# ---------- scanning (--scan) ----------
+#
+# Scanners that print too (and most network scanners from the last ten
+# years) speak eSCL, also called AirScan: plain HTTP with small XML
+# documents. GET <base>/ScannerCapabilities says what it can do, POST
+# <base>/ScanJobs starts a scan and answers with the job's address, and
+# each GET <job>/NextDocument gives one page as a JPEG until a 404 says
+# there are no more. The scanner's JPEGs become one PDF here (no extra
+# Python packages needed); the laptop's grey preview needs Pillow.
+
+SCAN_SIZES = (('letter', 'Letter', 2550, 3300), ('a4', 'A4', 2480, 3508),
+              ('legal', 'Legal', 2550, 4200), ('glass', 'Whole glass', 0, 0))
+SCAN_COLOURS = (('Grayscale8', 'Grey'), ('RGB24', 'Colour'))
+SCAN_SOURCES = (('Platen', 'Glass'), ('Feeder', 'Document feeder'),
+                ('Duplex', 'Feeder, both sides'))
+SCAN_EVERY = 300            # seconds the list of scanners is kept
+scan_urls = []              # from --scan URL
+scan_lock = threading.Lock()       # the list of scanners
+scan_job_lock = threading.Lock()   # one scan at a time
+scanners_cache = [0.0, []]  # time, [(name, base URL, capabilities)]
+
+
+def escl_open(url, data=None, timeout=10):
+    """a request to a scanner on the LAN: never through a proxy, and an
+    https scanner's own certificate is accepted (it signs it itself)"""
+    handlers = [urllib.request.ProxyHandler({})]
+    if url.startswith('https:'):
+        handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    req = urllib.request.Request(url, data=data, method='POST' if data else 'GET')
+    if data:
+        req.add_header('Content-Type', 'text/xml')
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+
+
+def xall(el, name):
+    """the elements called name (any XML namespace) inside el"""
+    return [e for e in el.iter() if e.tag.rsplit('}', 1)[-1] == name]
+
+
+def xtext(el, name, default=''):
+    e = xall(el, name)
+    return (e[0].text or '').strip() if e else default
+
+
+def escl_caps(base):
+    """what the scanner at base can do, or None"""
+    try:
+        with escl_open(base + '/ScannerCapabilities', timeout=6) as r:
+            root = ET.fromstring(r.read())
+    except (OSError, ET.ParseError, ValueError):
+        return None
+    caps = {'name': xtext(root, 'MakeAndModel') or urllib.parse.urlsplit(base).hostname,
+            'sources': {}}
+    for tag, src in (('PlatenInputCaps', 'Platen'), ('AdfSimplexInputCaps', 'Feeder'),
+                     ('AdfDuplexInputCaps', 'Duplex')):
+        for el in xall(root, tag)[:1]:
+            def num(n, d):
+                try:
+                    return int(xtext(el, n, str(d)))
+                except ValueError:
+                    return d
+            formats = [e.text.strip() for e in xall(el, 'DocumentFormat') + xall(el, 'DocumentFormatExt')
+                       if e.text]
+            caps['sources'][src] = {
+                'maxw': num('MaxWidth', 2550), 'maxh': num('MaxHeight', 3300),
+                'colours': [e.text.strip() for e in xall(el, 'ColorMode') if e.text],
+                'formats': formats,
+                'res': sorted(set(int(e.text) for e in xall(el, 'XResolution')
+                                  if e.text and e.text.strip().isdigit()))}
+    # some feeders say "both sides" as an option of the one-sided feeder
+    if 'Feeder' in caps['sources'] and 'Duplex' not in caps['sources'] and \
+            any((e.text or '').strip() == 'Duplex' for e in xall(root, 'AdfOption')):
+        caps['sources']['Duplex'] = caps['sources']['Feeder']
+    return caps if caps['sources'] else None
+
+
+def scanner_bases():
+    """eSCL addresses to try: --scan URL, then DNS-SD (_uscan, _uscans),
+    then the hosts of CUPS's printers (a printer that scans answers at
+    http://<it>/eSCL)"""
+    bases = list(scan_urls)
+    if not WINDOWS and shutil.which('avahi-browse'):
+        for svc, scheme in (('_uscan._tcp', 'http'), ('_uscans._tcp', 'https')):
+            code, out = run(['timeout', '6', 'avahi-browse', '-rpt', svc])
+            for ln in out.splitlines():
+                f = ln.split(';')
+                if len(f) < 10 or f[0] != '=' or f[2] != 'IPv4':
+                    continue
+                rs = 'eSCL'
+                for t in re.findall(r'"([^"]*)"', f[9]):
+                    if t.startswith('rs='):
+                        rs = t[3:].strip('/')
+                bases.append('%s://%s:%s/%s' % (scheme, f[7], f[8], rs))
+    if not WINDOWS and shutil.which('lpstat'):
+        code, out = run(['lpstat', '-v'])
+        for m in re.finditer(r'device for \S+: (\S+)', out):
+            host = urllib.parse.urlsplit(m.group(1)).hostname
+            if host and host not in ('localhost', '127.0.0.1'):
+                bases.append('http://%s/eSCL' % host)
+    return bases
+
+
+def scanners():
+    """[(name, base, caps)] of the scanners found, kept a few minutes"""
+    with scan_lock:
+        if time.time() - scanners_cache[0] < SCAN_EVERY and scanners_cache[1]:
+            return scanners_cache[1]
+        found, seen, names = [], set(), set()
+        for base in scanner_bases():
+            host = urllib.parse.urlsplit(base).hostname or ''
+            try:
+                addr = socket.gethostbyname(host)
+            except OSError:
+                addr = host
+            if addr in seen:
+                continue
+            caps = escl_caps(base.rstrip('/'))
+            if not caps:
+                continue
+            seen.add(addr)
+            name = re.sub(r'[|\r\n]', ' ', caps['name'])[:40]
+            n = 2
+            while name in names:
+                name = '%s (%d)' % (caps['name'][:36], n)
+                n += 1
+            names.add(name)
+            found.append((name, base.rstrip('/'), caps))
+        scanners_cache[:] = [time.time(), found]
+        return found
+
+
+def scan_options(caps):
+    """[(key, label, default, [(value, label)])] for the Scan window"""
+    srcs = caps['sources']
+    first = srcs.get('Platen') or next(iter(srcs.values()))
+    opts = []
+    have = [(k, n) for k, n in SCAN_SOURCES if k in srcs]
+    if len(have) > 1:
+        opts.append(('source', 'Source', have[0][0], have))
+    colours = [(k, n) for k, n in SCAN_COLOURS if k in first['colours']] or [SCAN_COLOURS[0]]
+    opts.append(('colour', 'Colour', colours[0][0], colours))
+    res = [r for r in first['res'] if 75 <= r <= 600] or [300]
+    best = min(res, key=lambda r: abs(r - 300))
+    opts.append(('res', 'Resolution', str(best), [(str(r), '%d dpi' % r) for r in res]))
+    maxw = max(c['maxw'] for c in srcs.values())
+    maxh = max(c['maxh'] for c in srcs.values())
+    sizes = [(k, n) for k, n, w, h in SCAN_SIZES if not w or (w <= maxw + 30 and h <= maxh + 30)]
+    opts.append(('size', 'Size', 'letter' if ('letter', 'Letter') in sizes else 'glass', sizes))
+    opts.append(('format', 'Save as', 'pdf', [('pdf', 'PDF'), ('jpeg', 'JPEG')]))
+    return opts
+
+
+def jpeg_size(data):
+    """width, height and colour components of a JPEG"""
+    i = 2
+    while i + 9 < len(data):
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        m = data[i + 1]
+        if m == 0xFF:
+            i += 1
+            continue
+        if m in (0x01, 0xD8) or 0xD0 <= m <= 0xD7:
+            i += 2
+            continue
+        if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+            return (int.from_bytes(data[i + 7:i + 9], 'big'),
+                    int.from_bytes(data[i + 5:i + 7], 'big'), data[i + 9])
+        i += 2 + int.from_bytes(data[i + 2:i + 4], 'big')
+    raise ValueError('not a JPEG')
+
+
+def make_pdf(pages, dpi):
+    """a PDF with one JPEG a page, at its size on paper"""
+    objs = [b'', b'']           # the catalog and the page tree, written last
+    kids = []
+
+    def add(b):
+        objs.append(b)
+        return len(objs)
+    for jpg in pages:
+        w, h, n = jpeg_size(jpg)
+        space = {1: b'DeviceGray', 4: b'DeviceCMYK'}.get(n, b'DeviceRGB')
+        pw, ph = w * 72.0 / dpi, h * 72.0 / dpi
+        img = add(b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /%s '
+                  b'/BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n'
+                  % (w, h, space, len(jpg)) + jpg + b'\nendstream')
+        draw = b'q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q' % (pw, ph)
+        content = add(b'<< /Length %d >>\nstream\n' % len(draw) + draw + b'\nendstream')
+        kids.append(add(b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] '
+                        b'/Resources << /XObject << /Im0 %d 0 R >> >> /Contents %d 0 R >>'
+                        % (pw, ph, img, content)))
+    objs[0] = b'<< /Type /Catalog /Pages 2 0 R >>'
+    objs[1] = b'<< /Type /Pages /Kids [%s] /Count %d >>' % (
+        b' '.join(b'%d 0 R' % k for k in kids), len(kids))
+    out = bytearray(b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')
+    offsets = []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b'%d 0 obj\n' % i + o + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % (len(objs) + 1)
+    out += b''.join(b'%010d 00000 n \n' % o for o in offsets)
+    out += b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (len(objs) + 1, xref)
+    return bytes(out)
+
+
+def grey_preview(jpg, pw, ph):
+    """a small grey picture (PGM) of a JPEG page for the laptop, or None
+    without Pillow"""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        im = Image.open(io.BytesIO(jpg))
+        im.draft('L', (pw * 2, ph * 2))     # decode a JPEG at a fraction of its size
+        im = im.convert('L')
+        im.thumbnail((pw, ph))
+    except (OSError, ValueError):
+        return None
+    return b'P5\n%d %d\n255\n' % im.size + im.tobytes()
+
+
+class ScanError(Exception):
+    """a reason short enough for the laptop's status line"""
+
+
+def escl_scan(base, caps, o):
+    """scan with the choices o; the pages, as the scanner sent them"""
+    src = o['source']
+    c = caps['sources'][src]
+    w, h = next(((sw, sh) for k, n, sw, sh in SCAN_SIZES if k == o['size']), (0, 0))
+    if not w:
+        w, h = c['maxw'], c['maxh']
+    w, h = min(w, c['maxw']), min(h, c['maxh'])
+    fmt = 'image/jpeg' if 'image/jpeg' in c['formats'] or not c['formats'] else 'application/pdf'
+    try:
+        with escl_open(base + '/ScannerStatus', timeout=6) as r:
+            st = ET.fromstring(r.read())
+        if xtext(st, 'State', 'Idle') not in ('Idle', ''):
+            raise ScanError('The scanner is busy. Try again soon.')
+        if src != 'Platen' and 'Empty' in xtext(st, 'AdfState'):
+            raise ScanError('Put the pages in the document feeder')
+    except (OSError, ET.ParseError):
+        pass                            # some scanners have no status page
+    settings = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<scan:ScanSettings xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03" '
+                'xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm">'
+                '<pwg:Version>2.0</pwg:Version>'
+                '<pwg:ScanRegions><pwg:ScanRegion>'
+                '<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>'
+                '<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>'
+                '<pwg:Width>%d</pwg:Width><pwg:Height>%d</pwg:Height>'
+                '</pwg:ScanRegion></pwg:ScanRegions>'
+                '<pwg:InputSource>%s</pwg:InputSource>%s'
+                '<scan:ColorMode>%s</scan:ColorMode>'
+                '<scan:XResolution>%s</scan:XResolution><scan:YResolution>%s</scan:YResolution>'
+                '<pwg:DocumentFormat>%s</pwg:DocumentFormat>'
+                '<scan:DocumentFormatExt>%s</scan:DocumentFormatExt>'
+                '</scan:ScanSettings>' % (
+                    w, h, 'Platen' if src == 'Platen' else 'Feeder',
+                    '<scan:Duplex>true</scan:Duplex>' if src == 'Duplex' else '',
+                    o['colour'], o['res'], o['res'], fmt, fmt))
+    try:
+        with escl_open(base + '/ScanJobs', settings.encode(), timeout=30) as r:
+            job = r.headers.get('Location', '')
+    except urllib.error.HTTPError as e:
+        if e.code == 503:
+            raise ScanError('The scanner is busy. Try again soon.')
+        if e.code == 409 and src != 'Platen':
+            raise ScanError('Put the pages in the document feeder')
+        raise ScanError('The scanner said %d %s' % (e.code, e.reason))
+    except OSError as e:
+        raise ScanError("Can't reach the scanner (%s)" % getattr(e, 'reason', e))
+    if not job:
+        raise ScanError("The scanner didn't start the scan")
+    job = urllib.parse.urljoin(base + '/', job).rstrip('/')
+    pages, end = [], time.time() + 600
+    while True:
+        try:
+            with escl_open(job + '/NextDocument', timeout=120) as r:
+                pages.append(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 503 and time.time() < end:     # still scanning
+                time.sleep(1)
+                continue
+            if e.code == 404 or pages:                  # no more pages
+                break
+            raise ScanError('The scanner said %d %s' % (e.code, e.reason))
+        except OSError as e:
+            if pages:
+                break
+            raise ScanError('The scan broke off (%s)' % getattr(e, 'reason', e))
+        if src == 'Platen':
+            try:        # one page; asking again lets the scanner end the job
+                escl_open(job + '/NextDocument', timeout=10).close()
+            except OSError:
+                pass
+            break
+    return pages, fmt
+
+
+def save_scan(folder, pages, fmt, o, pw, ph):
+    """the pages into FOLDER/scans as a PDF or JPEGs, plus a preview;
+    [(file, bytes)] and the preview's name or ''"""
+    d = os.path.join(folder, 'scans')
+    os.makedirs(d, exist_ok=True)
+    base = time.strftime('scan-%y%m%d-%H%M%S')
+    stamp, n = base, 0
+    while any(f.startswith(stamp + '.') or f.startswith(stamp + '-') for f in os.listdir(d)):
+        n += 1                          # a second scan in the same second
+        stamp = base + chr(ord('a') + n % 26)
+    files = []
+    if fmt == 'application/pdf':
+        data = [(stamp + ('-%d' % i if len(pages) > 1 else '') + '.pdf', p)
+                for i, p in enumerate(pages, 1)]
+    elif o['format'] == 'pdf':
+        data = [(stamp + '.pdf', make_pdf(pages, int(o['res'])))]
+    else:
+        data = [(stamp + ('-%d' % i if len(pages) > 1 else '') + '.jpg', p)
+                for i, p in enumerate(pages, 1)]
+    for name, body in data:
+        with open(os.path.join(d, name), 'wb') as f:
+            f.write(body)
+        files.append((name, len(body)))
+    preview = ''
+    if fmt == 'image/jpeg':
+        pgm = grey_preview(pages[0], pw, ph)
+        if pgm:
+            preview = stamp + '.pgm'
+            with open(os.path.join(d, preview), 'wb') as f:
+                f.write(pgm)
+    return files, preview
+
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     github = None               # the URL, with --github
     printing = False            # --print
+    scanning = False            # --scan
 
     def send_text(self, code, text):
         body = text.encode('latin-1', 'replace')
@@ -657,6 +1007,59 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         print('print %s (%d bytes) on %s x%d %s: %s' % (name, got, printer, copies,
                                                        ' '.join(extra), msg))
         self.send_text(200 if ok else 500, msg + '\n')
+
+    def do_POST(self):
+        """POST /scan?scanner=NAME&o=KEY=VALUE...&pw=W&ph=H: scan, keep the
+        file in FOLDER/scans and answer with its name for a GET"""
+        url = urllib.parse.urlsplit(self.path)
+        if url.path != '/scan':
+            self.send_text(404, 'No such thing here\n')
+            return
+        if not self.scanning:
+            self.send_text(404, 'This server does not scan (start it with --scan)\n')
+            return
+        q = urllib.parse.parse_qs(url.query)
+        want = q.get('scanner', [''])[0]
+        found = scanners()
+        s = next((x for x in found if x[0] == want or not want), None)
+        if not s:
+            self.send_text(404, 'No scanner called %s here\n' % (want or '(any)'))
+            return
+        name, base, caps = s
+        opts = scan_options(caps)
+        o = {k: d for k, lab, d, vals in opts}
+        o.setdefault('source', 'Platen' if 'Platen' in caps['sources'] else next(iter(caps['sources'])))
+        for kv in q.get('o', []):
+            k, _, v = kv.partition('=')
+            if any(k == ok and v in [x[0] for x in vals] for ok, lab, d, vals in opts):
+                o[k] = v
+        try:
+            pw = max(16, min(400, int(q.get('pw', ['176'])[0])))
+            ph = max(16, min(400, int(q.get('ph', ['228'])[0])))
+        except ValueError:
+            pw, ph = 176, 228
+        if 'Content-Length' in self.headers:
+            self.rfile.read(int(self.headers['Content-Length'] or 0))
+        try:
+            with scan_job_lock:
+                pages, fmt = escl_scan(base, caps, o)
+            if not pages:
+                raise ScanError('The scanner sent no pages')
+            files, preview = save_scan(self.directory, pages, fmt, o, pw, ph)
+        except ScanError as e:
+            print('scan on %s: %s' % (name, e))
+            self.send_text(500, '%s\n' % e)
+            return
+        except (OSError, ValueError) as e:
+            print('scan on %s: failed (%s)' % (name, e))
+            self.send_text(500, 'The scan failed here (%s)\n' % e)
+            return
+        n = len(pages)
+        print('scan on %s %s: %s' % (name, ' '.join('%s=%s' % kv for kv in sorted(o.items())),
+                                     ', '.join(f for f, b in files)))
+        self.send_text(200, 'Scanned %d page%s\n' % (n, '' if n == 1 else 's') +
+                       ''.join('%s|%d\n' % fb for fb in files) +
+                       ('preview|%s\n' % preview if preview else ''))
 
     def do_PUT(self):
         """a backup from the laptop: PUT /backup/<name>.tar, chunked or with a length"""
@@ -738,6 +1141,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     '%s|%s|%s|%s\n' % (k, lab, d, '|'.join('%s=%s' % c for c in vals))
                     for k, lab, d, vals in printer_options(printer)))
             return
+        if self.path.split('?')[0] == '/scanners.txt':
+            if not self.scanning:
+                self.send_text(404, 'This server does not scan (start it with --scan)\n')
+            else:
+                self.send_text(200, ''.join('%s|\n' % n for n, b, c in scanners()))
+            return
+        if self.path.split('?')[0] == '/scanopts.txt':
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            want = q.get('scanner', [''])[0]
+            s = next((x for x in scanners() if x[0] == want), None) if self.scanning else None
+            if not s:
+                self.send_text(404, 'No such scanner here\n')
+            else:
+                self.send_text(200, ''.join(
+                    '%s|%s|%s|%s\n' % (k, lab, d, '|'.join('%s=%s' % c for c in vals))
+                    for k, lab, d, vals in scan_options(s[2])))
+            return
         if self.path.split('?')[0] in ('/index.txt', '/'):
             if self.github:
                 github_update(self.directory, self.github)
@@ -762,6 +1182,9 @@ def main():
                     help='keep the packages up to date with the nightly build on GitHub')
     ap.add_argument('--print', action='store_true',
                     help="print files the laptop sends on this PC's printers")
+    ap.add_argument('--scan', nargs='?', const='', metavar='URL',
+                    help="scan for the laptop on this network's scanners (eSCL); URL, such as "
+                         "http://PRINTER/eSCL, when one isn't found by itself")
     a = ap.parse_args()
     folder = os.path.abspath(a.folder)
     os.makedirs(folder, exist_ok=True)
@@ -776,6 +1199,18 @@ def main():
             print('Printing may not work: ' + '; '.join(problems) + '.\n' + CUPS_HELP)
         print('Printing on: ' + (', '.join(n + (' (default)' if d else '') for n, d in ps)
                                  if ps else 'no printers found'))
+    if a.scan is not None:
+        Handler.scanning = True
+        if a.scan:
+            scan_urls.append(a.scan.rstrip('/'))
+        ss = scanners()
+        print('Scanning on: ' + (', '.join(n for n, b, c in ss) if ss else
+                                 'no scanners found yet (give one with --scan URL)'))
+        try:
+            import PIL      # noqa: F401
+        except ImportError:
+            print('The Scan window shows no preview until Pillow is installed '
+                  '(pip install pillow, or apk add py3-pillow on Alpine).')
     text, problems = build_index(folder)
     for p in problems:
         print('  skipped', p)

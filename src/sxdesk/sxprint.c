@@ -70,28 +70,16 @@
 #define STAT_Y		(BTN_Y + BTN_H + 10)
 #define WIN_H		(STAT_Y + 18)
 #define NUM_W		36			/* the copies number */
-#define POP_ROW		16			/* a row of a choice list */
-#define POP_ROWS	12			/* rows a list shows at once */
 
 #define MAXPR		12
-#define MAXOPT		(OPT_ROWS * 2 - 2)	/* after Copies and Pages */
-#define MAXV		16
+#define CHOICE_MAX	(OPT_ROWS * 2 - 2)	/* after Copies and Pages */
 
 struct printer {
 	char name[40];
 	int def;
 };
 
-/* a choice: the layout (always first), then what the server offers */
-struct opt {
-	char key[24];
-	char label[16];
-	int n, cur, def;
-	char val[MAXV][40];
-	char name[MAXV][24];
-};
-
-static GR_WINDOW_ID win, pop;
+static GR_WINDOW_ID win;
 static GR_GC_ID gc;
 static int font_h = 13;
 static char server[48], host[40];
@@ -101,17 +89,15 @@ static struct printer prs[MAXPR];
 static int npr, sel, top;
 static int copies = 1, landscape;
 static int text_mode;
-static struct opt opts[MAXOPT];
-static int nopt;
 static char pages[24];			/* "" = all of them */
 static int pages_focus;
-static const char *cmd_opts[16];	/* -o in text mode */
+static const char *cmd_ch[16];	/* -o in text mode */
 static int ncmd_opts;
-static int pop_opt = -1, pop_top, pop_sel, pop_x, pop_y, pop_w, pop_h;
 
 #include "sxnet.h"
 #include "sxpaint.h"
 #include "sxfield.h"
+#include "sxchoice.h"
 static struct field pf;
 
 /* ---------- drawing ---------- */
@@ -220,20 +206,10 @@ static int item_x(int k) { return 8 + (k & 1) * COL_W; }
 static int item_y(int k) { return OPT_Y + (k >> 1) * OPT_H; }
 static int box_x(int k) { return item_x(k) + LAB_W; }
 
-/* a choice box: its value and the arrow button of a drop-down list */
+/* item k's drop-down box (the choices are items 2 on) */
 static void draw_choice(int k)
 {
-	struct opt *o = &opts[k - 2];
-	int x = box_x(k), y = item_y(k);
-	int i;
-
-	fill(C_WHITE, x + 2, y + 2, BOX_W - 4, BOX_H - 4);
-	sunken(x, y, BOX_W, BOX_H);
-	text(C_BLACK, x + 5, y + (BOX_H - font_h) / 2, o->name[o->cur]);
-	fill(C_FACE, x + BOX_W - 18, y + 2, 16, BOX_H - 4);
-	raised(x + BOX_W - 18, y + 2, 16, BOX_H - 4);
-	for (i = 0; i < 4; i++)		/* the arrow */
-		line(C_BLACK, x + BOX_W - 14 + i, y + 9 + i, x + BOX_W - 8 - i, y + 9 + i);
+	choice_draw(win, k - 2, box_x(k), item_y(k), BOX_W, BOX_H);
 }
 
 static void draw_copies(void)
@@ -266,13 +242,13 @@ static void draw_options(void)
 	int k;
 
 	fill(C_FACE, 0, OPT_Y - 4, WIN_W, BTN_Y - OPT_Y + 2);
-	for (k = 0; k < 2 + nopt; k++) {
+	for (k = 0; k < 2 + nch; k++) {
 		char lab[20];
 
 		if (k < 2)
 			snprintf(lab, sizeof(lab), "%s", fixed[k]);
 		else
-			snprintf(lab, sizeof(lab), "%s:", opts[k - 2].label);
+			snprintf(lab, sizeof(lab), "%s:", ch[k - 2].label);
 		text(C_BLACK, item_x(k) + 4, item_y(k) + (BOX_H - font_h) / 2, lab);
 		if (k == 0)
 			draw_copies();
@@ -309,119 +285,6 @@ static void draw_all(void)
 		draw_buttons();
 	if (in_paint(0, STAT_Y, WIN_W, WIN_H - STAT_Y))
 		draw_status();
-}
-
-/* ---------- a choice's drop-down list ---------- */
-
-static void pop_draw(void)
-{
-	struct opt *o = &opts[pop_opt];
-	int i, y;
-
-	GrSetGCForeground(gc, C_BLACK);
-	GrRect(pop, gc, 0, 0, pop_w, pop_h);
-	for (i = pop_top; i < o->n && i < pop_top + POP_ROWS; i++) {
-		y = 1 + (i - pop_top) * POP_ROW;
-		GrSetGCForeground(gc, i == pop_sel ? C_NAVY : C_WHITE);
-		GrFillRect(pop, gc, 1, y, pop_w - 2, POP_ROW);
-		GrSetGCForeground(gc, i == pop_sel ? C_WHITE : C_BLACK);
-		GrText(pop, gc, 5, y + (POP_ROW - font_h) / 2, o->name[i], strlen(o->name[i]),
-		       GR_TFASCII | GR_TFTOP);
-	}
-	if (o->n > POP_ROWS) {		/* more above or below: a thin bar shows where */
-		int bh = pop_h - 2, th = bh * POP_ROWS / o->n;
-
-		GrSetGCForeground(gc, C_FACE);
-		GrFillRect(pop, gc, pop_w - 5, 1, 4, bh);
-		GrSetGCForeground(gc, C_DKGRAY);
-		GrFillRect(pop, gc, pop_w - 5, 1 + bh * pop_top / o->n, 4, th);
-	}
-}
-
-static void pop_close(void)
-{
-	if (pop)
-		GrDestroyWindow(pop);
-	pop = 0;
-	pop_opt = -1;
-}
-
-static void pop_open(int k)
-{
-	struct opt *o = &opts[k - 2];
-	int i, rows = o->n < POP_ROWS ? o->n : POP_ROWS, w;
-
-	pop_close();
-	pop_opt = k - 2;
-	pop_sel = o->cur;
-	pop_top = pop_sel >= POP_ROWS ? pop_sel - POP_ROWS + 1 : 0;
-	pop_w = BOX_W;
-	for (i = 0; i < o->n; i++) {
-		w = text_width(o->name[i]) + 16;
-		if (w > pop_w)
-			pop_w = w;
-	}
-	pop_h = rows * POP_ROW + 2;
-	pop_x = box_x(k);
-	if (pop_x + pop_w > WIN_W - 2)
-		pop_x = WIN_W - 2 - pop_w;
-	pop_y = item_y(k) + BOX_H;
-	if (pop_y + pop_h > WIN_H)	/* no room below: above */
-		pop_y = item_y(k) - pop_h;
-	if (pop_y < 0)
-		pop_y = 0;
-	pop = GrNewWindow(win, pop_x, pop_y, pop_w, pop_h, 0, C_WHITE, 0);
-	/* BUTTON_UP too, so the click stays with the list */
-	GrSelectEvents(pop, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
-	               GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_WHEEL);
-	GrMapWindow(pop);
-	GrRaiseWindow(pop);
-}
-
-static void pop_choose(int i)
-{
-	int k = pop_opt + 2;
-
-	if (i >= 0 && i < opts[pop_opt].n) {
-		opts[pop_opt].cur = i;
-		if (pop_opt == 0)
-			landscape = i == 1;
-	}
-	pop_close();
-	draw_choice(k);
-}
-
-static void pop_move(int d)
-{
-	struct opt *o = &opts[pop_opt];
-
-	pop_sel += d;
-	if (pop_sel < 0)
-		pop_sel = 0;
-	if (pop_sel >= o->n)
-		pop_sel = o->n - 1;
-	if (pop_sel < pop_top)
-		pop_top = pop_sel;
-	if (pop_sel >= pop_top + POP_ROWS)
-		pop_top = pop_sel - POP_ROWS + 1;
-	pop_draw();
-}
-
-static void pop_click(GR_EVENT_BUTTON *e)
-{
-	if (e->changebuttons & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
-		int d = (e->changebuttons & GR_BUTTON_SCROLLUP) ? -1 : 1;
-		int max = opts[pop_opt].n - POP_ROWS;
-
-		pop_top += d;
-		if (pop_top > max)
-			pop_top = max;
-		if (pop_top < 0)
-			pop_top = 0;
-		pop_draw();
-		return;
-	}
-	pop_choose(pop_top + (e->y - 1) / POP_ROW);
 }
 
 static void select_row(int i);
@@ -541,60 +404,20 @@ static void enc(char *out, int size, const char *s)
 /* the Layout choice, which every printer has */
 static void layout_opt(void)
 {
-	struct opt *o = &opts[0];
+	struct choice *c;
 
-	memset(o, 0, sizeof(*o));
-	strcpy(o->key, "layout");
-	strcpy(o->label, "Layout");
-	o->n = 2;
-	strcpy(o->val[0], "portrait");
-	strcpy(o->name[0], "Portrait");
-	strcpy(o->val[1], "landscape");
-	strcpy(o->name[1], "Landscape");
-	o->cur = landscape;
-	nopt = 1;
-}
-
-/* one "KEY|Label|default|value=Label|..." line into opts[] */
-static void parse_opt(char *p)
-{
-	struct opt *o = &opts[nopt];
-	char *f[3 + MAXV], *eq;
-	int nf = 0, i;
-
-	while (p && nf < 3 + MAXV) {
-		f[nf++] = p;
-		p = strchr(p, '|');
-		if (p)
-			*p++ = '\0';
-	}
-	if (nf < 4 || !f[0][0] || nopt >= MAXOPT)
-		return;
-	memset(o, 0, sizeof(*o));
-	snprintf(o->key, sizeof(o->key), "%s", f[0]);
-	snprintf(o->label, sizeof(o->label), "%s", f[1]);
-	for (i = 3; i < nf && o->n < MAXV; i++) {
-		eq = strchr(f[i], '=');
-		if (!eq || eq == f[i])
-			continue;
-		*eq = '\0';
-		snprintf(o->val[o->n], sizeof(o->val[0]), "%s", f[i]);
-		snprintf(o->name[o->n], sizeof(o->name[0]), "%s", eq + 1);
-		if (!strcmp(o->val[o->n], f[2]))
-			o->def = o->n;
-		o->n++;
-	}
-	if (o->n < 1)
-		return;
-	o->cur = o->def;
-	nopt++;
+	nch = 0;
+	c = choice_add("layout", "Layout");
+	choice_value(c, "portrait", "Portrait");
+	choice_value(c, "landscape", "Landscape");
+	c->cur = landscape;
 }
 
 /* what the chosen printer can do; an older server has no /options.txt */
 static void load_options(const char *printer)
 {
 	static char buf[2048];
-	char req[160], why[64], *p, *e;
+	char req[160], why[64];
 	int fd, n, len;
 
 	layout_opt();
@@ -615,15 +438,7 @@ static void load_options(const char *printer)
 	if (len < 0)
 		return;
 	buf[len] = '\0';
-	for (p = buf; *p; p = e) {
-		e = strchr(p, '\n');
-		if (e)
-			*e++ = '\0';
-		else
-			e = p + strlen(p);
-		p[strcspn(p, "\r")] = '\0';
-		parse_opt(p);
-	}
+	choice_parse_all(buf);
 }
 
 /* is "KEY=VALUE" one the server offers? (text mode's -o) */
@@ -631,11 +446,11 @@ static int known_opt(const char *kv)
 {
 	int i, j, kl = strcspn(kv, "=");
 
-	for (i = 1; i < nopt; i++) {
-		if ((int)strlen(opts[i].key) != kl || strncmp(opts[i].key, kv, kl))
+	for (i = 1; i < nch; i++) {
+		if ((int)strlen(ch[i].key) != kl || strncmp(ch[i].key, kv, kl))
 			continue;
-		for (j = 0; j < opts[i].n; j++)
-			if (!strcmp(opts[i].val[j], kv + kl + 1))
+		for (j = 0; j < ch[i].n; j++)
+			if (!strcmp(ch[i].val[j], kv + kl + 1))
 				return 1;
 	}
 	return 0;
@@ -693,16 +508,16 @@ static int send_file(const char *printer)
 		enc(req, sizeof(req) - 80, pages);
 	}
 	/* only what differs from the printer's own default */
-	for (i = 1; i < nopt; i++) {
-		if (opts[i].cur == opts[i].def)
+	for (i = 1; i < nch; i++) {
+		if (ch[i].cur == ch[i].def)
 			continue;
-		snprintf(kv, sizeof(kv), "%s=%s", opts[i].key, opts[i].val[opts[i].cur]);
+		snprintf(kv, sizeof(kv), "%s=%s", ch[i].key, ch[i].val[ch[i].cur]);
 		strcat(req, "&o=");
 		enc(req, sizeof(req) - 80, kv);
 	}
 	for (i = 0; i < ncmd_opts; i++) {
 		strcat(req, "&o=");
-		enc(req, sizeof(req) - 80, cmd_opts[i]);
+		enc(req, sizeof(req) - 80, cmd_ch[i]);
 	}
 	n = strlen(req);
 	snprintf(req + n, sizeof(req) - n, " HTTP/1.0\r\nHost: %s\r\n"
@@ -779,7 +594,7 @@ static int text_main(int argc, char **argv, char mode)
 		else if (!strcmp(argv[i], "-p") && i + 1 < argc)
 			snprintf(pages, sizeof(pages), "%s", argv[++i]);
 		else if (!strcmp(argv[i], "-o") && i + 1 < argc && ncmd_opts < 16)
-			cmd_opts[ncmd_opts++] = argv[++i];
+			cmd_ch[ncmd_opts++] = argv[++i];
 		else if (argv[i][0] == '-')
 			return usage();
 		else
@@ -800,10 +615,10 @@ static int text_main(int argc, char **argv, char mode)
 	if (mode == 'O' || ncmd_opts)
 		load_options(printer);
 	if (mode == 'O') {
-		for (i = 1; i < nopt; i++) {
-			printf("%s (%s):", opts[i].label, opts[i].key);
-			for (j = 0; j < opts[i].n; j++)
-				printf(" %s%s", opts[i].val[j], j == opts[i].def ? "*" : "");
+		for (i = 1; i < nch; i++) {
+			printf("%s (%s):", ch[i].label, ch[i].key);
+			for (j = 0; j < ch[i].n; j++)
+				printf(" %s%s", ch[i].val[j], j == ch[i].def ? "*" : "");
 			printf("\n");
 		}
 		return 0;
@@ -811,9 +626,9 @@ static int text_main(int argc, char **argv, char mode)
 	if (!file)
 		return usage();
 	for (i = 0; i < ncmd_opts; i++)
-		if (!known_opt(cmd_opts[i])) {
+		if (!known_opt(cmd_ch[i])) {
 			fprintf(stderr, "sxprint: %s isn't a choice of %s (see sxprint -O)\n",
-			        cmd_opts[i], printer);
+			        cmd_ch[i], printer);
 			return 2;
 		}
 	return send_file(printer) < 0;
@@ -837,7 +652,7 @@ static void set_copies(int n)
 static void set_landscape(int on)
 {
 	landscape = on;
-	opts[0].cur = on;
+	ch[0].cur = on;
 	draw_choice(2);
 }
 
@@ -857,7 +672,7 @@ static void new_printer(void)
 	say("Asking the PC what this printer can do...");
 	load_options(prs[sel].name);
 	draw_options();
-	say(nopt > 1 ? "Choose how to print it" : "This printer has no other choices");
+	say(nch > 1 ? "Choose how to print it" : "This printer has no other choices");
 }
 
 /* print, and close the window when the PC took the file */
@@ -909,9 +724,9 @@ static void click(GR_EVENT_BUTTON *e)
 		set_copies(copies + 1);
 		return;
 	}
-	for (k = 2; k < 2 + nopt; k++)
+	for (k = 2; k < 2 + nch; k++)
 		if (in_rect(x, y, box_x(k), item_y(k), BOX_W, BOX_H)) {
-			pop_open(k);
+			choice_popup(win, k - 2, box_x(k), item_y(k), BOX_W, BOX_H, WIN_W, WIN_H);
 			return;
 		}
 	if (in_rect(x, y, WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, BTN_H))
@@ -926,17 +741,6 @@ static void key(int ch)
 {
 	int old = sel;
 
-	if (pop) {
-		switch (ch) {
-		case MWKEY_UP:      pop_move(-1); break;
-		case MWKEY_DOWN:    pop_move(1); break;
-		case MWKEY_ENTER: case '\n': case ' ':
-			pop_choose(pop_sel);
-			break;
-		case MWKEY_ESCAPE:  pop_close(); break;
-		}
-		return;
-	}
 	if (pages_focus) {
 		if (ch == MWKEY_ENTER || ch == '\n')
 			do_print();
@@ -1024,6 +828,14 @@ int main(int argc, char **argv)
 			GrGetNextEventTimeout(&ev, EXPOSE_WAIT);
 		else
 			GrGetNextEvent(&ev);
+		n = choice_event(&ev);
+		if (n >= 0) {		/* a new value from a list */
+			if (n == 0)
+				landscape = ch[0].cur;
+			draw_choice(n + 2);
+		}
+		if (n != -1)
+			continue;
 		switch (ev.type) {
 		case GR_EVENT_TYPE_TIMEOUT:
 			expose_paint(draw_all);
@@ -1031,16 +843,9 @@ int main(int argc, char **argv)
 		case GR_EVENT_TYPE_EXPOSURE:
 			if (ev.exposure.wid == win)
 				expose_add(&ev.exposure);
-			else if (pop && ev.exposure.wid == pop)
-				pop_draw();
 			break;
 		case GR_EVENT_TYPE_BUTTON_DOWN:
-			if (pop && ev.button.wid == pop)
-				pop_click(&ev.button);
-			else if (pop)	/* a click outside closes the list */
-				pop_close();
-			else
-				click(&ev.button);
+			click(&ev.button);
 			break;
 		case GR_EVENT_TYPE_KEY_DOWN:
 			key(ev.keystroke.ch);
