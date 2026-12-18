@@ -31,6 +31,10 @@ FOLDER/backups/deleted/, out of the list; empty that folder by hand.
 Printing (only with --print): the laptop's Print window (sxprint) asks
 GET /printers.txt for this PC's printers (name|1 for the default|) and
 sends a file with PUT /print/<file name>?printer=P&copies=N&layout=landscape,
+plus pages=1-3,5 and o=KEY=VALUE for each choice from GET
+/options.txt?printer=P (KEY|Label|default|value=Label|...: what CUPS or,
+for a printer CUPS only found on the network, the printer itself says it
+can do, asked with IPP Get-Printer-Attributes),
 which is printed here: with `lp` on Linux and macOS (CUPS), with PowerShell
 on Windows (Out-Printer for text, the file's own program for anything
 else). Off by default, so a store server doesn't print for anyone on the
@@ -316,7 +320,212 @@ def job_pending(job):
     return code == 0 and any(ln.split()[:1] == [job] for ln in out.splitlines())
 
 
-def print_file(path, text, printer, copies, landscape):
+# ---------- what a printer can do (IPP) ----------
+
+IPP_WANTED = ('sides-supported', 'sides-default', 'print-color-mode-supported',
+              'print-color-mode-default', 'media-supported', 'media-default',
+              'media-ready', 'media-type-supported', 'media-type-default',
+              'media-source-supported', 'media-source-default',
+              'print-quality-supported', 'print-quality-default')
+
+
+def ipp_attrs(url, uri):
+    """IPP Get-Printer-Attributes over HTTP: {name: [values]}, or None.
+    Only the plain value types are decoded; that is all IPP_WANTED needs."""
+    def attr(tag, name, value):
+        b = name.encode()
+        v = value if isinstance(value, bytes) else value.encode()
+        return bytes([tag]) + len(b).to_bytes(2, 'big') + b + len(v).to_bytes(2, 'big') + v
+    req = b'\x02\x00\x00\x0b\x00\x00\x00\x01\x01'
+    req += attr(0x47, 'attributes-charset', 'utf-8')
+    req += attr(0x48, 'attributes-natural-language', 'en')
+    req += attr(0x45, 'printer-uri', uri)
+    for i, a in enumerate(IPP_WANTED):
+        req += attr(0x44, 'requested-attributes' if i == 0 else '', a)
+    req += b'\x03'
+    try:
+        r = urllib.request.Request(url, data=req, headers={'Content-Type': 'application/ipp'})
+        with urllib.request.urlopen(r, timeout=8) as f:
+            data = f.read()
+    except (OSError, ValueError):
+        return None
+    if len(data) < 9 or int.from_bytes(data[2:4], 'big') >= 0x0100:
+        return None                     # not found, or another error
+    out, i, last = {}, 8, None
+    while i < len(data):
+        tag = data[i]
+        i += 1
+        if tag < 0x10:                  # a group, or the end
+            if tag == 0x03:
+                break
+            continue
+        n = int.from_bytes(data[i:i + 2], 'big')
+        name = data[i + 2:i + 2 + n].decode('utf-8', 'replace')
+        i += 2 + n
+        n = int.from_bytes(data[i:i + 2], 'big')
+        raw = data[i + 2:i + 2 + n]
+        i += 2 + n
+        if name:
+            last = name
+        if tag in (0x21, 0x23) and n == 4:
+            val = int.from_bytes(raw, 'big', signed=True)
+        elif 0x41 <= tag <= 0x49:
+            val = raw.decode('utf-8', 'replace')
+        else:
+            continue                    # booleans, ranges, collections: not needed
+        if last:
+            out.setdefault(last, []).append(val)
+    return out
+
+
+def dnssd_printer(printer):
+    """(url, uri) of a printer on the network whose CUPS name is printer,
+    from avahi-browse. CUPS makes a queue for such a printer only while it
+    prints, so between jobs the printer itself is asked."""
+    if WINDOWS or not shutil.which('avahi-browse'):
+        return None
+    want = re.sub(r'[^A-Za-z0-9]+', '_', printer).strip('_').lower()
+    for svc, scheme in (('_ipp._tcp', 'ipp'), ('_ipps._tcp', 'ipps')):
+        code, out = run(['timeout', '6', 'avahi-browse', '-rpt', svc])
+        for ln in out.splitlines():
+            f = ln.split(';')
+            if len(f) < 10 or f[0] != '=' or f[2] != 'IPv4':
+                continue
+            name = re.sub(r'\\(\d{3})', lambda m: chr(int(m.group(1))), f[3])
+            if re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_').lower() != want:
+                continue
+            rp = 'ipp/print'
+            for t in re.findall(r'"([^"]*)"', f[9]):
+                if t.startswith('rp='):
+                    rp = t[3:]
+            addr, port = f[7], f[8]
+            http = 'https' if scheme == 'ipps' else 'http'
+            return ('%s://%s:%s/%s' % (http, addr, port, rp),
+                    '%s://%s:%s/%s' % (scheme, addr, port, rp))
+    return None
+
+
+def printer_attrs(printer):
+    q = urllib.parse.quote(printer)
+    a = ipp_attrs('http://localhost:631/printers/' + q, 'ipp://localhost/printers/' + q)
+    if a is None:
+        d = dnssd_printer(printer)
+        if d:
+            a = ipp_attrs(*d)
+    return a or {}
+
+
+# what the laptop shows for IPP keywords; anything else is made readable
+NICE = {
+    'one-sided': 'One side', 'two-sided-long-edge': 'Both, long edge',
+    'two-sided-short-edge': 'Both, short edge',
+    'color': 'Colour', 'monochrome': 'Black and white', 'auto': 'Automatic',
+    'bi-level': 'Black only', 'process-monochrome': 'Grey',
+    'stationery': 'Plain', 'stationery-lightweight': 'Thin',
+    'stationery-heavyweight': 'Thick', 'stationery-recycled': 'Recycled',
+    'stationery-letterhead': 'Letterhead', 'cardstock': 'Card',
+    'main': 'Main tray', 'manual': 'Manual feed', 'by-pass-tray': 'Bypass tray',
+    'envelope': 'Envelope', 'labels': 'Labels', 'transparency': 'Transparency',
+}
+MEDIA_NICE = {
+    'na_letter': 'Letter', 'na_legal': 'Legal', 'na_executive': 'Executive',
+    'na_number-10': 'Envelope #10', 'na_monarch': 'Envelope Monarch',
+    'na_index-4x6': 'Card 4x6', 'na_5x7': '5x7', 'na_invoice': 'Statement',
+    'na_foolscap': 'Folio', 'iso_a4': 'A4', 'iso_a5': 'A5', 'iso_a6': 'A6',
+    'iso_a3': 'A3', 'iso_b5': 'B5 (ISO)', 'jis_b5': 'B5 (JIS)', 'iso_dl': 'Envelope DL',
+    'iso_c5': 'Envelope C5', 'iso_c6': 'Envelope C6', 'jpn_hagaki': 'Hagaki',
+}
+QUALITY = {3: 'Draft', 4: 'Normal', 5: 'High'}
+MAX_CHOICES = 16                # the laptop's list holds this many
+
+
+def nice(v):
+    if v in NICE:
+        return NICE[v]
+    m = re.match(r'^tray-(\d+)$', v)
+    if m:
+        return 'Tray ' + m.group(1)
+    return v.replace('-', ' ').capitalize()[:22]
+
+
+def media_nice(v):
+    parts = v.split('_')
+    key = '_'.join(parts[:2])
+    if key in MEDIA_NICE:
+        return MEDIA_NICE[key]
+    return (parts[1] if len(parts) > 2 else v).replace('-', ' ').capitalize()[:22]
+
+
+def print_options(printer):
+    """[(key, label, default, [(value, label)])]: what the Print window
+    offers for this printer. Scaling, pages a sheet and page ranges are
+    done by CUPS's own filters, so every printer has them; the rest is
+    what the printer says it can do."""
+    if WINDOWS:
+        return []
+    a = printer_attrs(printer)
+    opts = [('print-scaling', 'Scale', 'auto', [('auto', 'Automatic'), ('fit', 'Fit to page'),
+             ('fill', 'Fill page'), ('none', 'Actual size')]),
+            ('number-up', 'Per sheet', '1', [(n, n) for n in ('1', '2', '4', '6', '9', '16')])]
+
+    def add(key, label, values, default, name=nice):
+        values = [v for v in dict.fromkeys(values)][:MAX_CHOICES]
+        if len(values) > 1:
+            if default not in values:
+                default = values[0]
+            opts.append((key, label, str(default), [(str(v), name(v)) for v in values]))
+
+    def first(k, fallback=None):
+        return (a.get(k) or [fallback])[0]
+
+    add('print-color-mode', 'Colour', a.get('print-color-mode-supported', []),
+        first('print-color-mode-default'))
+    add('sides', '2-sided', a.get('sides-supported', []), first('sides-default'))
+    media = [m for m in a.get('media-supported', [])
+             if not m.startswith(('custom_', 'om_')) and 'fullbleed' not in m]
+    if len(media) > MAX_CHOICES:        # a long generic list: the common sizes,
+        common = [m for m in media if '_'.join(m.split('_')[:2]) in MEDIA_NICE]
+        ready = [m for m in a.get('media-ready', []) if m in media]
+        media = list(dict.fromkeys([first('media-default', '')] + ready + common))
+        media = [m for m in media if m]
+    add('media', 'Paper', media, first('media-default'), media_nice)
+    add('media-type', 'Type', a.get('media-type-supported', []), first('media-type-default'))
+    src = a.get('media-source-supported', [])
+    if len(src) > MAX_CHOICES:
+        src = [s for s in src if s in NICE or s.startswith('tray-')]
+    add('media-source', 'Tray', src, first('media-source-default'))
+    q = [v for v in a.get('print-quality-supported', []) if v in QUALITY]
+    add('print-quality', 'Quality', q, first('print-quality-default', 4),
+        lambda v: QUALITY[int(v)])
+    return opts
+
+
+_opt_cache = {}
+
+
+def printer_options(printer):
+    """print_options(), kept for a few minutes (asking takes a second)"""
+    t, opts = _opt_cache.get(printer, (0, None))
+    if opts is None or time.time() - t > 300:
+        opts = print_options(printer)
+        _opt_cache[printer] = (time.time(), opts)
+    return opts
+
+
+def lp_options(printer, wanted, pages):
+    """the lp arguments for the laptop's choices, only ones on offer"""
+    args = []
+    offered = {k: [v for v, _ in vals] for k, _, _, vals in printer_options(printer)}
+    for kv in wanted:
+        k, _, v = kv.partition('=')
+        if v in offered.get(k, ()):
+            args += ['-o', '%s=%s' % (k, v)]
+    if pages and re.match(r'^\d+(-\d*)?(,\d+(-\d*)?)*$', pages):
+        args += ['-P', pages]
+    return args
+
+
+def print_file(path, text, printer, copies, landscape, extra=()):
     """print one file; (ok, a short message for the laptop)"""
     if WINDOWS:
         q = printer.replace("'", "''")
@@ -334,7 +543,7 @@ def print_file(path, text, printer, copies, landscape):
     st = queue_stopped(printer)
     if st:
         return False, stopped_reply(printer, *st)
-    cmd = ['lp', '-d', printer, '-n', str(copies)]
+    cmd = ['lp', '-d', printer, '-n', str(copies)] + list(extra)
     if landscape:
         cmd += ['-o', 'landscape']
     code, out = run(cmd + [path])
@@ -437,14 +646,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 got = self.read_body(out, PRINT_MAX)
             with open(path, 'rb') as f:
                 text = is_text(f.read(4096))
-            ok, msg = print_file(path, text, printer, copies, landscape)
+            extra = lp_options(printer, q.get('o', []), q.get('pages', [''])[0])
+            ok, msg = print_file(path, text, printer, copies, landscape, extra)
         except (IOError, ValueError) as e:
             ok, msg = False, 'The file did not arrive whole (%s)' % e
-            got = 0
+            got, extra = 0, []
         finally:
             if not WINDOWS:          # Windows' print program may still read it
                 os.unlink(path)
-        print('print %s (%d bytes) on %s x%d: %s' % (name, got, printer, copies, msg))
+        print('print %s (%d bytes) on %s x%d %s: %s' % (name, got, printer, copies,
+                                                       ' '.join(extra), msg))
         self.send_text(200 if ok else 500, msg + '\n')
 
     def do_PUT(self):
@@ -516,6 +727,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_text(404, 'This server does not print (start it with --print)\n')
             else:
                 self.send_text(200, ''.join('%s|%d|\n' % (n, d) for n, d in printers()))
+            return
+        if self.path.split('?')[0] == '/options.txt':
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            printer = q.get('printer', [''])[0]
+            if not self.printing or printer not in dict(printers()):
+                self.send_text(404, 'No such printer here\n')
+            else:
+                self.send_text(200, ''.join(
+                    '%s|%s|%s|%s\n' % (k, lab, d, '|'.join('%s=%s' % c for c in vals))
+                    for k, lab, d, vals in printer_options(printer)))
             return
         if self.path.split('?')[0] in ('/index.txt', '/'):
             if self.github:
