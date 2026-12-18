@@ -147,11 +147,9 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   The kernel restarts with `reboot=bios,warm`: back into the BIOS like
   DOS's Ctrl+Alt+Del. Every hard reset tried so far (keyboard controller,
   the M6117 watchdog, a triple fault) left the BIOS hanging after
-  "Pri Master" on the next boot. With the BIOS restart the laptop hung
-  about once in 8-10 restarts (Josh, 2026-12-16): better, not fixed.
-  Josh (2026-12-17): a freshly flashed card restarts fine for a while,
-  then hangs on almost every restart, while power off and on always
-  works. `poweroff` ends at "System halted"; the laptop is then switched
+  "Pri Master" on the next boot. Linux's BIOS restart hung too, from
+  about once in 8-10 restarts to almost every time, until
+  `patches/linux/0004` (below) showed it was a triple fault as well. `poweroff` ends at "System halted"; the laptop is then switched
   off by hand.
 - Linux leaves the 8259s at vectors 0x30/0x38 with every line masked
   (`i8259A_shutdown`), timer 0 at 250 Hz and the CF card as libata set it
@@ -186,9 +184,16 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   CR0's 486 cache bits (CD, NW) and, if they read back set, ran
   `wbinvd`, which a 386 doesn't have: an invalid opcode there, with the
   real-mode IDT loaded, is a triple fault, a hardware-style reset.
+  On the Book386 CR0 reads `fffffffb`: the 386's unused CR0 bits read
+  back as 1, so the old code always ran `wbinvd`, and it faults there
+  (`dmesg | grep sx:`). Every Linux restart was really a triple fault.
   `patches/linux/0004` leaves CR0's cache bits alone and runs no
-  `wbinvd`, and prints at boot what the CPU does with both
-  (`dmesg | grep sx:`; QEMU's 486: both work).
+  `wbinvd`: **this fixed the restart hang** (Josh, 2026-12-18: 10 of 10
+  restarts by `restarttest`, and every restart from the desktop). QEMU's
+  486 has both, so QEMU can't show this kind of bug: anything that runs
+  on the laptop must not use 486 instructions, also in real-mode or
+  assembly code the trap emulator doesn't cover (it only handles user
+  programs).
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
   `console=` wins). The BIOS prints nothing to the serial port.
