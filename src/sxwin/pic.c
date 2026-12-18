@@ -578,6 +578,52 @@ void pic_bitmap(struct pic *p, const struct rect *clip, int nclip, int x,
 	}
 }
 
+/*
+ * A picture: w x h colour numbers (0-15), one byte each, row by row.
+ * Eight pixels at a time become one byte in each plane.
+ */
+void pic_area(struct pic *p, const struct rect *clip, int nclip, int x,
+	int y, int w, int h, const unsigned char *pix)
+{
+	int k, r, b, i;
+
+	for (k = 0; k < nclip; k++) {
+		int cx0 = clip[k].x0, cx1 = clip[k].x1;
+		int cy0 = clip[k].y0, cy1 = clip[k].y1;
+		if (cx0 < x) cx0 = x;
+		if (cy0 < y) cy0 = y;
+		if (cx1 > x + w) cx1 = x + w;
+		if (cy1 > y + h) cy1 = y + h;
+		if (cx0 < 0) cx0 = 0;
+		if (cy0 < 0) cy0 = 0;
+		if (cx1 > p->bpr * 8) cx1 = p->bpr * 8;
+		if (cy1 > p->h) cy1 = p->h;
+		if (cx0 >= cx1 || cy0 >= cy1)
+			continue;
+		for (r = cy0; r < cy1; r++) {
+			const unsigned char *src = pix + (long)(r - y) * w - x;
+			int off = r * p->bpr;
+			for (b = cx0 >> 3; b <= (cx1 - 1) >> 3; b++) {
+				int lo = b * 8 > cx0 ? b * 8 : cx0;
+				int hi = b * 8 + 8 < cx1 ? b * 8 + 8 : cx1;
+				u8 m = 0, v0 = 0, v1 = 0, v2 = 0, v3 = 0;
+				for (i = lo; i < hi; i++) {
+					u8 bit = 0x80 >> (i & 7), c = src[i];
+					m |= bit;
+					if (c & 1) v0 |= bit;
+					if (c & 2) v1 |= bit;
+					if (c & 4) v2 |= bit;
+					if (c & 8) v3 |= bit;
+				}
+				p->pl[0][off + b] = (p->pl[0][off + b] & ~m) | v0;
+				p->pl[1][off + b] = (p->pl[1][off + b] & ~m) | v1;
+				p->pl[2][off + b] = (p->pl[2][off + b] & ~m) | v2;
+				p->pl[3][off + b] = (p->pl[3][off + b] & ~m) | v3;
+			}
+		}
+	}
+}
+
 void pic_ellipse(struct pic *p, const struct rect *clip, int nclip, int cx,
 	int cy, int rx, int ry, int col, int mode, int fill)
 {

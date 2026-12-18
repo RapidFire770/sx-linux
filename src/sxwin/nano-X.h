@@ -111,6 +111,9 @@ typedef struct {
 #define WHITE		MWRGB(255, 255, 255)
 #endif
 
+/* GrArea's pixels: one byte each, the 16 colour numbers (common.h) */
+#define MWPF_PALETTE		1
+
 /* GrCopyArea's op: only a plain copy */
 #define MWROP_COPY		0
 
@@ -639,6 +642,9 @@ void		GrText(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
 			const void *str, GR_COUNT count, GR_TEXTFLAGS flags);
 void		GrBitmap(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
 			GR_SIZE width, GR_SIZE height, GR_BITMAP *imagebits);
+void		GrArea(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
+			GR_SIZE width, GR_SIZE height, void *pixels,
+			int pixtype);
 void		GrCopyArea(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
 			GR_SIZE width, GR_SIZE height, GR_DRAW_ID srcid,
 			GR_COORD srcx, GR_COORD srcy, int op);

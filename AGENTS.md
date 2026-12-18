@@ -43,6 +43,8 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/nxterm/` | The Terminal: SX-ELKS's (Microwindows' `nxterm` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0016, 0019, 0022), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX`. The name stays `nxterm` because sxdesk starts it by that name. |
 | `src/nxedit/` | The Text Editor: SX-ELKS's (Microwindows' `nxedit` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0018, 0024, 0025), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX` (16,000 lines, 64 cached lines, Print only when `sxprint` is there). It keeps edited lines in a swap file `/tmp/NX<pid>.SWP`, so `/tmp` (2 MB) limits the size of a file it can open. |
 | `src/nxcalc/`, `src/nxmine/`, `src/nxtetris/` | Calculator, Minesweeper (Landmine) and Tetris: SX-ELKS's (Microwindows' demos at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0008 and, for the Calculator, 0023), built against `libnano-X.a` like the Terminal; SX-Linux changes under `#if SXLINUX` (no `GrReqShmCmds`; Tetris gets the seven colours it uses from `nxcolors.h` and loses the handheld keys `MWKEY_CANCEL`/`MWKEY_APP1`). Tetris starts stopped: New Game (N) starts it. sxdesk already lists them. |
+| `src/sxview/` | The Image Viewer (`sxview [FILE]`): JPEG through ChaN's TJpgDec R0.03 (`tjpgd.c`, settings in `tjpgdcnf.h`; a copy from Bodmer/TJpg_Decoder with its byte-swap change taken out), which decodes 8x8 blocks into a callback and can scale by 1/2, 1/4 or 1/8 as it goes, without the whole picture in memory. A JPEG opens at the smallest reduction with at least 1/1.25 of a pixel per screen pixel at the fit zoom (`want_sc`), and is read again with more detail when a zoom or a bigger window asks for it (`more_detail`), never past what fits `BASE_MAX` (3 MB). Huffman decoding is most of a 1/8 read and can't be skipped (baseline JPEG): about 20-30 s for a 12 MP photo or a 300 dpi letter scan at 386SX speed (QEMU `-icount shift=7`), 35-45 s for the re-read. During a read `jpg_out` puts "N%  Esc stops" on the tool bar every 0.5 s and reads events (Esc stops, a resize waits in `pending_size`). Our changes to `tjpgd.c` (marked `SX-Linux`): grey JPEGs skip the colour sums and fill their empty colour blocks once; 1/8 skips storing the AC coefficients; 1/2 and 1/4 come straight from the coefficients (`block_idct4`: the mean of 2x2 squares is a 4-point IDCT of the coefficients folded at u and 8-u; `block_idct2`: for 4x4 squares only DC and odd coefficients count) instead of a full IDCT averaged afterwards, which cut a re-read 2-5 times; a subsampled colour block keeps twice the detail. 1/2 and 1/4 differ from upstream's output only where upstream clipped pixels before averaging (check a change by decoding with both versions and comparing). `sxview -T FILE [ZOOM%]` prints the read times without a window; run it under callgrind on an `-m32 -march=i386` build, or in QEMU with `-icount shift=7`. The other formats: PNG, BMP, GIF, PNM and progressive JPEG through `stb_image.h` (public domain), whole (up to `RAW_MAX`, 6 MB), then box-shrunk. Halved copies under the base (mipmaps) give the zoomed-out views. Grey pixels are ordered-dithered between the four greys (near-white snaps to white, or scanned paper looks speckled), colour ones to the nearest of the 16 after a Bayer offset; the dither is anchored to the picture, so a pan copies the screen (`GrCopyArea`) and draws only the new edges. Its own Open list (pictures and folders). Print runs `sxprint FILE`. Files opens pictures with it and sxdesk's Image Viewer entry starts it. |
+| `src/sxsound/` | `sxsound` (SX-ELKS's): finds the FM chip, plays a chord or a desktop sound, `sxsound off` keys every note off (`rcK` runs it). |
 | `src/sxmusic/` | The Music Player (`sxmusic`), SX-ELKS's, a Store package (`music`) only: its `install` puts `app.txt`, `bin/` and `lib/` (the songs from `mksongs.py`, kept in git, and `icon32.txt`/`icon16.txt`) in `$(PKGDIR)/music`, not on the card. Plays through `sxopl.h` (`ioperm`, so as root). Song names up to 63 characters on SX-Linux (`/data` has long names). Files plays a `.mid` with `/data/bin/sxmusic`. |
 | `src/sxpkg/` | `sxpkg`, the package installer (from SX-ELKS): Store packages go to `/data/bin`, `/data/lib/<id>`, `/data/apps/<id>.app` (8.3 lower-case names, as on SX-ELKS); a `system=yes` package is the System Update, whose `sys/<path>` files replace `/<path>` (written beside, then renamed; names keep their case on SX-Linux) and whose `sys/boot/LINUX.NEW` becomes `/boot/LINUX` last, after the old kernel is copied to `/boot/LINUX.OLD` (FAT has no links; `boot: old` starts it). Files the same as the card's (the kernel against `/boot/LINUX`) are compared first and left alone (`same_body`), so only changed files are written. Version in `/etc/sxsys.ver`. Plain files only, so new BusyBox links need a written card. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
@@ -133,8 +135,8 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   `/tmp/messages`, so the card isn't written), `telnetd -l /bin/login`,
   FTP through `tcpsvd`, `dropbear -R -B`.
 - Root logs in on tty1 with no password (Josh's choice, as on SX-ELKS);
-  tty2 is a spare shell (Ctrl+Alt+F2, only while the desktop is not
-  running: sxwin holds the keyboard and has no console switching yet).
+  tty2 is a spare shell (Ctrl+Alt+F2, from the desktop too: sxwin
+  switches consoles itself, see "The display server").
 - The desktop: `rcS` writes `/tmp/.autodesk` unless the kernel line has
   `desktop=off` (`boot: text`); the first login shell on tty1 removes it
   and runs `desktop` (`sxwin -p sxdesk`). Leaving the desktop ends that
@@ -148,7 +150,9 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   zone changes; SX-ELKS moved UTC instead, to keep the clock face.
 - `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
   `poweroff` ends at "System halted"; the laptop is then switched off by
-  hand.
+  hand. `rcK` runs `sxsound off` (`src/sxsound`, SX-ELKS's) after the
+  TERM: the FM chip holds a note until it is keyed off, even through a
+  restart.
 - The kernel restarts with `reboot=bios,warm`: a soft jump back into the
   BIOS, like DOS's Ctrl+Alt+Del. Every hard reset (keyboard controller,
   the M6117 watchdog, a triple fault) can leave this AMIBIOS hanging
@@ -187,6 +191,21 @@ SX-ELKS programs port with small changes; the server underneath is new.
 - Start it with `sxwin -p PROGRAM ARGS`: it runs the program and ends
   when that program ends. Ctrl+Alt+Backspace stops it; Alt+F4 closes the
   active window.
+- Consoles (`input.c`): sxwin's console is in `VT_PROCESS` mode, so
+  Ctrl+Alt+F1..F6 (`VT_ACTIVATE`; the keyboard is raw, so the kernel
+  doesn't see them) make the kernel ask first (SIGUSR1) and say when
+  it is back (SIGUSR2). The handlers only write to a pipe the main loop
+  polls. Going: `screen_suspend` closes `/dev/fb0` (vga16fb puts the
+  text mode back), then `VT_RELDISP 1`; while away nothing is drawn and
+  the mouse is ignored, but programs draw into their pictures as ever.
+  Back: `VT_ACKACQ`, `screen_resume` reopens it and paints everything.
+  `/dev/fb0` must be opened `O_CLOEXEC`: vga16fb restores text mode
+  only when its last user closes it, and the programs sxwin started
+  held it open, so the other console stayed in graphics (its text
+  memory reads `0xFF`, the screen is black).
+- `GrArea(..., MWPF_PALETTE)`: one byte a pixel, the 16 colour numbers
+  of `sx_palette` in `common.h` (`SX_AREA`, `pic_area`), sent in bands
+  of about 16 KB. The Image Viewer draws with it.
 - Every top-level window (a child of the root) and the root have a
   *picture*: four planes in the screen's byte alignment (`struct pic`).
   Drawing goes into the picture (children through clip lists), and only

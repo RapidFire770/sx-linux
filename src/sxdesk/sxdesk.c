@@ -552,7 +552,11 @@ static int installed(char act, const char *arg)
 	case A_OPEN_ICON:
 		return act == A_OPEN_ICON || prog_there("sxfiles");
 	case A_IMAGE:
+#ifdef SXLINUX
+		return prog_there("sxview");
+#else
 		return prog_there("nxselect") && prog_there("nxjpeg");
+#endif
 	case A_SETTINGS:
 		return prog_there("sxset");
 	case A_HELP:
@@ -570,9 +574,13 @@ static int installed(char act, const char *arg)
 
 static void open_image_viewer(void)
 {
+#ifdef SXLINUX
+	run("sxview", NULL);	/* it has its own Open list */
+#else
 	/* pick a file with nxselect ("[]" = cancelled), show it with nxjpeg */
 	run_sh("f=`" BINDIR "nxselect`; case \"$f\" in ''|'[]') ;; "
 	       "*) exec " BINDIR "nxjpeg \"$f\" ;; esac");
+#endif
 }
 
 

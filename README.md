@@ -133,6 +133,28 @@ moved over to SX-Linux's own display server, `sxwin`:
   scanners and their choices, `sxscan -t [-o res=150 ...]` scans
   without the window.
 
+- Image Viewer (Start > Graphics > Image Viewer, the desktop icon, or
+  double-click a picture in Files): shows JPEG, PNG, BMP, GIF and
+  PGM/PPM pictures, such as your scans. Open lists the pictures and
+  folders (it starts in `/data/scans` or the picture's own folder);
+  double-click one, or choose it and press Enter. Zoom in, Zoom out,
+  Fit (the whole picture in the window) and 100% are on the tool bar,
+  and on the keys +, -, F and 1. The mouse wheel zooms where the
+  pointer is, a double-click zooms in there and the right button zooms
+  out. Drag the picture, or use the arrows, Page Up/Down, Home and End,
+  to move around in it. Maximize the window for a bigger view. Print
+  sends the picture to the Print window, so the PC's printer prints it
+  at its own resolution. The screen shows 16 colours, so pictures are
+  dithered. A JPEG first opens with just enough detail for the window,
+  which takes about 20 to 30 seconds for a 12 megapixel photo or a
+  letter page scanned at 300 dpi. When you zoom in further, it reads
+  the picture again with more detail (about 35 to 45 seconds) and shows
+  how far it is on the tool bar; Esc stops it and keeps the view you
+  have. Memory allows up to a quarter of a 4000 x 3000 photo and half
+  of a 300 dpi letter scan, so beyond that 100% shows the pixels
+  larger, not more detail. JPEGs saved as "progressive" are only shown
+  up to about 1400 x 1400, and other kinds of picture can't show their
+  progress.
 - Calculator (Start > Accessories > Calculator, or the desktop icon):
   click the buttons or type: digits, `.`, `+ - * /` (also on the
   keypad), Enter or `=` for the result, Backspace to rub out a digit,
@@ -161,12 +183,10 @@ moved over to SX-Linux's own display server, `sxwin`:
 A desktop that was set up before a program came keeps its icons: add the
 new one with right-click on the desktop > Add Icon.
 
-The other programs (Clock, World Map, the Image Viewer) come over from
-SX-ELKS next; each gets its Start menu entry and desktop icon when it
-arrives.
-
-While the desktop runs, Ctrl+Alt+F2 does not reach the spare shell; use
-ssh or telnet from a PC, or leave the desktop first.
+Ctrl+Alt+F2 gives a spare shell while the desktop runs (press Enter to
+start it), and Ctrl+Alt+F1 goes back to the desktop, which comes back
+as you left it. Shut Down turns off any note the sound chip still
+plays (`sxsound off`), so no tone rings on through a restart.
 
 ## Putting it on a card
 

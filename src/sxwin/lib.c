@@ -1074,6 +1074,35 @@ void GrBitmap(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
 	}
 }
 
+/*
+ * A picture in the 16 colours: MWPF_PALETTE only, one byte a pixel, the
+ * colour numbers of sx_palette in common.h. Sent in bands of rows, so a
+ * big picture doesn't hold up the server's other programs.
+ */
+void GrArea(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
+	GR_SIZE width, GR_SIZE height, void *pixels, int pixtype)
+{
+	const unsigned char *pix = pixels;
+	int band, r;
+
+	if (width <= 0 || height <= 0 || pixtype != MWPF_PALETTE)
+		return;
+	band = 16384 / width;
+	if (band < 1)
+		band = 1;
+	for (r = 0; r < height; r += band) {
+		int n = height - r < band ? height - r : band;
+		struct sx_draw *d = draw(SX_AREA, id, gc, (size_t)width * n);
+		if (!d)
+			return;
+		d->a[0] = x;
+		d->a[1] = y + r;
+		d->a[2] = width;
+		d->a[3] = n;
+		memcpy(d + 1, pix + (size_t)r * width, (size_t)width * n);
+	}
+}
+
 void GrCopyArea(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
 	GR_SIZE width, GR_SIZE height, GR_DRAW_ID srcid, GR_COORD srcx,
 	GR_COORD srcy, int op)
