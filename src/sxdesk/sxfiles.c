@@ -1763,6 +1763,7 @@ enum {
 	C_PROPS, C_MKDIR, C_NEWFILE, C_REFRESH, C_TERM, C_COPYOTHER, C_MOVEOTHER,
 	C_NEWTAB, C_CLOSETAB, C_TWO, C_GOTO, C_INSTALL, C_CLOSE,
 	C_TRASH, C_RESTORE, C_PURGE, C_EMPTY, C_HOME, C_SETHOME, C_USB, C_EJECT,
+	C_FORMAT,
 	C_SELALL, C_MKTAR, C_EXTRACT, C_SEP
 };
 
@@ -2501,12 +2502,22 @@ static void command(int c)
 			message("USB Stick", msg);
 		else
 			go(act, USB_DIR);
+#if SXLINUX
+		if (!msg && usb_readonly)
+			message("USB Stick", "A newer Linux made this stick: it can be read, not changed.");
+#endif
 		break;
 	case C_EJECT:
 		leave_usb();
 		msg = usb_eject();
 		message("USB Stick", msg ? msg : "You can take the USB stick out now.");
 		break;
+#if SXLINUX
+	case C_FORMAT:			/* sxformat ejects it, if Files lets go */
+		leave_usb();
+		run("sxformat", NULL);
+		break;
+#endif
 	case C_RESTORE:
 		if (in_trash(act))
 			restore(act);
@@ -2800,6 +2811,9 @@ static const struct mitem view_menu[] = {
 	{ "Trash",          NULL,     C_TRASH },
 	{ "USB Stick",      NULL,     C_USB },
 	{ "Eject USB Stick", NULL,    C_EJECT },
+#if SXLINUX
+	{ "Format USB Stick...", NULL, C_FORMAT },
+#endif
 	{ NULL,             NULL,     C_SEP },
 	{ "Open Terminal Here", NULL, C_TERM },
 };
@@ -2879,6 +2893,8 @@ static int item_on(const struct mitem *it)
 		return have && have_prog("nxedit");
 	case C_USB:			/* only with the USB chip */
 		return usb_present();
+	case C_FORMAT:
+		return usb_present() && have_prog("sxformat");
 	case C_RENAME: case C_PROPS:
 		return have;
 #else
