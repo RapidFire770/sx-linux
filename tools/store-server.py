@@ -734,7 +734,7 @@ def scan_options(caps):
     maxw = max(c['maxw'] for c in srcs.values())
     maxh = max(c['maxh'] for c in srcs.values())
     sizes = [(k, n) for k, n, w, h in SCAN_SIZES if not w or (w <= maxw + 30 and h <= maxh + 30)]
-    opts.append(('size', 'Size', 'letter' if ('letter', 'Letter') in sizes else 'glass', sizes))
+    opts.append(('size', 'Glass size', 'letter' if ('letter', 'Letter') in sizes else 'glass', sizes))
     opts.append(('format', 'Save as', 'pdf', [('pdf', 'PDF'), ('jpeg', 'JPEG')]))
     return opts
 
@@ -836,27 +836,30 @@ def escl_scan(base, caps, o):
             raise ScanError('Put the pages in the document feeder')
     except (OSError, ET.ParseError):
         pass                            # some scanners have no status page
-    # The elements in the order of the eSCL schema, as sane-airscan sends
-    # them: a Brother took a feeder scan with them in another order as a
-    # scan from the glass. DocumentFormatExt only to a scanner that names
-    # it, and Duplex (true or false) only with the feeder.
+    # The glass gets the page size as a scan region. The feeder gets only
+    # the source, colour, format, resolution and Duplex: Josh's Brother
+    # DCP-L2640DW scanned the glass when a feeder request also had a
+    # scan region and DocumentFormatExt (as sane-airscan sends it), and
+    # pulled the page in with this short one. A feeder scans the whole
+    # page anyway. Elements in the eSCL schema's order.
     feeder = src != 'Platen'
-    settings = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+    region = ('<pwg:ScanRegions><pwg:ScanRegion>'
+              '<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>'
+              '<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>'
+              '<pwg:Width>%d</pwg:Width><pwg:Height>%d</pwg:Height>'
+              '</pwg:ScanRegion></pwg:ScanRegions>' % (w, h))
+    ext = '<scan:DocumentFormatExt>%s</scan:DocumentFormatExt>' % fmt
+    settings = ('<?xml version="1.0" encoding="UTF-8"?>'
                 '<scan:ScanSettings xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" '
                 'xmlns:scan="http://schemas.hp.com/imaging/escl/2011/05/03">'
-                '<pwg:Version>2.0</pwg:Version>'
-                '<pwg:ScanRegions><pwg:ScanRegion>'
-                '<pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>'
-                '<pwg:XOffset>0</pwg:XOffset><pwg:YOffset>0</pwg:YOffset>'
-                '<pwg:Width>%d</pwg:Width><pwg:Height>%d</pwg:Height>'
-                '</pwg:ScanRegion></pwg:ScanRegions>'
+                '<pwg:Version>2.0</pwg:Version>%s'
                 '<pwg:InputSource>%s</pwg:InputSource>'
                 '<scan:ColorMode>%s</scan:ColorMode>'
                 '<pwg:DocumentFormat>%s</pwg:DocumentFormat>%s'
                 '<scan:XResolution>%s</scan:XResolution><scan:YResolution>%s</scan:YResolution>'
                 '%s</scan:ScanSettings>' % (
-                    w, h, 'Feeder' if feeder else 'Platen', o['colour'], fmt,
-                    '<scan:DocumentFormatExt>%s</scan:DocumentFormatExt>' % fmt if c.get('ext') else '',
+                    '' if feeder else region, 'Feeder' if feeder else 'Platen',
+                    o['colour'], fmt, ext if c.get('ext') and not feeder else '',
                     o['res'], o['res'],
                     '<scan:Duplex>%s</scan:Duplex>' % ('true' if src == 'Duplex' else 'false')
                     if feeder else ''))
