@@ -126,6 +126,8 @@ void pic_text(struct pic *p, const struct rect *clip, int nclip,
 void pic_bitmap(struct pic *p, const struct rect *clip, int nclip,
 	int x, int y, int w, int h, const GR_BITMAP *bits, int fg, int bg,
 	int usebg, int mode);
+void pic_area(struct pic *p, const struct rect *clip, int nclip,
+	int x, int y, int w, int h, const unsigned char *pix);
 void pic_ellipse(struct pic *p, const struct rect *clip, int nclip,
 	int cx, int cy, int rx, int ry, int col, int mode, int fill);
 void pic_poly(struct pic *p, const struct rect *clip, int nclip,
@@ -138,6 +140,9 @@ int pic_get(struct pic *p, int x, int y);
 extern int headless;
 int screen_open(void);
 void screen_close(void);
+void screen_suspend(void);
+void screen_resume(void);
+int screen_suspended(void);
 void damage(int x0, int y0, int x1, int y1);
 void screen_update(void);
 int screen_pending(void);
