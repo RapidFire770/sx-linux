@@ -33,6 +33,10 @@ moved over to SX-Linux's own display server, `sxwin`:
 
 - Wallpaper, a taskbar with a button for each window, free memory and the
   clock (click it for a calendar).
+- Desktop icons: double-click one to open it, drag it to move it.
+  Drag a box over several to select them (Ctrl+click adds or takes away
+  one), then drag them together or press Delete to take them off the
+  desktop. Right-click the desktop > Add Icon brings an icon back.
 - The Start menu (Start button, or Ctrl+Esc; arrows and Enter work),
   Help, Run... and Shut Down (shut down, restart, or leave the desktop for
   the `#` prompt). Right-click a program in it to open it or add it to

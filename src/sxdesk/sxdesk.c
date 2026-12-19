@@ -284,6 +284,7 @@ static const struct dicon known_icons[NKNOWN] = {
 struct dslot {
 	struct dicon d;
 	signed char col, row;	/* its place on the desktop grid */
+	char sel;		/* selected (several can be) */
 };
 static struct dslot icons[MAXICONS];
 static int nicons;
@@ -292,9 +293,11 @@ static const char help_text[] =
 	SYSNAME " desktop\n"
 	"\n"
 	"Double-click a desktop icon to open it.\n"
-	"Drag icons to move them. Right-click the\n"
-	"desktop to add one, an icon to remove it,\n"
-	"or a program in the Start menu to add it.\n"
+	"Drag icons to move them; drag a box over\n"
+	"several to select them, Delete removes.\n"
+	"Right-click the desktop to add one, an\n"
+	"icon to remove it, or a program in the\n"
+	"Start menu to add it.\n"
 	"Files shows your folders; right-click a\n"
 	"file for Copy, Delete, Rename and more.\n"
 	"The Start menu lists programs by kind.\n"
@@ -351,7 +354,8 @@ static int hover_pending;		/* a submenu open/close is waiting */
 static int hover_item;			/* item to open, or -1 to close */
 static unsigned long hover_due;
 
-static int desk_sel = -1;		/* selected desktop icon */
+static int desk_sel = -1;		/* desktop icon with the keyboard focus;
+					 * icons[].sel says which are selected */
 static int menu_icon = -1;		/* icon a right-click menu is for */
 static int menu_task = -1;		/* taskbar button it is for */
 static int last_click_icon = -1;
@@ -1409,7 +1413,7 @@ static void draw_desk_icon(int i)
 	draw_art(desk, x + (CELL_W - 32) / 2, y + ICON_TOP, 32, art);
 	tw = text_width(s);
 	tx = x + (CELL_W - tw) / 2;
-	if (i == desk_sel) {
+	if (icons[i].sel) {
 		fill(desk, hl_col, tx - 2, y + ICON_TOP + 35, tw + 4, 14);
 		/* dotted focus outline would go here; keep it simple */
 	}
@@ -1441,15 +1445,26 @@ static int desk_hit(int px, int py)
 	return -1;
 }
 
+/* select icon i alone (-1: none) */
 static void desk_select(int i)
 {
-	int old = desk_sel;
+	int k;
 
 	desk_sel = i;
-	if (old >= 0 && old != i && old < nicons)
-		draw_desk_icon(old);
-	if (i >= 0)
-		draw_desk_icon(i);
+	for (k = 0; k < nicons; k++)
+		if (icons[k].sel != (k == i)) {
+			icons[k].sel = k == i;
+			draw_desk_icon(k);
+		}
+}
+
+static int nselected(void)
+{
+	int k, n = 0;
+
+	for (k = 0; k < nicons; k++)
+		n += icons[k].sel;
+	return n;
 }
 
 /* ---------- the user's desktop icons ---------- */
@@ -1550,6 +1565,7 @@ static int add_icon(const char *name, int col, int row)
 		return -1;
 	ds->col = col;
 	ds->row = row;
+	ds->sel = 0;
 	return nicons++;
 }
 
@@ -1661,9 +1677,28 @@ static void clear_cell(int col, int row)
 
 static int menu_col, menu_row;		/* where the desktop was right-clicked */
 
+/* take the selected icons off the desktop (the programs stay; Add Icon
+ * brings an icon back) */
+static void remove_selected(void)
+{
+	int i, k = 0;
+
+	for (i = 0; i < nicons; i++) {
+		if (icons[i].sel)
+			clear_cell(icons[i].col, icons[i].row);
+		else
+			icons[k++] = icons[i];
+	}
+	if (k == nicons)
+		return;
+	nicons = k;
+	desk_sel = -1;
+	save_icons();
+}
+
 static void icon_command(char act, const char *arg)
 {
-	int i, col, row;
+	int i;
 
 	switch (act) {
 	case A_ADD_ICON:
@@ -1678,17 +1713,13 @@ static void icon_command(char act, const char *arg)
 				desk_select(i);
 		break;
 	case A_REMOVE_ICON:
+		/* the icon right-clicked, and the others selected with it */
 		if (menu_icon < 0 || menu_icon >= nicons)
 			return;
-		col = icons[menu_icon].col;
-		row = icons[menu_icon].row;
-		for (i = menu_icon; i < nicons - 1; i++)
-			icons[i] = icons[i + 1];
-		nicons--;
-		desk_sel = -1;
+		if (!icons[menu_icon].sel)
+			desk_select(menu_icon);
 		menu_icon = -1;
-		save_icons();
-		clear_cell(col, row);
+		remove_selected();
 		break;
 	case A_LINE_UP:		/* close the gaps, in keyboard order */
 		sort_icons();
@@ -1703,22 +1734,38 @@ static void icon_command(char act, const char *arg)
 }
 
 /*
- * Dragging an icon: an outline (drawn with XOR, so drawing it again takes
- * it away) shows the place it will go; let go to put it there. An icon
- * that is there already swaps places with it.
+ * Dragging icons: an outline (drawn with XOR, so drawing it again takes
+ * it away) shows the place each selected icon will go; let go to put them
+ * there. They keep their places relative to each other. An icon already
+ * at one of those places moves to a place they left (one icon dragged
+ * onto another swaps the two), or else to the first free place.
+ *
+ * A drag that starts beside the icons draws a box (XOR too): the icons it
+ * touches are selected, as on Windows 95. Ctrl+click adds an icon to the
+ * selection or takes it out.
  */
 static int drag_icon = -1;		/* icon the left button went down on */
 static int dragging;			/* moved far enough to be a drag */
+static int drag_alone;			/* a click without a drag selects
+					 * drag_icon alone */
 static int drag_x0, drag_y0;
-static int drag_col, drag_row;		/* where the outline is */
+static int drag_dc, drag_dr, drag_shown;	/* where the outlines are */
+static int band, band_shown;		/* the selection box */
+static int band_x0, band_y0, band_x1, band_y1;
 static GR_GC_ID gcx;
 
-static void drag_outline(void)
+static void drag_outlines(void)
 {
-	int x = 4 + drag_col * CELL_W, y = 4 + drag_row * CELL_H;
+	int i, x, y;
 
-	GrRect(desk, gcx, x + (CELL_W - 36) / 2, y + ICON_TOP - 2, 36, 36);
-	GrRect(desk, gcx, x + 1, y + ICON_TOP + 34, CELL_W - 2, 16);
+	for (i = 0; i < nicons; i++) {
+		if (!icons[i].sel)
+			continue;
+		x = 4 + (icons[i].col + drag_dc) * CELL_W;
+		y = 4 + (icons[i].row + drag_dr) * CELL_H;
+		GrRect(desk, gcx, x + (CELL_W - 36) / 2, y + ICON_TOP - 2, 36, 36);
+		GrRect(desk, gcx, x + 1, y + ICON_TOP + 34, CELL_W - 2, 16);
+	}
 }
 
 static void drag_events(int on)
@@ -1728,69 +1775,185 @@ static void drag_events(int on)
 		GR_EVENT_MASK_CLOSE_REQ | (on ? GR_EVENT_MASK_MOUSE_MOTION : 0));
 }
 
+static void band_rect(void)
+{
+	int x0 = band_x0 < band_x1 ? band_x0 : band_x1;
+	int y0 = band_y0 < band_y1 ? band_y0 : band_y1;
+	int w = abs(band_x1 - band_x0) + 1, h = abs(band_y1 - band_y0) + 1;
+
+	GrRect(desk, gcx, x0, y0, w, h);
+}
+
+/* the box went to px, py: select the icons it touches */
+static void band_motion(int px, int py)
+{
+	int i, x, y, x0, y0, x1, y1, on;
+
+	if (px < 0)
+		px = 0;
+	if (py < 0)
+		py = 0;
+	if (px >= scr_w)
+		px = scr_w - 1;
+	if (py >= scr_h - BAR_H)
+		py = scr_h - BAR_H - 1;
+	if (band_shown && px == band_x1 && py == band_y1)
+		return;
+	if (band_shown)
+		band_rect();		/* take the old one away */
+	band_x1 = px;
+	band_y1 = py;
+	x0 = band_x0 < px ? band_x0 : px;
+	x1 = band_x0 < px ? px : band_x0;
+	y0 = band_y0 < py ? band_y0 : py;
+	y1 = band_y0 < py ? py : band_y0;
+	for (i = 0; i < nicons; i++) {
+		icon_cell(i, &x, &y);
+		/* the picture or the name */
+		on = (x0 < x + (CELL_W + 36) / 2 && x1 >= x + (CELL_W - 36) / 2 &&
+		      y0 < y + ICON_TOP + 34 && y1 >= y + ICON_TOP - 2) ||
+		     (x0 < x + CELL_W && x1 >= x &&
+		      y0 < y + ICON_TOP + 50 && y1 >= y + ICON_TOP + 34);
+		if (icons[i].sel != on) {
+			icons[i].sel = on;
+			draw_desk_icon(i);
+			if (on)
+				desk_sel = i;
+		}
+	}
+	band_rect();
+	band_shown = 1;
+}
+
 static void drag_motion(int px, int py)
 {
-	int col, row, x, y;
+	int i, col, row, x, y, dc, dr;
 
+	if (band) {
+		band_motion(px, py);
+		return;
+	}
 	if (drag_icon < 0)
 		return;
 	if (!dragging) {
 		if (abs(px - drag_x0) < 5 && abs(py - drag_y0) < 5)
 			return;
 		dragging = 1;
+		drag_alone = 0;
 		last_click_icon = -1;	/* not a double-click any more */
-		drag_col = -1;
+		drag_shown = 0;
 	}
 	icon_cell(drag_icon, &x, &y);
 	x += px - drag_x0;
 	y += py - drag_y0;
-	col = (x - 4 + CELL_W / 2) / CELL_W;
-	row = (y - 4 + CELL_H / 2) / CELL_H;
-	if (x < 4)
-		col = 0;
-	if (y < 4)
-		row = 0;
-	if (col >= grid_cols())
-		col = grid_cols() - 1;
-	if (row >= grid_rows())
-		row = grid_rows() - 1;
-	if (col == drag_col && row == drag_row)
+	col = x < 4 ? 0 : (x - 4 + CELL_W / 2) / CELL_W;
+	row = y < 4 ? 0 : (y - 4 + CELL_H / 2) / CELL_H;
+	dc = col - icons[drag_icon].col;
+	dr = row - icons[drag_icon].row;
+	/* every selected icon stays on the grid */
+	for (i = 0; i < nicons; i++) {
+		if (!icons[i].sel)
+			continue;
+		if (icons[i].col + dc < 0)
+			dc = -icons[i].col;
+		if (icons[i].col + dc >= grid_cols())
+			dc = grid_cols() - 1 - icons[i].col;
+		if (icons[i].row + dr < 0)
+			dr = -icons[i].row;
+		if (icons[i].row + dr >= grid_rows())
+			dr = grid_rows() - 1 - icons[i].row;
+	}
+	if (drag_shown && dc == drag_dc && dr == drag_dr)
 		return;
-	if (drag_col >= 0)
-		drag_outline();		/* take the old one away */
-	drag_col = col;
-	drag_row = row;
-	drag_outline();
+	if (drag_shown)
+		drag_outlines();	/* take the old ones away */
+	drag_dc = dc;
+	drag_dr = dr;
+	drag_outlines();
+	drag_shown = 1;
 }
 
 static void drag_end(void)
 {
-	int i = drag_icon, k, oc, orow;
+	int i, k, n = 0;
+	signed char oc[MAXICONS], orow[MAXICONS];
+	char moved[MAXICONS];
 
+	if (band) {
+		band = 0;
+		drag_events(0);
+		if (band_shown)
+			band_rect();
+		band_shown = 0;
+		return;
+	}
+	i = drag_icon;
 	drag_icon = -1;
 	drag_events(0);
-	if (!dragging || i < 0)
+	if (i < 0)
 		return;
-	dragging = 0;
-	if (drag_col < 0)
+	if (!dragging) {
+		/* a plain click on one of several selected icons */
+		if (drag_alone)
+			desk_select(i);
 		return;
-	drag_outline();
-	oc = icons[i].col;
-	orow = icons[i].row;
-	if (drag_col == oc && drag_row == orow)
-		return;
-	k = icon_at(drag_col, drag_row);
-	if (k >= 0) {
-		icons[k].col = oc;
-		icons[k].row = orow;
 	}
-	icons[i].col = drag_col;
-	icons[i].row = drag_row;
+	dragging = 0;
+	if (!drag_shown)
+		return;
+	drag_outlines();
+	if (!drag_dc && !drag_dr)
+		return;
+	for (k = 0; k < nicons; k++) {
+		oc[k] = icons[k].col;
+		orow[k] = icons[k].row;
+		moved[k] = 0;
+		if (icons[k].sel) {
+			icons[k].col += drag_dc;
+			icons[k].row += drag_dr;
+			moved[k] = 1;
+		}
+	}
+	/* icons that were where the selected ones went step aside */
+	for (k = 0; k < nicons; k++) {
+		if (icons[k].sel)
+			continue;
+		for (n = 0; n < nicons; n++)
+			if (icons[n].sel && icons[n].col == oc[k] &&
+			    icons[n].row == orow[k])
+				break;
+		if (n < nicons) {
+			icons[k].col = icons[k].row = -1;
+			moved[k] = 2;
+		}
+	}
+	for (k = 0; k < nicons; k++) {
+		int c, r;
+		if (moved[k] != 2)
+			continue;
+		/* a place the selected icons left, else the first free one */
+		for (n = 0; n < nicons; n++)
+			if (icons[n].sel && icon_at(oc[n], orow[n]) < 0)
+				break;
+		if (n < nicons) {
+			icons[k].col = oc[n];
+			icons[k].row = orow[n];
+		} else if (free_cell(&c, &r)) {
+			icons[k].col = c;
+			icons[k].row = r;
+		} else {
+			icons[k].col = oc[k];	/* can't happen: we left places */
+			icons[k].row = orow[k];
+		}
+	}
+	for (k = 0; k < nicons; k++)
+		if (moved[k]) {
+			clear_cell(oc[k], orow[k]);
+			clear_cell(icons[k].col, icons[k].row);
+		}
 	desk_sel = i;
 	sort_icons();
 	save_icons();
-	clear_cell(oc, orow);
-	clear_cell(drag_col, drag_row);
 }
 
 /* ---------- actions ---------- */
@@ -3067,11 +3230,27 @@ static void cal_key(GR_KEY key)
 static void desk_button(GR_EVENT_BUTTON *e)
 {
 	int i = desk_hit(e->x, e->y);
+	int ctrl = (e->modifiers & MWKMOD_CTRL) != 0;
 
 	close_menu(0);
 	GrSetFocus(desk);
-	desk_select(i);
+	if (ctrl && i >= 0 && (e->changebuttons & GR_BUTTON_L)) {
+		/* Ctrl+click: in or out of the selection */
+		icons[i].sel = !icons[i].sel;
+		desk_sel = i;
+		draw_desk_icon(i);
+		last_click_icon = -1;
+		return;
+	}
+	/* a click on one of several selected icons keeps them all (for a
+	 * drag or the right-click menu) until the button comes up */
+	drag_alone = i >= 0 && icons[i].sel && nselected() > 1;
+	if (drag_alone)
+		desk_sel = i;
+	else if (!ctrl)
+		desk_select(i);
 	if (e->changebuttons & GR_BUTTON_R) {
+		drag_alone = 0;
 		/* a menu for the icon, or for the desktop */
 		menu_icon = i;
 		menu_col = (e->x - 4) / CELL_W;
@@ -3099,6 +3278,12 @@ static void desk_button(GR_EVENT_BUTTON *e)
 		drag_x0 = e->x;
 		drag_y0 = e->y;
 		drag_events(1);
+	} else if (i < 0 && (e->changebuttons & GR_BUTTON_L)) {
+		band = 1;
+		band_shown = 0;
+		band_x0 = band_x1 = e->x;
+		band_y0 = band_y1 = e->y;
+		drag_events(1);
 	}
 }
 
@@ -3119,6 +3304,10 @@ static void desk_key(GR_KEY key)
 	case '\n':
 		if (desk_sel >= 0)
 			do_action(icons[desk_sel].d.act, icons[desk_sel].d.arg);
+		break;
+	case MWKEY_DELETE:
+	case 127:
+		remove_selected();
 		break;
 	case ' ':			/* Space opens the Start menu */
 		open_menu(0, start_menu, nstart, 0, 0);

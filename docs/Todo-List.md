@@ -22,7 +22,8 @@ zoom level.
 - [ ] System update in the software store should provide notes for the user to see is new / changed since their installed version.
 - [x] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.
     - Done 2026-12-19 (PR 34): drag a window by its title until the pointer touches the left or right side; an outline shows the half and the window fills it when you let go. Drag a snapped window's title to give it its old size back. With a window on each half, dragging the edge between them resizes both. Checked in the PC preview, with the outline and the whole-window drag.
-- [ ] Click and drag to highlight multiple desktop icons to move them all around at the same time or using delete button to remove them.
+- [x] Click and drag to highlight multiple desktop icons to move them all around at the same time or using delete button to remove them.
+    - Done 2026-12-19 (PR 34): drag a box on the desktop to select the icons it touches (Ctrl+click adds or takes away one). Drag any of them to move them all, keeping their places relative to each other; an icon in the way moves to a place they left. Delete (or right-click > Remove from Desktop) takes them all off. Checked in the PC preview.
 - [x] Mouse should change icons when at the edges of a window to one that represents that it can drag to resize.
     - Done 2026-12-19 (PR 34): over a window's edge the pointer is a two-headed arrow (left-right, up-down, or diagonal at the corners, which now reach 16 pixels along each edge). Checked in the PC preview.
 - [ ] CPU usage and Memory usage indictor icons by the clock that can be clicked on to show more information. (Replaces the basic memory free status line)
