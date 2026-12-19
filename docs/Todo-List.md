@@ -10,18 +10,28 @@
 - [ ] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
 
 ## Features:
-- [ ] Image viewer should update the zoom percentage display before changing the actual image zoom. Right now when using the scroll wheel it is hard to tell how far your zooming in until after its already trying to change the image
+- [x] Image viewer should update the zoom percentage display before changing the actual image zoom. Right now when using the scroll wheel it is hard to tell how far your zooming in until after its already trying to change the image
 zoom level.
-- [ ] Text editor highlighting with the keyboard using shift plus arrow keys.
-- [ ] Text editor word wrap with and on and off toggle.
+    - Done 2026-12-19 (PR 34): each wheel step (and +, -, Zoom in/out) shows the new percentage at once; the picture is drawn for the last one when the wheel has stopped for a third of a second. Checked in the PC preview.
+- [x] Text editor highlighting with the keyboard using shift plus arrow keys.
+    - Done 2026-12-19 (PR 34): Shift with the arrows, Home and End selects; Cut, Copy and typing over it work as with a mouse selection. Checked in the PC preview.
+- [x] Text editor word wrap with and on and off toggle.
+    - Done 2026-12-19 (PR 34): Edit > Word Wrap (with a check mark; also in the right-click menu) wraps long lines after a space, and is remembered in /etc/sxedit.wrap. Arrows, Home/End, the mouse and selections follow the rows. Checked in the PC preview.
 - [ ] Flesh out the text editor to make sure the it can edit the laptops config files and mark down files with a preview mode.
-- [ ] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
-- [ ] System update in the software store should provide notes for the user to see is new / changed since their installed version.
-- [ ] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.
-- [ ] Click and drag to highlight multiple desktop icons to move them all around at the same time or using delete button to remove them.
-- [ ] Mouse should change icons when at the edges of a window to one that represents that it can drag to resize.
-- [ ] CPU usage and Memory usage indictor icons by the clock that can be clicked on to show more information. (Replaces the basic memory free status line)
-- [ ] Click and drag the top bar of a program to un-maximize the window. Double click the bar to maxmize.
+- [x] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
+    - Done 2026-12-19 (PR 34): drag a file by its name onto a folder (also `..`) or into the other pane; a frame follows the pointer and the folder or pane it would go to is framed. On release Files asks Move, Copy or Cancel. Dragging one of several marked files takes them all; a folder can't go inside itself. A drag that starts beside the names still marks rows. Checked in the PC preview (move into a folder, copy of two files to the other pane, a folder into itself refused).
+- [x] System update in the software store should provide notes for the user to see is new / changed since their installed version.
+    - Done 2026-12-19 (PR 34): the build writes the change titles (`sxsys.txt`) next to the System Update; the Store's System Update window lists the ones newer than the card's version, under a heading for each day, above the warning, with a scroll bar. The store server fetches the notes with the nightly. Checked in the PC preview with a store server.
+- [x] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.
+    - Done 2026-12-19 (PR 34): drag a window by its title until the pointer touches the left or right side; an outline shows the half and the window fills it when you let go. Drag a snapped window's title to give it its old size back. With a window on each half, dragging the edge between them resizes both. Checked in the PC preview, with the outline and the whole-window drag.
+- [x] Click and drag to highlight multiple desktop icons to move them all around at the same time or using delete button to remove them.
+    - Done 2026-12-19 (PR 34): drag a box on the desktop to select the icons it touches (Ctrl+click adds or takes away one). Drag any of them to move them all, keeping their places relative to each other; an icon in the way moves to a place they left. Delete (or right-click > Remove from Desktop) takes them all off. Checked in the PC preview.
+- [x] Mouse should change icons when at the edges of a window to one that represents that it can drag to resize.
+    - Done 2026-12-19 (PR 34): over a window's edge the pointer is a two-headed arrow (left-right, up-down, or diagonal at the corners, which now reach 16 pixels along each edge). Checked in the PC preview.
+- [x] CPU usage and Memory usage indictor icons by the clock that can be clicked on to show more information. (Replaces the basic memory free status line)
+    - Done 2026-12-19 (PR 34): two small meters left of the clock, CPU use over the last samples (green, every 2 s) and memory used by programs (yellow), in place of the free memory text. A click on them opens the System panel: a CPU graph of the last 3.5 minutes, load, processes, time since start-up, and memory as programs, disk cache and unused. Checked in the PC preview.
+- [x] Click and drag the top bar of a program to un-maximize the window. Double click the bar to maxmize.
+    - Done 2026-12-19 (PR 34): dragging a maximized window's title bar gives it its own size back under the pointer and goes on moving it. Double-clicking the title bar maximizes or restores (this already worked). Checked in the PC preview.
 - [ ] More user customizable theming for things like the Window colors, fonts, etc...
 - [ ] Print preview the user can turn on to see what the printed document should look like based on their chosen settings.
 - [ ] Proper user accounts. At a fresh card flash have the user create root password then create a user account with sudo privledges.

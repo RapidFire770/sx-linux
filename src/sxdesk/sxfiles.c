@@ -25,6 +25,10 @@
  * Folder makes the folder shown the one Files opens in (kept in
  * /etc/sxfiles.home); View > Home Folder goes back to it.
  *
+ * Drag and drop: drag a name onto a folder or into the other pane, and
+ * a question offers Move, Copy or Cancel (dnd_motion, dnd_end). A drag
+ * that starts beside the names marks rows instead.
+ *
  * Copy and Move work on files and whole folders. Delete asks first.
  * Several can be selected (drag over the rows, click the icons, Space,
  * Edit > Select All) for Cut, Copy, Paste, Delete and the other pane. A
@@ -143,6 +147,22 @@ static int mark_pane = -1, mark_from, mark_to;
 /* double-click */
 static GR_TIMEOUT last_time;
 static int last_pane = -1, last_row = -1;
+
+/*
+ * Drag and drop: a drag that starts on a name takes the selection (the
+ * marked entries if it is one of them, else that one) to a folder in the
+ * list or to the other pane; on release Files asks Move, Copy or Cancel.
+ * A drag that starts beside the names marks rows, as before. While the
+ * drag is on, an XOR frame follows the pointer and another one shows
+ * where the files would go (drawn twice = gone).
+ */
+static int dnd_pane = -1;		/* the button went down on a name here */
+static int dnd_on;			/* moved far enough to be a drag */
+static int dnd_x0, dnd_y0;		/* where it went down */
+static int dnd_gx, dnd_gy, dnd_gw;	/* the frame that follows the pointer */
+static int dnd_tp = -1, dnd_trow;	/* the target shown: pane, row or -1 */
+static char dnd_to[PATHLEN];		/* where the files go, for the question */
+static GR_GC_ID gcx;			/* XOR */
 
 /* scroll bar thumb drag */
 static int drag_pane = -1, drag_dy;
@@ -1232,7 +1252,7 @@ static void open_entry(int p, int i, int with_editor)
  * D_INPUT asks for a name (Rename, New Folder), D_ASK is Yes/No (Delete),
  * D_MSG and D_PROPS just show text with OK.
  */
-enum { D_NONE, D_INPUT, D_ASK, D_MSG, D_PROPS, D_REPLACE };
+enum { D_NONE, D_INPUT, D_ASK, D_MSG, D_PROPS, D_REPLACE, D_DROP };
 enum { DO_NONE, DO_RENAME, DO_MKDIR, DO_DELETE, DO_NEWFILE, DO_GOTO,
        DO_PURGE, DO_EMPTY, DO_DELMANY, DO_MKTAR, DO_MKTAR2, DO_EXTRACT };
 static int dlg_trash = -1;		/* Delete: the trash folder, -1 for good */
@@ -1251,6 +1271,8 @@ static int dlg_buttons(void)
 {
 	if (dlg_kind == D_REPLACE)
 		return 4;		/* Yes, Yes to All, No, Cancel */
+	if (dlg_kind == D_DROP)
+		return 3;		/* Move, Copy, Cancel */
 	return (dlg_kind == D_INPUT || dlg_kind == D_ASK) ? 2 : 1;
 }
 
@@ -1265,8 +1287,8 @@ static int dlg_btn_x(int k)
 static void dlg_draw(void)
 {
 	int i, y, k;
-	static const char *const lbl[3][4] = { { "OK", "Cancel" }, { "Yes", "No" },
-		{ "Yes", "Yes to All", "No", "Cancel" } };
+	static const char *const lbl[4][4] = { { "OK", "Cancel" }, { "Yes", "No" },
+		{ "Yes", "Yes to All", "No", "Cancel" }, { "Move", "Copy", "Cancel" } };
 
 	fill(dlg, C_FACE, 0, 0, dlg_w, dlg_h);
 	raised(dlg, 0, 0, dlg_w, dlg_h);
@@ -1286,7 +1308,8 @@ static void dlg_draw(void)
 	}
 	for (k = 0; k < dlg_buttons(); k++) {
 		int x = dlg_btn_x(k);
-		const char *s = lbl[dlg_kind == D_REPLACE ? 2 : dlg_kind == D_ASK][k];
+		const char *s = lbl[dlg_kind == D_DROP ? 3 : dlg_kind == D_REPLACE ? 2 :
+				    dlg_kind == D_ASK][k];
 
 		box3d(dlg, x - 1, dlg_h - 34, DLG_BTN_W + 2, DLG_BTN_H + 2, C_BLACK, C_BLACK);
 		raised(dlg, x, dlg_h - 33, DLG_BTN_W, DLG_BTN_H);
@@ -1321,7 +1344,7 @@ static void dlg_open(int kind, int what, const char *title)
 	GrMapWindow(dlg);
 	GrRaiseWindow(dlg);
 	GrFlush();
-	if (kind == D_ASK || kind == D_REPLACE)	/* Delete? Replace? */
+	if (kind == D_ASK || kind == D_REPLACE || kind == D_DROP)
 		snd_play("question");
 	else if (kind == D_MSG)		/* something went wrong */
 		snd_play("error");
@@ -1346,9 +1369,25 @@ static void message(const char *title, const char *msg)
 static void dlg_done(int yes);
 
 static void job_answer(int k);
+static void drop_answer(int k);
 
 static void dlg_key(int ch)
 {
+	if (dlg_kind == D_DROP) {
+		int k = -1;
+
+		if (ch == MWKEY_ENTER || ch == '\r' || ch == '\n' || ch == 'm' || ch == 'M')
+			k = 0;
+		else if (ch == 'c' || ch == 'C')
+			k = 1;
+		else if (ch == MWKEY_ESCAPE || ch == 27)
+			k = 2;
+		if (k >= 0) {
+			dlg_close();
+			drop_answer(k);
+		}
+		return;
+	}
 	if (dlg_kind == D_REPLACE) {
 		int k = -1;
 
@@ -1409,6 +1448,9 @@ static void dlg_button(int x, int y)
 			if (dlg_kind == D_REPLACE) {
 				dlg_close();
 				job_answer(k);
+			} else if (dlg_kind == D_DROP) {
+				dlg_close();
+				drop_answer(k);
 			} else
 				dlg_done(k == 0);
 			return;
@@ -3249,7 +3291,7 @@ static void thumb_drag(int y)
 
 static void button_down(GR_EVENT_BUTTON *e)
 {
-	int x = e->x, y = e->y, p, row, i;
+	int x = e->x, y = e->y, p, row, i, on_name;
 	int right = (e->changebuttons & GR_BUTTON_R) != 0;
 
 	GrSetFocus(win);
@@ -3319,9 +3361,26 @@ static void button_down(GR_EVENT_BUTTON *e)
 			m_open(item_menu, NITEMS(item_menu), x, y, -1);
 			return;
 		}
-		unmark(p);
-		select_row(p, row);
-		if (!right) {		/* a drag from here marks rows */
+		on_name = !right && !in_trash(p) && can_mark(pp, row) &&
+			!pp->e[row].cut &&
+			x < pp->x + 26 + text_width(pp->e[row].name) + 4;
+		if (on_name && pp->nmark > 1 && pp->e[row].mark) {
+			/* a drag of all the marked ones */
+			int old = pp->sel;
+			pp->sel = row;
+			draw_row(p, old);
+			draw_row(p, row);
+		} else {
+			unmark(p);
+			select_row(p, row);
+		}
+		if (on_name) {		/* a drag from a name moves or copies */
+			dnd_pane = p;
+			dnd_on = 0;
+			dnd_x0 = x;
+			dnd_y0 = y;
+			GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
+		} else if (!right) {	/* a drag from beside it marks rows */
 			mark_pane = p;
 			mark_from = mark_to = row;
 			GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
@@ -3348,6 +3407,163 @@ static void button_down(GR_EVENT_BUTTON *e)
 		m_open(space_menu, NITEMS(space_menu), x, y, -1);
 	else
 		unmark(p);
+}
+
+/* ---------- drag and drop ---------- */
+
+static int row_y(int p, int i)
+{
+	return LIST_Y + HEAD_H + 2 + (i - panes[p].top) * ROW_H;
+}
+
+/* the XOR frames: the one at the pointer and the target's (twice = gone) */
+static void dnd_frames(void)
+{
+	GrRect(win, gcx, dnd_gx, dnd_gy, dnd_gw, ROW_H);
+	if (dnd_tp < 0)
+		return;
+	if (dnd_trow >= 0) {
+		struct pane *tp = &panes[dnd_tp];
+		int w = text_width(tp->e[dnd_trow].name) + 26;
+
+		if (w > tp->w - 6 - SB_W)
+			w = tp->w - 6 - SB_W;
+		GrRect(win, gcx, tp->x + 3, row_y(dnd_tp, dnd_trow), w, ROW_H);
+		GrRect(win, gcx, tp->x + 4, row_y(dnd_tp, dnd_trow) + 1, w - 2,
+		       ROW_H - 2);
+	} else {			/* the whole pane: its folder */
+		struct pane *tp = &panes[dnd_tp];
+		int h = list_rows() * ROW_H;
+
+		GrRect(win, gcx, tp->x + 3, LIST_Y + HEAD_H + 3, tp->w - 6 - SB_W, h - 2);
+		GrRect(win, gcx, tp->x + 4, LIST_Y + HEAD_H + 4, tp->w - 8 - SB_W, h - 4);
+	}
+}
+
+/* is entry i one of those being dragged */
+static int dragged(int p, int i)
+{
+	struct pane *pp = &panes[p];
+
+	return p == dnd_pane && (pp->nmark ? pp->e[i].mark : i == pp->sel);
+}
+
+static void dnd_motion(int x, int y)
+{
+	struct pane *pp = &panes[dnd_pane];
+	int p, row, tp = -1, trow = -1;
+
+	if (!dnd_on) {
+		if (abs(x - dnd_x0) < 5 && abs(y - dnd_y0) < 5)
+			return;
+		dnd_on = 1;
+		last_row = -1;		/* not a double-click */
+		if (pp->nmark > 1) {
+			char buf[24];
+			snprintf(buf, sizeof(buf), "%d items", pp->nmark);
+			dnd_gw = text_width(buf) + 26;
+		} else
+			dnd_gw = text_width(pp->e[pp->sel].name) + 26;
+		if (dnd_gw > pp->w - 8)
+			dnd_gw = pp->w - 8;
+	} else
+		dnd_frames();		/* take the old ones away */
+	p = pane_at(x, y, &row);
+	if (p >= 0 && row >= 0 && is_dir(&panes[p].e[row]) && !dragged(p, row) &&
+	    !in_trash(p) && !panes[p].e[row].cut) {
+		tp = p;			/* onto a folder */
+		trow = row;
+	} else if (p >= 0 && p != dnd_pane && !in_trash(p))
+		tp = p;			/* into the other pane's folder */
+	dnd_tp = tp;
+	dnd_trow = trow;
+	dnd_gx = x - 10;
+	dnd_gy = y - ROW_H / 2;
+	dnd_frames();
+}
+
+/* the files' new folder is inside one of them (a folder into itself) */
+static int into_itself(const char *to)
+{
+	struct pane *pp = &panes[dnd_pane];
+	char src[PATHLEN];
+	int i, n;
+
+	for (i = 0; i < pp->n; i++) {
+		if (!dragged(dnd_pane, i) || !is_dir(&pp->e[i]))
+			continue;
+		if (join(src, pp->path, pp->e[i].name) < 0)
+			continue;
+		n = strlen(src);
+		if (!strncmp(to, src, n) && (to[n] == '/' || !to[n]))
+			return 1;
+	}
+	return 0;
+}
+
+static void dnd_end(void)
+{
+	struct pane *pp;
+	int p = dnd_pane, n;
+
+	dnd_pane = -1;
+	GrSelectEvents(win, WIN_EVENTS);
+	if (!dnd_on)
+		return;
+	dnd_on = 0;
+	dnd_frames();
+	if (dnd_tp < 0)
+		return;
+	pp = &panes[p];
+	if (dnd_trow >= 0) {
+		if (!strcmp(panes[dnd_tp].e[dnd_trow].name, "..")) {
+			strcpy(dnd_to, panes[dnd_tp].path);
+			parent(dnd_to);
+		} else if (join(dnd_to, panes[dnd_tp].path,
+				panes[dnd_tp].e[dnd_trow].name) < 0)
+			return;
+	} else
+		strcpy(dnd_to, panes[dnd_tp].path);
+	dnd_tp = -1;
+	if (!strcmp(dnd_to, pp->path))
+		return;			/* where they are already */
+	dnd_pane = p;			/* for into_itself and the answer */
+	if (into_itself(dnd_to)) {
+		dnd_pane = -1;
+		message("Files", "A folder can't go inside itself.");
+		return;
+	}
+	n = sel_count(p);
+	memset(dlg_text, 0, sizeof(dlg_text));
+	if (n > 1)
+		snprintf(dlg_text[0], sizeof(dlg_text[0]), "Move or copy %d items to", n);
+	else
+		snprintf(dlg_text[0], sizeof(dlg_text[0]), "Move or copy %.40s to",
+			 pp->e[pp->sel].name);
+	snprintf(dlg_text[1], sizeof(dlg_text[1]), "%.60s?", dnd_to);
+	dlg_open(D_DROP, DO_NONE, "Move or Copy");
+}
+
+/* the answer: 0 Move, 1 Copy, 2 Cancel */
+static void drop_answer(int k)
+{
+	int p = dnd_pane;
+
+	dnd_pane = -1;
+	if (p < 0 || k == 2)
+		return;
+	set_active(p);		/* the job takes the active pane's selection */
+	job_start(k == 0 ? J_MOVE : J_COPY, dnd_to, 0);
+}
+
+static void dnd_cancel(void)
+{
+	if (dnd_on)
+		dnd_frames();
+	dnd_on = 0;
+	dnd_pane = -1;
+	dnd_tp = -1;
+	GrSelectEvents(win, WIN_EVENTS);
 }
 
 /* the mouse moved while a drag over rows is on */
@@ -3387,6 +3603,10 @@ static void key_down(int ch)
 
 	if (dlg) {
 		dlg_key(ch);
+		return;
+	}
+	if (dnd_pane >= 0) {	/* any key stops a drag */
+		dnd_cancel();
 		return;
 	}
 	if (menu) {
@@ -3495,6 +3715,9 @@ int main(int argc, char **argv)
 	init_lut();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
+	gcx = GrNewGC();
+	GrSetGCForeground(gcx, C_WHITE);
+	GrSetGCMode(gcx, GR_MODE_XOR);
 	gcb = GrNewGC();
 	GrSetGCUseBackground(gcb, GR_FALSE);
 	{
@@ -3560,6 +3783,8 @@ int main(int argc, char **argv)
 			if (dlg) {
 				if (ev.button.wid == dlg)
 					dlg_button(ev.button.x, ev.button.y);
+			} else if (dnd_pane >= 0) {
+				dnd_end();
 			} else if (drag_pane >= 0 || mark_pane >= 0) {
 				drag_pane = -1;
 				mark_pane = -1;
@@ -3568,7 +3793,9 @@ int main(int argc, char **argv)
 				m_choose(m_hit(ev.button.y));
 			break;
 		case GR_EVENT_TYPE_MOUSE_MOTION:
-			if (drag_pane >= 0)
+			if (dnd_pane >= 0 && ev.mouse.wid == win && !dlg)
+				dnd_motion(ev.mouse.x, ev.mouse.y);
+			else if (drag_pane >= 0)
 				thumb_drag(ev.mouse.y);
 			else if (mark_pane >= 0 && ev.mouse.wid == win)
 				mark_drag(ev.mouse.x, ev.mouse.y);

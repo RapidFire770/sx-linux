@@ -87,6 +87,18 @@ static int font_h = 13;
 /* a window that leaves room for others on the 640 x 480 screen */
 static int win_w = 480, win_h = 340;
 
+/*
+ * Zoom steps wait until the wheel (or the + and - keys) stops for
+ * ZOOM_WAIT ms: the tool bar shows each new percentage at once, and the
+ * picture is drawn (and perhaps read again with more detail) only for
+ * the last one. Drawing every step on the way made it hard to see where
+ * the zoom would end.
+ */
+#define ZOOM_WAIT	350
+static int zpend;		/* a zoom is waiting */
+static double zpend_z;		/* its zoom */
+static int zpend_x, zpend_y;	/* the view point it keeps in place */
+
 /* ---------- the picture ---------- */
 
 struct level {
@@ -215,8 +227,8 @@ static void draw_toolbar(void)
 	if (msg[0])
 		snprintf(buf, sizeof(buf), "%s", msg);
 	else if (nlv && !listing)
-		snprintf(buf, sizeof(buf), "%d%%   %d x %d", (int)(zoom * 100 + 0.5),
-			 img_w, img_h);
+		snprintf(buf, sizeof(buf), "%d%%   %d x %d",
+			 (int)((zpend ? zpend_z : zoom) * 100 + 0.5), img_w, img_h);
 	else
 		buf[0] = 0;
 	/* cut to what fits */
@@ -887,6 +899,7 @@ static void zoom_at(double nz, int vx, int vy)
 		nz = 16;
 	if (nz < 1.0 / 64)
 		nz = 1.0 / 64;
+	zpend = 0;		/* this one wins over a waiting step */
 	X = (px + vx) / zoom;
 	Y = (py + vy) / zoom;
 	zoom = nz;
@@ -905,21 +918,65 @@ static const double steps[] = {
 };
 #define NSTEPS	(int)(sizeof(steps) / sizeof(steps[0]))
 
+/* one step in or out from the zoom shown; drawn after ZOOM_WAIT */
 static void zoom_step(int in, int vx, int vy)
 {
+	double z = zpend ? zpend_z : zoom;
 	int i;
 
+	if (!nlv)
+		return;
 	if (in) {
-		for (i = 0; i < NSTEPS && steps[i] <= zoom * 1.01; i++)
+		for (i = 0; i < NSTEPS && steps[i] <= z * 1.01; i++)
 			;
-		if (i < NSTEPS)
-			zoom_at(steps[i], vx, vy);
+		if (i >= NSTEPS)
+			return;
 	} else {
-		for (i = NSTEPS - 1; i >= 0 && steps[i] >= zoom * 0.99; i--)
+		for (i = NSTEPS - 1; i >= 0 && steps[i] >= z * 0.99; i--)
 			;
-		if (i >= 0)
-			zoom_at(steps[i], vx, vy);
+		if (i < 0)
+			return;
 	}
+	zpend = 1;
+	zpend_z = steps[i];
+	zpend_x = vx;
+	zpend_y = vy;
+	draw_toolbar();
+}
+
+/* draw the zoom that was waiting */
+static void zoom_apply(void)
+{
+	if (zpend)
+		zoom_at(zpend_z, zpend_x, zpend_y);
+}
+
+/* an event that is itself a zoom step, so the waiting zoom keeps waiting */
+static int is_zoom_event(const GR_EVENT *ev)
+{
+	const GR_EVENT_BUTTON *b = &ev->button;
+	int i;
+
+	switch (ev->type) {
+	case GR_EVENT_TYPE_EXPOSURE:
+	case GR_EVENT_TYPE_TIMEOUT:
+	case GR_EVENT_TYPE_BUTTON_UP:
+		return 1;
+	case GR_EVENT_TYPE_MOUSE_MOTION:
+		return !(ev->mouse.buttons & GR_BUTTON_L);
+	case GR_EVENT_TYPE_KEY_DOWN:
+		return ev->keystroke.ch > 0 && ev->keystroke.ch < 128 &&
+		       strchr("+=-_", (int)ev->keystroke.ch);
+	case GR_EVENT_TYPE_BUTTON_DOWN:
+		if (b->changebuttons & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN))
+			return 1;
+		for (i = B_IN; i <= B_OUT; i++)
+			if (b->y >= BTN_Y && b->y < BTN_Y + BTN_H &&
+			    b->x >= btn_x(i) && b->x < btn_x(i) + btn_w[i])
+				return 1;
+		return 0;
+	}
+	return 0;
 }
 
 /* ---------- the Open list ---------- */
@@ -1382,9 +1439,17 @@ int main(int argc, char **argv)
 		if (have_pending_size) {
 			ev = pending_size;
 			have_pending_size = 0;
+		} else if (zpend) {
+			GrGetNextEventTimeout(&ev, ZOOM_WAIT);
+			if (ev.type == GR_EVENT_TYPE_TIMEOUT) {
+				zoom_apply();
+				continue;
+			}
 		} else {
 			GrGetNextEvent(&ev);
 		}
+		if (zpend && !is_zoom_event(&ev))
+			zoom_apply();	/* anything else sees the new zoom */
 		switch (ev.type) {
 		case GR_EVENT_TYPE_EXPOSURE:
 			if (ev.exposure.wid == win && !listing && !nlv)

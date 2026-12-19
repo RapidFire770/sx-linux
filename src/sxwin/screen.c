@@ -13,7 +13,8 @@
  * - the pointer: drawn over the screen with what was under it saved.
  *
  * With SXWIN_HEADLESS=1 the screen is 4 planes in memory instead and
- * there is no pointer: for tests on any Linux PC (SxScreenShot to see it).
+ * there is no pointer: for tests on any Linux PC (SxScreenShot to see it;
+ * with SXWIN_SHOTPTR=1 the shot shows the pointer too).
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -249,9 +250,20 @@ int screen_suspended(void)
 	return suspended;
 }
 
-/* ---- the pointer: an arrow, black outline, white inside ---- */
+/*
+ * ---- the pointer ----
+ * The arrow (black outline, white inside), and over a window's edge the
+ * Windows 95 resize arrows (black, white outline), which wm.c chooses.
+ * 'X' is black, 'O' white. Each shape is at most 16 x 19 and has a hot
+ * spot, the pixel that is at the mouse position.
+ */
+struct shape {
+	int w, h, hx, hy;
+	const char *rows[19];
+};
 
-static const char *arrow[19] = {
+static const struct shape shapes[PTR_COUNT] = {
+	[PTR_ARROW] = { 11, 19, 0, 0, {
 	"X..........",
 	"XX.........",
 	"XOX........",
@@ -271,7 +283,95 @@ static const char *arrow[19] = {
 	"X.....XOOX.",
 	"......XOOX.",
 	".......XX..",
+	} },
+	[PTR_WE] = { 15, 7, 7, 3, {
+	"...O.......O...",
+	"..OXO.....OXO..",
+	".OXXOOOOOOOXXO.",
+	"OXXXXXXXXXXXXXO",
+	".OXXOOOOOOOXXO.",
+	"..OXO.....OXO..",
+	"...O.......O...",
+	} },
+	[PTR_NS] = { 7, 15, 3, 7, {
+	"...O...",
+	"..OXO..",
+	".OXXXO.",
+	"OXXXXXO",
+	".OOXOO.",
+	"..OXO..",
+	"..OXO..",
+	"..OXO..",
+	"..OXO..",
+	"..OXO..",
+	".OOXOO.",
+	"OXXXXXO",
+	".OXXXO.",
+	"..OXO..",
+	"...O...",
+	} },
+	[PTR_NWSE] = { 11, 11, 5, 5, {
+	"OOOOOOO....",
+	"OXXXXO.....",
+	"OXXXO......",
+	"OXXXXO.....",
+	"OXOXXXO....",
+	"OO.OXXXO.OO",
+	"....OXXXOXO",
+	".....OXXXXO",
+	"......OXXXO",
+	".....OXXXXO",
+	"....OOOOOOO",
+	} },
+	[PTR_NESW] = { 11, 11, 5, 5, {
+	"....OOOOOOO",
+	".....OXXXXO",
+	"......OXXXO",
+	".....OXXXXO",
+	"....OXXXOXO",
+	"OO.OXXXO.OO",
+	"OXOXXXO....",
+	"OXXXXO.....",
+	"OXXXO......",
+	"OXXXXO.....",
+	"OOOOOOO....",
+	} },
 };
+
+static int ptr_shape, pshape;	/* the shape wanted, the shape shown */
+
+/* where the shape's top left goes for the mouse at ptr_x, ptr_y (kept on
+ * the screen: the byte arithmetic below has no negative positions) */
+static void ptr_place(int *x, int *y)
+{
+	const struct shape *s = &shapes[ptr_shape];
+
+	*x = ptr_x - s->hx;
+	*y = ptr_y - s->hy;
+	if (*x < 0)
+		*x = 0;
+	if (*y < 0)
+		*y = 0;
+}
+
+/* the pointer has to be drawn again (moved, or another shape) */
+static int ptr_stale(void)
+{
+	int x, y;
+
+	ptr_place(&x, &y);
+	return x != psx || y != psy || ptr_shape != pshape;
+}
+
+void screen_set_pointer(int shape)
+{
+	if (shape < 0 || shape >= PTR_COUNT)
+		shape = PTR_ARROW;
+	if (shape != ptr_shape) {
+		ptr_shape = shape;
+		pdirty = 1;
+	}
+}
 
 static void ptr_hide(void)
 {
@@ -291,12 +391,13 @@ static void ptr_hide(void)
 
 static void ptr_show(void)
 {
+	const struct shape *s = &shapes[ptr_shape];
 	int pl, r, i, c;
 
 	if (pvis || headless)
 		return;
-	psx = ptr_x;
-	psy = ptr_y;
+	ptr_place(&psx, &psy);
+	pshape = ptr_shape;
 	for (pl = 0; pl < 4; pl++) {
 		gc(4, pl);
 		for (r = 0; r < 19 && psy + r < SH; r++)
@@ -307,10 +408,10 @@ static void ptr_show(void)
 	gc(1, 0xF);
 	for (c = 0; c < 2; c++) {
 		gc(0, c ? 15 : 0);
-		for (r = 0; r < 19 && psy + r < SH; r++) {
+		for (r = 0; r < s->h && psy + r < SH; r++) {
 			unsigned long bits = 0;
-			for (i = 0; i < 11; i++)
-				if (arrow[r][i] == (c ? 'O' : 'X'))
+			for (i = 0; i < s->w; i++)
+				if (s->rows[r][i] == (c ? 'O' : 'X'))
 					bits |= 0x800000UL >> i;
 			bits >>= (psx & 7);
 			for (i = 0; i < 3 && (psx >> 3) + i < BPR; i++) {
@@ -565,7 +666,7 @@ void screen_update(void)
 	for (i = 0; i < ndmg; i++)
 		if (ptr_hits(&dmg[i]))
 			hide = 1;
-	if (pdirty && (ptr_x != psx || ptr_y != psy))
+	if (pdirty && ptr_stale())
 		hide = 1;
 	if (hide)
 		ptr_hide();
@@ -591,7 +692,7 @@ void screen_pointer(void)
 {
 	if (!pdirty || suspended)
 		return;
-	if (ptr_x != psx || ptr_y != psy || !pvis) {
+	if (ptr_stale() || !pvis) {
 		ptr_hide();
 		ptr_show();
 	}
@@ -709,6 +810,9 @@ void screen_shot(const char *path)
 	FILE *f = fopen(path, "wb");
 	static u8 row[4][BPR];
 	int x, y, pl, hid = pvis;
+	/* SXWIN_SHOTPTR=1: a headless shot shows the pointer too (tests) */
+	int sptr = headless && getenv("SXWIN_SHOTPTR") &&
+		*getenv("SXWIN_SHOTPTR") == '1';
 
 	if (!f)
 		return;
@@ -733,6 +837,15 @@ void screen_shot(const char *path)
 			for (pl = 0; pl < 4; pl++)
 				if (row[pl][x >> 3] & (0x80 >> (x & 7)))
 					v |= 1 << pl;
+			if (sptr) {
+				/* headless: the pointer goes in the picture only */
+				const struct shape *s = &shapes[ptr_shape];
+				int px, py;
+				ptr_place(&px, &py);
+				if (x >= px && x < px + s->w && y >= py &&
+				    y < py + s->h && s->rows[y - py][x - px] != '.')
+					v = s->rows[y - py][x - px] == 'O' ? 15 : 0;
+			}
 			fwrite(sx_palette[v], 1, 3, f);
 		}
 	}

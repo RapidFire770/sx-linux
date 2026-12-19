@@ -19,7 +19,10 @@ packages of the "nightly" release (sx-linux-store.tar.gz), fetched at start
 and again when the Store asks for the list, at most every 10 minutes. They
 include the System Update (sxsys.tar), which brings the desktop and its
 programs on the laptop up to that build without writing the card again.
-Packages of your own in FOLDER are kept.
+Packages of your own in FOLDER are kept. Beside a package NAME.tar, a
+NAME.txt (sxsys.txt for the System Update, from tools/mksysupdate.sh) holds
+"VERSION|change" lines, newest first: the Store shows the ones newer than
+the laptop's version before it updates.
 
 Backups: the Backup program on the laptop (sxbackup) sends a tar file of
 its settings and files with PUT /backup/<name>.tar (chunked); it is kept
@@ -176,7 +179,9 @@ def github_update(folder, url, force=False):
                 got = []
                 for m in t.getmembers():
                     base = os.path.basename(m.name)
-                    if not m.isfile() or not SHORT.match(base) or not base.endswith('.tar'):
+                    # packages, and the notes beside them (sxsys.txt)
+                    if not m.isfile() or not SHORT.match(base) or \
+                            not base.endswith(('.tar', '.txt')):
                         continue
                     body = t.extractfile(m).read()
                     dest = os.path.join(folder, base)

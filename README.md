@@ -31,8 +31,16 @@ The plan, the design and the milestones are in the
 SX-Linux starts straight into a Windows 95 style desktop, the SX-ELKS one
 moved over to SX-Linux's own display server, `sxwin`:
 
-- Wallpaper, a taskbar with a button for each window, free memory and the
-  clock (click it for a calendar).
+- Wallpaper, a taskbar with a button for each window, and the clock
+  (click it for a calendar). Left of the clock, two small meters show how
+  busy the processor has been lately (green) and how much memory programs
+  use (yellow); click them for the System panel: a CPU graph of the last
+  few minutes, the load, the number of processes, the time since
+  start-up, and memory split into programs, disk cache and unused.
+- Desktop icons: double-click one to open it, drag it to move it.
+  Drag a box over several to select them (Ctrl+click adds or takes away
+  one), then drag them together or press Delete to take them off the
+  desktop. Right-click the desktop > Add Icon brings an icon back.
 - The Start menu (Start button, or Ctrl+Esc; arrows and Enter work),
   Help, Run... and Shut Down (shut down, restart, or leave the desktop for
   the `#` prompt). Right-click a program in it to open it or add it to
@@ -40,8 +48,13 @@ moved over to SX-Linux's own display server, `sxwin`:
 - Windows you can drag, resize, maximize, minimize and close, with the
   touchpad, the PS/2 mouse (and its wheel) and the keyboard. Dragging a
   window by its title bar moves an outline; the window follows when you
-  let go of the button. Alt+F4 closes
-  a window. Ctrl+Alt+Backspace leaves the desktop at once.
+  let go of the button. Double-click a title bar to maximize the window
+  or bring it back; drag the title bar of a maximized window to give it
+  its own size again. The pointer becomes a two-headed arrow over an edge
+  or corner you can drag to resize. Drag a window until the pointer
+  touches the left or right side of the screen and it fills that half;
+  with a window on each half, drag the edge between them to resize both.
+  Alt+F4 closes a window. Ctrl+Alt+Backspace leaves the desktop at once.
 
 - The Terminal (Start > System > Terminal, the desktop icon, or
   right-click the desktop > Open Terminal): a shell in a window. Drag its
@@ -57,7 +70,10 @@ moved over to SX-Linux's own display server, `sxwin`:
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
   (text files open in the Text Editor); right-click > Print... prints
-  it. View > USB Stick shows a USB stick as `/usb`: FAT and FAT32
+  it. Drag a file by its name onto a folder, or into the other pane,
+  and Files asks whether to move or copy it there; drag one of several
+  marked files and they all go. A drag that starts beside the names
+  marks rows instead. View > USB Stick shows a USB stick as `/usb`: FAT and FAT32
   (long names too), and ext2, ext3 and ext4. An ext4 stick made by a
   newer Linux can often only be read, not changed; Files says so. View >
   Eject USB Stick says when it can come out. View > Format USB Stick...
@@ -67,7 +83,9 @@ moved over to SX-Linux's own display server, `sxwin`:
 - The Text Editor (Start > Accessories > Text Editor, the desktop icon,
   or open a text file in Files): File > New, Open, Save, Save As, Edit >
   Cut, Copy, Paste and Select All (also Ctrl+X/C/V, and right-click),
-  selecting with the mouse, the scroll bars and the wheel, and long lines
+  selecting with the mouse or with Shift and the arrows, Home and End,
+  the scroll bars and the wheel, and long lines that wrap onto the next
+  rows (Edit > Word Wrap, remembered for next time) or
   that scroll sideways. Files of up to 16,000 lines. It shares its
   clipboard with the Terminal. File > Print... saves the file and opens
   the Print window.
@@ -143,7 +161,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   double-click one, or choose it and press Enter. Zoom in, Zoom out,
   Fit (the whole picture in the window) and 100% are on the tool bar,
   and on the keys +, -, F and 1. The mouse wheel zooms where the
-  pointer is, a double-click zooms in there and the right button zooms
+  pointer is (the tool bar shows the new percentage at once, and the
+  picture follows once the wheel stops), a double-click zooms in there and the right button zooms
   out. Drag the picture, or use the arrows, Page Up/Down, Home and End,
   to move around in it. Maximize the window for a bigger view. Print
   sends the picture to the Print window, so the PC's printer prints it
@@ -226,7 +245,10 @@ python3 tools/store-server.py --github
 It fetches the System Update and the Store's programs (the Music
 Player) of the newest nightly (and checks again at most every 10 minutes) and keeps backups in `store/backups/`. On the
 laptop, open the Store, press Server... and type the PC's address (the
-server prints it), then choose System Update and Update. It replaces the
+server prints it), then choose System Update and Update. The window that
+asks first lists what is new since your card's version (the titles of
+the changes, by day; scroll it with the wheel or the arrows), so you can
+still say Cancel. It replaces the
 kernel, the programs and the start-up scripts, but not your settings or
 files, and it only writes the ones that changed since your card's
 version: the kernel stays when nobody changed it. Restart afterwards.
