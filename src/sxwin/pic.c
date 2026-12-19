@@ -17,6 +17,7 @@
 
 #include "sxwin.h"
 #include "common.h"
+#include "fast.h"
 
 /* ---- pictures ---- */
 
@@ -192,6 +193,15 @@ static inline void put8(struct pic *p, int off, u8 m, int col, int mode)
 
 	if (!m)
 		return;
+	if (mode != GR_MODE_XOR && mode != GR_MODE_OR && mode != GR_MODE_AND) {
+		/* copy, the usual case, without a branch a plane */
+		u8 nm = ~m;
+		for (pl = 0; pl < 4; pl++) {
+			u8 *b = p->pl[pl] + off;
+			*b = (*b & nm) | (m & -((col >> pl) & 1));
+		}
+		return;
+	}
 	for (pl = 0; pl < 4; pl++) {
 		u8 *b = p->pl[pl] + off;
 		int on = (col >> pl) & 1;
@@ -208,48 +218,85 @@ static inline void put8(struct pic *p, int off, u8 m, int col, int mode)
 			if (!on)
 				*b &= ~m;
 			break;
-		default:
-			if (on)
-				*b |= m;
-			else
-				*b &= ~m;
 		}
 	}
 }
 
-/* a run of pixels on one row, already clipped */
-static void span(struct pic *p, int x0, int x1, int y, int col, int mode)
+/* bits mf in colour fg and bits mb in colour bg, in one pass when it can */
+static inline void put8fb(struct pic *p, int off, u8 mf, int fg, u8 mb,
+	int bg, int mode)
 {
-	int b0 = x0 >> 3, b1 = (x1 - 1) >> 3, pl, off = y * p->bpr;
-	u8 lm = 0xFF >> (x0 & 7), rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
+	int pl;
 
-	if (b0 == b1) {
-		put8(p, off + b0, lm & rm, col, mode);
+	if (mode == GR_MODE_XOR || mode == GR_MODE_OR || mode == GR_MODE_AND) {
+		put8(p, off, mf, fg, mode);
+		put8(p, off, mb, bg, mode);
 		return;
 	}
-	put8(p, off + b0, lm, col, mode);
-	put8(p, off + b1, rm, col, mode);
-	if (b1 - b0 < 2)
+	if (!(mf | mb))
 		return;
 	for (pl = 0; pl < 4; pl++) {
-		u8 *b = p->pl[pl] + off + b0 + 1;
-		int on = (col >> pl) & 1, n = b1 - b0 - 1, i;
+		u8 *b = p->pl[pl] + off;
+		*b = (*b & ~(mf | mb)) | (mf & -((fg >> pl) & 1)) |
+		     (mb & -((bg >> pl) & 1));
+	}
+}
+
+/*
+ * Rows [y0,y1) of columns [x0,x1), already clipped, plane by plane: the
+ * edge bytes through a mask, the bytes between them filled whole. A
+ * menu is hundreds of these; through put8 and a memset call for each
+ * row they were about 200 instructions a row (callgrind, 2026-12-19).
+ */
+static void fill_rect(struct pic *p, int x0, int y0, int x1, int y1,
+	int col, int mode)
+{
+	int b0 = x0 >> 3, b1 = (x1 - 1) >> 3, n = b1 - b0 - 1, pl, r, i;
+	u8 lm = 0xFF >> (x0 & 7), rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
+
+	if (b0 == b1)
+		lm &= rm;
+	for (pl = 0; pl < 4; pl++) {
+		int on = (col >> pl) & 1, op;
+		u8 *row = p->pl[pl] + y0 * p->bpr + b0;
+
+		/* 1: set the bits, 2: clear them, 3: flip them */
 		switch (mode) {
 		case GR_MODE_XOR:
-			if (on)
-				for (i = 0; i < n; i++)
-					b[i] ^= 0xFF;
+			op = on ? 3 : 0;
 			break;
 		case GR_MODE_OR:
-			if (on)
-				memset(b, 0xFF, n);
+			op = on ? 1 : 0;
 			break;
 		case GR_MODE_AND:
-			if (!on)
-				memset(b, 0, n);
+			op = on ? 0 : 2;
 			break;
 		default:
-			memset(b, on ? 0xFF : 0, n);
+			op = on ? 1 : 2;
+		}
+		if (!op)
+			continue;
+		for (r = y0; r < y1; r++, row += p->bpr) {
+			if (op == 1) {
+				row[0] |= lm;
+				if (b1 > b0) {
+					fill8(row + 1, 0xFF, n);
+					row[b1 - b0] |= rm;
+				}
+			} else if (op == 2) {
+				row[0] &= ~lm;
+				if (b1 > b0) {
+					fill8(row + 1, 0, n);
+					row[b1 - b0] &= ~rm;
+				}
+			} else {
+				row[0] ^= lm;
+				if (b1 > b0) {
+					for (i = 1; i <= n; i++)
+						row[i] ^= 0xFF;
+					row[b1 - b0] ^= rm;
+				}
+			}
 		}
 	}
 }
@@ -272,14 +319,13 @@ static int cut(struct pic *p, const struct rect *c, int *x0, int *y0, int *x1,
 void pic_fill(struct pic *p, const struct rect *clip, int nclip, int x, int y,
 	int w, int h, int col, int mode)
 {
-	int i, r;
+	int i;
 
 	for (i = 0; i < nclip; i++) {
 		int x0 = x, y0 = y, x1 = x + w, y1 = y + h;
 		if (!cut(p, &clip[i], &x0, &y0, &x1, &y1))
 			continue;
-		for (r = y0; r < y1; r++)
-			span(p, x0, x1, r, col, mode);
+		fill_rect(p, x0, y0, x1, y1, col, mode);
 	}
 }
 
@@ -377,8 +423,8 @@ static void put16(struct pic *p, int x, int y, unsigned bits, int valid,
 		int sh = 24 - 8 * i;
 		if ((x >> 3) + i >= p->bpr)
 			break;
-		put8(p, off + i, (u8)(vf >> sh), fg, mode);
-		put8(p, off + i, (u8)(vb >> sh), bg, mode);
+		put8fb(p, off + i, (u8)(vf >> sh), fg, (u8)(vb >> sh), bg,
+		       mode);
 	}
 }
 
@@ -440,10 +486,8 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 				const u8 *row = buf + (r - y) * nb - (x >> 3);
 				for (b = b0; b <= b1; b++) {
 					u8 m = b == b0 ? lm : b == b1 ? rm : 0xFF;
-					put8(p, r * p->bpr + b, m & row[b], fg, mode);
-					if (usebg)
-						put8(p, r * p->bpr + b, m & ~row[b], bg,
-						     mode);
+					put8fb(p, r * p->bpr + b, m & row[b], fg,
+					       usebg ? m & ~row[b] : 0, bg, mode);
 				}
 			}
 			continue;
@@ -464,9 +508,9 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 						u8 *dd = d + b;
 						const u8 *ss = row + b;
 						if (usebg && on == bon) {
-							memset(dd, on ? 0xFF : 0, len);
+							fill8(dd, on ? 0xFF : 0, len);
 						} else if (usebg && on) {
-							memcpy(dd, ss, len);
+							copy8(dd, ss, len);
 						} else {
 							/* four bytes at a time */
 							uint32_t a, t;

@@ -157,8 +157,12 @@ static void put(struct client *c, int type, const void *data, size_t n)
 
 void send_event(struct client *c, const GR_EVENT *ev)
 {
-	if (c)
+	if (c) {
 		put(c, SX_EVENT, ev, sizeof(*ev));
+		/* it may draw again in answer: not idle until it says so */
+		c->nev++;
+		c->idle = 0;
+	}
 }
 
 static void reply(struct client *c, const void *data, size_t n)
@@ -518,7 +522,13 @@ static void handle(struct client *c, struct sx_hdr *h)
 	if (len < sizeof(*r))
 		return;
 	if (h->type == SX_IDLE) {
-		c->idle = 1;
+		/*
+		 * Idle only if it had read every event sent to it: a new
+		 * window's exposure may be on its way, and painting before
+		 * the program has drawn in answer shows the empty window
+		 * first and paints it twice (a menu, opening).
+		 */
+		c->idle = r->id == c->nev;
 		return;
 	}
 	if (h->type != SX_NEWWIN && h->type != SX_HELLO)

@@ -18,7 +18,7 @@ WARN = -Wall -Wno-unused-function
 # against 0.30 for musl's memcpy.
 STROPS = -mstringop-strategy=libcall
 SRV = server.o win.o wm.o pic.o screen.o input.o
-HDRS = sxwin.h nano-X.h proto.h common.h fonts.h
+HDRS = sxwin.h nano-X.h proto.h common.h fonts.h fast.h
 
 all: sxwin libnano-X.a sxwtest
 

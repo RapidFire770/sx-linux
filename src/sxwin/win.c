@@ -573,7 +573,9 @@ void unmap_win(struct win *w)
 	o = outer(w);
 	w->mapped = 0;
 	t = top_of(w);
-	if (w == t)
+	if (w->inputonly)
+		;		/* it has no pixels: nothing to paint */
+	else if (w == t)
 		damage(o.x0, o.y0, o.x1, o.y1);
 	else if (drawable(w->parent))
 		expose(w->parent, o);
@@ -597,41 +599,61 @@ void raise_win(struct win *w)
 	p = w->parent;
 	if (!p || p->child == w)
 		return;
+	if (p == root && w->mapped && !w->inputonly) {
+		/*
+		 * Only what the windows above it covered changes: a menu
+		 * raised as it opens, or a window already in front, isn't
+		 * painted again (a whole window is tens of ms on the laptop).
+		 */
+		struct rect o = outer(w), a;
+		struct win *s;
+		for (s = p->child; s && s != w; s = s->sib) {
+			if (!s->mapped || s->inputonly)
+				continue;
+			a = outer(s);
+			if (meet(&a, &o))
+				damage(a.x0, a.y0, a.x1, a.y1);
+		}
+	}
 	unlink_win(w);
 	w->sib = p->child;
 	p->child = w;
-	if (!w->mapped)
+	if (!w->mapped || p == root)
 		return;
-	if (p == root) {
-		struct rect o = outer(w);
-		damage(o.x0, o.y0, o.x1, o.y1);
-	} else if (drawable(w)) {
+	if (drawable(w)) {
 		expose(w, outer(w));
 	}
 }
 
 void lower_win(struct win *w)
 {
-	struct win *p, **pp;
+	struct win *p, **pp, *s;
 
 	if (w->frame)
 		w = w->frame;
 	p = w->parent;
 	if (!p || !w->sib)
 		return;
+	if (p == root && w->mapped && !w->inputonly) {
+		/* only where the windows that were under it overlap it */
+		struct rect o = outer(w), a;
+		for (s = w->sib; s; s = s->sib) {
+			if (!s->mapped || s->inputonly)
+				continue;
+			a = outer(s);
+			if (meet(&a, &o))
+				damage(a.x0, a.y0, a.x1, a.y1);
+		}
+	}
 	unlink_win(w);
 	for (pp = &p->child; *pp; pp = &(*pp)->sib)
 		;
 	*pp = w;
 	w->sib = NULL;
-	if (!w->mapped)
+	if (!w->mapped || p == root)
 		return;
-	if (p == root) {
-		struct rect o = outer(w);
-		damage(o.x0, o.y0, o.x1, o.y1);
-	} else if (drawable(p)) {
+	if (drawable(p))
 		expose(p, outer(w));
-	}
 }
 
 /* a top-level's picture follows the window; returns the old outer rect */

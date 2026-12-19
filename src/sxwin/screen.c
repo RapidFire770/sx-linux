@@ -32,6 +32,7 @@
 
 #include "sxwin.h"
 #include "common.h"
+#include "fast.h"
 
 int headless;
 int ptr_x = SW / 2, ptr_y = SH / 2;
@@ -675,7 +676,7 @@ static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
 			u8 *dst = mem[pl] + y0 * BPR;
 			for (r = y0; r < y1; r++, src += p->bpr, dst += BPR) {
 				if (mid1 > mid0)
-					memcpy(dst + mid0, src + mid0, mid1 - mid0);
+					copy8(dst + mid0, src + mid0, mid1 - mid0);
 				if (lm != 0xFF && lm)
 					dst[b0] = (dst[b0] & ~lm) | (src[b0] & lm);
 				if (rm != 0xFF && rm)
@@ -684,11 +685,16 @@ static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
 			continue;
 		}
 		mapmask(1 << pl);
-		if (mid1 > mid0) {
-			const u8 *s = src;
-			volatile u8 *d = vga + y0 * BPR;
+		if (mid1 > mid0 && mid0 == 0 && mid1 == BPR && p->bpr == BPR) {
+			/* whole screen rows, picture rows as long: the band is
+			 * one run in both, so one copy */
+			copy8((void *)(vga + y0 * BPR), src, (y1 - y0) * BPR);
+		} else if (mid1 > mid0) {
+			const u8 *s = src + mid0;
+			volatile u8 *d = vga + y0 * BPR + mid0;
+			int n = mid1 - mid0;
 			for (r = y0; r < y1; r++, s += p->bpr, d += BPR)
-				memcpy((void *)(d + mid0), s + mid0, mid1 - mid0);
+				copy8((void *)d, s, n);
 		}
 		/* partial bytes: the bit mask keeps the other pixels (from
 		 * the latches, loaded by reading the byte first) */

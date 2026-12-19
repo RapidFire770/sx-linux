@@ -87,6 +87,7 @@ void GrFlush(void)
 }
 
 static int sent_since_idle;	/* requests since the last SX_IDLE */
+static uint32_t events_read;	/* events from the server, for SX_IDLE */
 
 /* room for a request of n bytes at the end of the buffer */
 static void *req(int type, size_t n)
@@ -175,6 +176,7 @@ static int read_some(int block)
 			break;
 		if (h->type == SX_EVENT) {
 			GR_EVENT ev;
+			events_read++;
 			memset(&ev, 0, sizeof(ev));
 			memcpy(&ev, h + 1, h->len - sizeof(*h) < sizeof(ev) ?
 			       h->len - sizeof(*h) : sizeof(ev));
@@ -650,7 +652,7 @@ void GrGetNextEventTimeout(GR_EVENT *ep, GR_TIMEOUT timeout)
 		if (sent_since_idle && ms != 0) {
 			k = poll(pf, 1 + ninfds, 0);
 			if (k == 0) {
-				simple(SX_IDLE, 0);
+				simple(SX_IDLE, events_read);
 				GrFlush();
 				sent_since_idle = 0;
 			}
@@ -806,12 +808,35 @@ void GrGetGCInfo(GR_GC_ID gc, GR_GC_INFO *gcip)
 	gcip->usebackground = g->usebg;
 }
 
+/*
+ * sx_pixel's search of the palette for each colour change was a good
+ * part of the desktop's time drawing a menu (callgrind): programs set
+ * the same few colours over and over, so remember the last ones.
+ */
+static int pixel_of(GR_COLOR c)
+{
+	static GR_COLOR cc[4];
+	static int cp[4], next, used;
+	int i;
+
+	for (i = 0; i < used; i++)
+		if (cc[i] == c)
+			return cp[i];
+	i = next;
+	next = (next + 1) & 3;
+	if (used < 4)
+		used++;
+	cc[i] = c;
+	cp[i] = sx_pixel(c);
+	return cp[i];
+}
+
 void GrSetGCForeground(GR_GC_ID gc, GR_COLOR c)
 {
 	struct gc *g = getgc(gc);
 
 	g->fgc = c;
-	g->fg = sx_pixel(c);
+	g->fg = pixel_of(c);
 }
 
 void GrSetGCBackground(GR_GC_ID gc, GR_COLOR c)
@@ -819,7 +844,7 @@ void GrSetGCBackground(GR_GC_ID gc, GR_COLOR c)
 	struct gc *g = getgc(gc);
 
 	g->bgc = c;
-	g->bg = sx_pixel(c);
+	g->bg = pixel_of(c);
 }
 
 void GrSetGCUseBackground(GR_GC_ID gc, GR_BOOL flag) { getgc(gc)->usebg = flag; }
