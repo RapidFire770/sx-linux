@@ -14,7 +14,7 @@
  * a Microsoft serial mouse (the touchpad on COM2), the keyboard on stdin.
  * Keys: Esc or q quits, o switches between full and outline drag, b runs
  * the benchmark. "sxdemo bench" runs the benchmark, prints the numbers and
- * exits.
+ * exits. "sxdemo bus" times the video memory's bus (see bus()).
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -731,6 +731,186 @@ static void open_serial_mouse(void)
 	}
 }
 
+/* ---- how fast the VGA's bus is ("sxdemo bus") ----
+ *
+ * sxwin's paints are VGA writes, so their speed is set by how long one
+ * write takes on the laptop's ISA bus, and by whether a 16- or 32-bit
+ * write goes over as one transfer or is split into bytes (an 8-bit
+ * card, or MEMCS16 off). This times byte, word and dword writes and
+ * reads, latch copies and port writes in spare video memory, prints
+ * the Cirrus chip's bus and memory settings, and with "bus 16" turns
+ * the chip's 16-bit memory signal on for a second try (put back after).
+ */
+
+static void cleanup(void);
+
+#define BUS_N	16384			/* bytes per pass, in spare memory */
+#define BUS_REP	8
+
+static u8 busbuf[BUS_N];
+
+static int seq_in(int i)
+{
+	outb(i, 0x3C4);
+	return inb(0x3C5);
+}
+
+static void seq_out(int i, int v)
+{
+	outb(i, 0x3C4);
+	outb(v, 0x3C5);
+}
+
+static int crt_in(int i)
+{
+	outb(i, 0x3D4);
+	return inb(0x3D5);
+}
+
+/* run one way of moving BUS_N bytes BUS_REP times; us per byte */
+static double bus_time(int how)
+{
+	volatile u8 *v = vga + OFFSCREEN;
+	long t0;
+	int r;
+
+	t0 = now_us();
+	for (r = 0; r < BUS_REP; r++) {
+		void *d = (void *)v, *sv = (void *)v;
+		u8 *b = busbuf;
+		int n;
+		switch (how) {
+		case 0:		/* byte writes */
+			n = BUS_N;
+			__asm__ volatile ("cld; rep stosb" : "+D" (d), "+c" (n)
+					  : "a" (0x55) : "memory");
+			break;
+		case 1:		/* word writes */
+			n = BUS_N / 2;
+			__asm__ volatile ("cld; rep stosw" : "+D" (d), "+c" (n)
+					  : "a" (0x5555) : "memory");
+			break;
+		case 2:		/* dword writes */
+			n = BUS_N / 4;
+			__asm__ volatile ("cld; rep stosl" : "+D" (d), "+c" (n)
+					  : "a" (0x55555555) : "memory");
+			break;
+		case 3:		/* byte reads */
+			n = BUS_N;
+			__asm__ volatile ("cld; rep movsb" : "+D" (b), "+S" (sv),
+					  "+c" (n) : : "memory");
+			break;
+		case 4:		/* word reads */
+			n = BUS_N / 2;
+			__asm__ volatile ("cld; rep movsw" : "+D" (b), "+S" (sv),
+					  "+c" (n) : : "memory");
+			break;
+		case 5:		/* RAM to video, as sxwin paints (memcpy) */
+			memcpy((void *)v, busbuf, BUS_N);
+			break;
+		case 6:		/* latch copy: a read and a write a byte */
+			n = BUS_N / 2;
+			sv = (void *)(v + BUS_N / 2);
+			gc(5, 1);
+			__asm__ volatile ("cld; rep movsb" : "+D" (d), "+S" (sv),
+					  "+c" (n) : : "memory");
+			gc(5, 0);
+			break;
+		case 7:		/* RAM to RAM, for the CPU's own speed */
+			memcpy(busbuf, busbuf + BUS_N / 2, BUS_N / 2);
+			memcpy(busbuf + BUS_N / 2, busbuf, BUS_N / 2);
+			break;
+		case 8:		/* port writes (map mask), BUS_N of them */
+			for (n = 0; n < BUS_N; n++)
+				outw(0x0F02, 0x3C4);
+			break;
+		}
+	}
+	return (double)(now_us() - t0) / ((double)BUS_N * BUS_REP);
+}
+
+static void bus(int try16)
+{
+	static const char *what[] = {
+		"byte writes", "word writes", "dword writes", "byte reads",
+		"word reads", "memcpy RAM to video", "latch copies",
+		"memcpy RAM to RAM", "port writes"
+	};
+	double t[9];
+	int i, lock, sr08, sr0f, sr17, sr1f, cr27, k;
+	volatile long spin;
+	long t0;
+
+	vga_reset();
+	mapmask(1);
+	for (i = 0; i < 9; i++)
+		t[i] = bus_time(i);
+	mapmask(0xF);
+	/* the CPU: a counted loop, about 3 instructions a turn */
+	t0 = now_us();
+	for (spin = 0; spin < 200000; spin++)
+		;
+	k = (int)(now_us() - t0);
+
+	lock = seq_in(6);
+	seq_out(6, 0x12);		/* unlock the Cirrus registers */
+	sr08 = seq_in(8);
+	sr0f = seq_in(0x0F);
+	sr17 = seq_in(0x17);
+	sr1f = seq_in(0x1F);
+	cr27 = crt_in(0x27);
+
+	cleanup();			/* text mode back, to print */
+	printf("sxdemo bus test (video memory, %d bytes x %d)\n", BUS_N, BUS_REP);
+	for (i = 0; i < 9; i++)
+		printf("  %-24s %6.3f us %s\n", what[i], t[i],
+		       i == 8 ? "each" : "a byte");
+	printf("  word / byte write: %.2f  (about 1 = 16-bit transfers, "
+	       "2 = split into bytes)\n", t[1] / t[0]);
+	printf("  CPU loop: %d us for 200000 turns\n", k);
+	printf("Cirrus: SR06 %02x  CR27 %02x (chip id)  SR08 %02x (bit 6 = "
+	       "16-bit memory off: %s)\n", lock, cr27, sr08,
+	       sr08 & 0x40 ? "yes" : "no");
+	printf("  SR0F %02x (memory width code %d)  SR17 %02x (bus type "
+	       "code %d)  SR1F %02x (MCLK %.1f MHz)\n", sr0f,
+	       (sr0f >> 3) & 3, sr17, (sr17 >> 3) & 7, sr1f,
+	       14.31818 * (sr1f & 0x3F) / 8);
+
+	if (try16 && (sr08 & 0x40)) {
+		double w8, w16, w32;
+		/* back to graphics for the second try */
+		fbfd = open("/dev/fb0", O_RDWR);
+		vga = fbfd < 0 ? MAP_FAILED :
+			mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_SHARED,
+			     fbfd, 0);
+		if (vga == MAP_FAILED) {
+			vga = NULL;
+			perror("/dev/fb0");
+			seq_out(6, lock);
+			return;
+		}
+		if (ttyfd >= 0)
+			ioctl(ttyfd, KDSETMODE, KD_GRAPHICS);
+		seq_out(6, 0x12);
+		seq_out(8, sr08 & ~0x40);
+		vga_reset();
+		mapmask(1);
+		w8 = bus_time(0);
+		w16 = bus_time(1);
+		w32 = bus_time(5);
+		mapmask(0xF);
+		seq_out(8, sr08);	/* as it was */
+		seq_out(6, lock);
+		cleanup();
+		printf("With 16-bit memory on: byte %.3f, word %.3f, memcpy "
+		       "%.3f us a byte (put back to off)\n", w8, w16, w32);
+	} else if (try16) {
+		seq_out(6, lock);
+		printf("16-bit memory is already on.\n");
+	} else
+		seq_out(6, lock);
+}
+
 /* ---- the benchmark ---- */
 
 static void bench(void)
@@ -850,6 +1030,10 @@ int main(int argc, char **argv)
 	open_serial_mouse();
 
 	vga_reset();
+	if (argc > 1 && !strcmp(argv[1], "bus")) {
+		bus(argc > 2 && !strcmp(argv[2], "16"));
+		return 0;
+	}
 	make_windows();
 	{
 		long t0 = now_us();
