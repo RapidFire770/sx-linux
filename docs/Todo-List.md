@@ -18,7 +18,8 @@ zoom level.
 - [x] Text editor word wrap with and on and off toggle.
     - Done 2026-12-19 (PR 34): Edit > Word Wrap (with a check mark; also in the right-click menu) wraps long lines after a space, and is remembered in /etc/sxedit.wrap. Arrows, Home/End, the mouse and selections follow the rows. Checked in the PC preview.
 - [ ] Flesh out the text editor to make sure the it can edit the laptops config files and mark down files with a preview mode.
-- [ ] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
+- [x] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
+    - Done 2026-12-19 (PR 34): drag a file by its name onto a folder (also `..`) or into the other pane; a frame follows the pointer and the folder or pane it would go to is framed. On release Files asks Move, Copy or Cancel. Dragging one of several marked files takes them all; a folder can't go inside itself. A drag that starts beside the names still marks rows. Checked in the PC preview (move into a folder, copy of two files to the other pane, a folder into itself refused).
 - [x] System update in the software store should provide notes for the user to see is new / changed since their installed version.
     - Done 2026-12-19 (PR 34): the build writes the change titles (`sxsys.txt`) next to the System Update; the Store's System Update window lists the ones newer than the card's version, under a heading for each day, above the warning, with a scroll bar. The store server fetches the notes with the nightly. Checked in the PC preview with a store server.
 - [x] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.

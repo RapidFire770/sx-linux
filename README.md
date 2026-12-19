@@ -70,7 +70,10 @@ moved over to SX-Linux's own display server, `sxwin`:
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
   (text files open in the Text Editor); right-click > Print... prints
-  it. View > USB Stick shows a USB stick as `/usb`: FAT and FAT32
+  it. Drag a file by its name onto a folder, or into the other pane,
+  and Files asks whether to move or copy it there; drag one of several
+  marked files and they all go. A drag that starts beside the names
+  marks rows instead. View > USB Stick shows a USB stick as `/usb`: FAT and FAT32
   (long names too), and ext2, ext3 and ext4. An ext4 stick made by a
   newer Linux can often only be read, not changed; Files says so. View >
   Eject USB Stick says when it can come out. View > Format USB Stick...
