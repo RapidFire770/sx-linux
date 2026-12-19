@@ -76,6 +76,7 @@ enum {
 	SX_INJECTKEY,
 	SX_SCREENSHOT,
 	SX_TITLEFONT,	/* a[0] 1: title bars in SystemBold */
+	SX_IDLE,	/* the program waits for events: its drawing is done */
 	SX_NREQ
 };
 

@@ -75,6 +75,36 @@ long now_ms(void)
 	return ts.tv_sec * 1000L + ts.tv_nsec / 1000000;
 }
 
+static long now_us(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000000L + ts.tv_nsec / 1000;
+}
+
+/*
+ * Where the server's time goes, for sxwtest bench (SxServerStats):
+ * microseconds painting the screen, and handling requests (less the
+ * painting done inside a request, SxPaintSync's).
+ */
+static long st_paint, st_req, st_paint_in_req;
+static int in_req;
+
+static void paint_now(void)
+{
+	long t = now_us();
+	struct client *c;
+
+	screen_update();
+	t = now_us() - t;
+	st_paint += t;
+	if (in_req)
+		st_paint_in_req += t;
+	for (c = clients; c; c = c->next)
+		c->drew = 0;
+}
+
 /* ---- sending to programs ---- */
 
 static void flush_client(struct client *c)
@@ -305,7 +335,6 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 	int n, ox, oy, i;
 	int32_t *a = d->a;
 
-	(void)c;
 	p = draw_target(d->id, clip, &n, &ox, &oy, &t);
 	if (!p)
 		return;
@@ -412,7 +441,8 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 		break;
 	case SX_COPYAREA: {
 		struct win *sw = find_win(a[4]), *st;
-		int sx, sy;
+		struct rect s, dr;
+		int sx, sy, onscreen = 0;
 		if (!sw || sw->inputonly)
 			return;
 		st = top_of(sw);
@@ -420,7 +450,40 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 			return;
 		sx = abs_x(sw) - st->pic.bx * 8 + a[5];
 		sy = abs_y(sw) - st->pic.y + a[6];
+		/*
+		 * A scroll inside one uncovered window: copy on the screen
+		 * too (scroll_ok in screen.c), after painting what is
+		 * waiting, so the screen matches the picture before both
+		 * are copied.
+		 */
+		if (st == t && n == 1) {
+			int px = t->pic.bx * 8, py = t->pic.y;
+			dr = (struct rect){ ox + a[0], oy + a[1],
+				ox + a[0] + a[2], oy + a[1] + a[3] };
+			if (dr.x0 < clip[0].x0) dr.x0 = clip[0].x0;
+			if (dr.y0 < clip[0].y0) dr.y0 = clip[0].y0;
+			if (dr.x1 > clip[0].x1) dr.x1 = clip[0].x1;
+			if (dr.y1 > clip[0].y1) dr.y1 = clip[0].y1;
+			s.x0 = dr.x0 + sx - (ox + a[0]) + px;
+			s.y0 = dr.y0 + sy - (oy + a[1]) + py;
+			s.x1 = s.x0 + (dr.x1 - dr.x0);
+			s.y1 = s.y0 + (dr.y1 - dr.y0);
+			dr.x0 += px;
+			dr.x1 += px;
+			dr.y0 += py;
+			dr.y1 += py;
+			if (dr.x0 < dr.x1 && dr.y0 < dr.y1 &&
+			    scroll_ok(t, &s, &dr)) {
+				paint_now();
+				c->drew = 1;	/* it is still drawing */
+				onscreen = 1;
+			}
+		}
 		pic_copy(p, clip, n, ox + a[0], oy + a[1], &st->pic, sx, sy, a[2], a[3]);
+		if (onscreen) {
+			scroll_copy(&s, &dr);
+			return;
+		}
 		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
 		break;
 	}
@@ -444,6 +507,9 @@ static void handle(struct client *c, struct sx_hdr *h)
 	size_t len = h->len;
 	struct win *w = NULL;
 
+	c->idle = 0;
+	if (h->type != SX_IDLE)
+		c->drew = 1;
 	if (h->type >= SX_POINTS && h->type <= SX_AREA) {
 		if (len >= sizeof(struct sx_draw))
 			do_draw(c, (struct sx_draw *)h, len);
@@ -451,6 +517,10 @@ static void handle(struct client *c, struct sx_hdr *h)
 	}
 	if (len < sizeof(*r))
 		return;
+	if (h->type == SX_IDLE) {
+		c->idle = 1;
+		return;
+	}
 	if (h->type != SX_NEWWIN && h->type != SX_HELLO)
 		w = own_win(c, r->id);
 	switch (h->type) {
@@ -574,10 +644,18 @@ static void handle(struct client *c, struct sx_hdr *h)
 		}
 		break;
 	case SX_SYNC:
+		if (r->a[0] == 3) {	/* SxServerStats (sxwtest bench) */
+			int32_t st[2];
+			st[0] = st_paint;
+			st[1] = st_req - st_paint_in_req;
+			st_paint = st_req = st_paint_in_req = 0;
+			reply(c, st, sizeof(st));
+			break;
+		}
 		if (r->a[0] == 2)	/* SxSolid (sxwtest bench) */
 			screen_set_solid(r->a[1]);
 		else if (r->a[0])	/* SxPaintSync: paint first */
-			screen_update();
+			paint_now();
 		reply(c, NULL, 0);
 		break;
 	case SX_BELL:
@@ -599,7 +677,7 @@ static void handle(struct client *c, struct sx_hdr *h)
 		if (n < sizeof(path) && sizeof(*r) + n <= len) {
 			memcpy(path, r + 1, n);
 			path[n] = 0;
-			screen_update();
+			paint_now();
 			screen_shot(path);
 		}
 		reply(c, NULL, 0);
@@ -642,11 +720,26 @@ static void new_client(void)
  *   or PAINT_MAX_MS after it first came, not after every batch: each
  *   paint of a whole window is tens of milliseconds of VGA writes on
  *   the laptop, and a terminal scroll damages the whole window;
+ * - but at once when every program that drew since the last paint has
+ *   said it is waiting for events (SX_IDLE, sent by the library before
+ *   it blocks): its drawing is done, so a key or a click shows without
+ *   the 20 ms (30 with the kernel's 10 ms ticks) of waiting;
  * - the pointer moves at once in every round.
  */
 #define SLICE_MS	40
 #define PAINT_IDLE_MS	20
 #define PAINT_MAX_MS	100
+
+/* has every program that drew since the last paint finished drawing? */
+static int all_waiting(void)
+{
+	struct client *c;
+
+	for (c = clients; c; c = c->next)
+		if (!c->dead && (c->busy || c->inlen || (c->drew && !c->idle)))
+			return 0;
+	return 1;
+}
 
 /* handle whole requests until the deadline; returns how many */
 static int run_client(struct client *c, long deadline)
@@ -907,10 +1000,13 @@ int main(int argc, char **argv)
 		}
 		{
 			struct client *c;
-			long deadline = now_ms() + SLICE_MS;
+			long deadline = now_ms() + SLICE_MS, t0 = now_us();
+			in_req = 1;
 			for (c = clients; c; c = c->next)
 				if (!c->dead && c->inlen)
 					did += run_client(c, deadline);
+			in_req = 0;
+			st_req += now_us() - t0;
 		}
 		drop_dead();
 		t = now_ms();
@@ -927,9 +1023,9 @@ int main(int argc, char **argv)
 				busy |= c->busy;
 		}
 		if (screen_pending() &&
-		    ((!busy && t - last_data >= PAINT_IDLE_MS) ||
+		    ((!busy && (all_waiting() || t - last_data >= PAINT_IDLE_MS)) ||
 		     t - dmg_since >= PAINT_MAX_MS)) {
-			screen_update();
+			paint_now();
 			dmg_since = 0;
 		} else {
 			screen_pointer();
