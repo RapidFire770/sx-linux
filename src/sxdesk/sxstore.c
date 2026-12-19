@@ -920,18 +920,211 @@ static const char *const warn_text[] = {
 };
 #define WARN_LINES	(int)(sizeof(warn_text) / sizeof(warn_text[0]))
 
+/*
+ * What's new: the store server keeps NAME.txt beside a package NAME.tar
+ * (tools/mksysupdate.sh writes sxsys.txt), one "VERSION|change" line per
+ * change, newest first. The System Update dialog lists the ones newer
+ * than the card's version above its warning, under a heading for each
+ * day, wrapped to the list's width; the wheel, the scroll bar's arrows
+ * and track, and Up/Down/PgUp/PgDn scroll it. An older server without
+ * the file gives the plain warning.
+ */
+#define NOTES_MAX	16384
+#define NROWS_MAX	400
+#define NDAYS_MAX	64
+#define NOTE_H		(font_h + 2)
+
+struct nrow {
+	const char *s;		/* text (in notes, or a day heading) */
+	short n;		/* its length */
+	char kind;		/* 0 day heading, 1 a change's first row, 2 more */
+};
+static char *notes;			/* the server's text, NUL-ended */
+static struct nrow nrows[NROWS_MAX];
+static int nnrows, ntop, nshown;
+static char ndays[NDAYS_MAX][20];
+static int warn_w = WARN_W, warn_h = WARN_H, notes_h;
+static int notes_since;			/* the card has a version to compare */
+
+#define NOTES_X		12
+#define NOTES_Y		44
+#define NOTES_W		(warn_w - 24)
+#define NTEXT_W		(NOTES_W - SB_W - 8)	/* room for the text */
+
+static void add_nrow(const char *s, int n, int kind)
+{
+	if (nnrows < NROWS_MAX) {
+		nrows[nnrows].s = s;
+		nrows[nnrows].n = n;
+		nrows[nnrows].kind = kind;
+		nnrows++;
+	}
+}
+
+/* the width of s[0..n) */
+static int text_width_n(const char *s, int n)
+{
+	char buf[128];
+
+	if (n > (int)sizeof(buf) - 1)
+		n = sizeof(buf) - 1;
+	memcpy(buf, s, n);
+	buf[n] = '\0';
+	return text_width(buf);
+}
+
+/* the change s[0..n) as rows no wider than w, broken after spaces */
+static void wrap_note(const char *s, int n, int w)
+{
+	int kind = 1;
+
+	while (n > 0) {
+		int k = n, sp;
+		while (k > 1 && text_width_n(s, k) > w) {
+			for (sp = k - 1; sp > 0 && s[sp] != ' '; sp--)
+				;
+			k = sp > 0 ? sp : k - 1;
+		}
+		add_nrow(s, k, kind);
+		kind = 2;
+		while (k < n && s[k] == ' ')
+			k++;
+		s += k;
+		n -= k;
+	}
+}
+
+/* "261219.0120" -> "December 19" (the server's time, UTC) */
+static void day_name(const char *v, char *out, int max)
+{
+	static const char *const mon[12] = { "January", "February", "March",
+		"April", "May", "June", "July", "August", "September",
+		"October", "November", "December" };
+	int m = (v[2] - '0') * 10 + (v[3] - '0'), d = (v[4] - '0') * 10 + (v[5] - '0');
+
+	if (m < 1 || m > 12)
+		snprintf(out, max, "%.6s", v);
+	else
+		snprintf(out, max, "%s %d", mon[m - 1], d);
+}
+
+/* fetch the notes for package p and make the rows of those newer than
+ * what the card has; 0 if there are none to show */
+static int load_notes(struct pkg *p)
+{
+	char path[20], keep[sizeof(status)], *s, *e, *bar;
+	char lastday[7] = "";
+	int nd = 0, n;
+
+	nnrows = ntop = 0;
+	notes_since = p->inst[0] != '\0';
+	if (!notes && !(notes = malloc(NOTES_MAX)))
+		return 0;
+	n = strcspn(p->file, ".");
+	snprintf(path, sizeof(path), "%.*s.txt", n, p->file);
+	strcpy(keep, status);
+	if (http_get(path, -1, notes, NOTES_MAX) <= 0) {
+		set_status(keep);	/* an older server: no notes */
+		return 0;
+	}
+	for (s = notes; *s; s = e) {
+		e = s + strcspn(s, "\n");
+		if (*e)
+			*e++ = '\0';
+		bar = strchr(s, '|');
+		if (!bar || bar - s != 11)	/* yymmdd.HHMM| */
+			continue;
+		if (p->inst[0] && strncmp(s, p->inst, 11) <= 0)
+			break;			/* newest first: the rest are older */
+		n = strcspn(bar + 1, "\r");
+		if (!n)
+			continue;
+		if (strncmp(s, lastday, 6) && nd < NDAYS_MAX) {
+			memcpy(lastday, s, 6);
+			day_name(s, ndays[nd], sizeof(ndays[nd]));
+			add_nrow(ndays[nd], strlen(ndays[nd]), 0);
+			nd++;
+		}
+		wrap_note(bar + 1, n, NTEXT_W - 12);
+	}
+	return nnrows > 0;
+}
+
+static struct sbar notes_bar(void)
+{
+	struct sbar b;
+
+	b.x = NOTES_X + NOTES_W - 2 - SB_W;
+	b.y = NOTES_Y + 2;
+	b.h = notes_h - 4;
+	b.n = nnrows;
+	b.shown = nshown;
+	b.top = ntop;
+	return b;
+}
+
+static void notes_draw(void)
+{
+	int i, y = NOTES_Y + 3;
+	struct sbar b = notes_bar();
+
+	sunken(dlg, NOTES_X, NOTES_Y, NOTES_W, notes_h);
+	for (i = ntop; i < nnrows && i < ntop + nshown; i++, y += NOTE_H) {
+		struct nrow *r = &nrows[i];
+		char buf[128];
+		int n = r->n < (int)sizeof(buf) - 1 ? r->n : (int)sizeof(buf) - 1;
+
+		/* each row's background first, then its text over it */
+		fill(dlg, C_WHITE, NOTES_X + 2, y - 1, NOTES_W - 4 - SB_W, NOTE_H);
+		memcpy(buf, r->s, n);
+		buf[n] = '\0';
+		if (r->kind == 0) {		/* a day: navy, drawn twice = bold */
+			text(dlg, C_NAVY, NOTES_X + 6, y, buf);
+			text(dlg, C_NAVY, NOTES_X + 7, y, buf);
+		} else {
+			if (r->kind == 1)
+				fill(dlg, C_BLACK, NOTES_X + 9, y + font_h / 2 - 1, 3, 3);
+			text(dlg, C_BLACK, NOTES_X + 18, y, buf);
+		}
+	}
+	if (y < NOTES_Y + notes_h - 2)
+		fill(dlg, C_WHITE, NOTES_X + 2, y - 1, NOTES_W - 4 - SB_W,
+			NOTES_Y + notes_h - 1 - y);
+	sb_draw(dlg, &b);
+}
+
+static void notes_scroll(int d)
+{
+	int t = ntop + d;
+
+	if (t > nnrows - nshown)
+		t = nnrows - nshown;
+	if (t < 0)
+		t = 0;
+	if (t != ntop) {
+		ntop = t;
+		notes_draw();
+	}
+}
+
 static void warn_draw(void)
 {
-	int i;
+	int i, y = 28;
 
-	fill(dlg, C_FACE, 0, 0, WARN_W, WARN_H);
-	raised(dlg, 0, 0, WARN_W, WARN_H);
-	fill(dlg, C_NAVY, 3, 3, WARN_W - 6, 18);
+	fill(dlg, C_FACE, 0, 0, warn_w, warn_h);
+	raised(dlg, 0, 0, warn_w, warn_h);
+	fill(dlg, C_NAVY, 3, 3, warn_w - 6, 18);
 	text(dlg, C_WHITE, 8, 3 + (18 - font_h) / 2, "System Update");
+	if (nnrows) {
+		text(dlg, C_BLACK, 12, 26, notes_since ?
+			"What's new since your version:" : "What's new:");
+		notes_draw();
+		y = NOTES_Y + notes_h + 8;
+	}
 	for (i = 0; i < WARN_LINES; i++)
-		text(dlg, C_BLACK, 12, 28 + i * (font_h + 2), warn_text[i]);
-	button(dlg, WARN_W / 2 - BTN_W - 4, WARN_H - 32, BTN_W, "Update", 1);
-	button(dlg, WARN_W / 2 + 4, WARN_H - 32, BTN_W, "Cancel", 1);
+		text(dlg, C_BLACK, 12, y + i * (font_h + 2), warn_text[i]);
+	button(dlg, warn_w / 2 - BTN_W - 4, warn_h - 32, BTN_W, "Update", 1);
+	button(dlg, warn_w / 2 + 4, warn_h - 32, BTN_W, "Cancel", 1);
 }
 
 static void dlg_draw(void)
@@ -962,8 +1155,33 @@ static void dlg_new(int w, int h)
 
 static void warn_open(void)
 {
+	int i, fit;
+
 	dlg_warn = 1;
-	dlg_new(WARN_W, WARN_H);
+	warn_w = WARN_W;
+	warn_h = WARN_H;
+	nnrows = 0;
+	for (i = 0; i < npkgs; i++)
+		if (!pkgs[i].hdr && !strcmp(pkgs[i].id, "system"))
+			break;
+	warn_w = win_w - 16 < 460 ? win_w - 16 : 460;
+	if (warn_w < WARN_W)
+		warn_w = WARN_W;
+	if (i < npkgs && load_notes(&pkgs[i])) {
+		/* as many rows as the window leaves room for, 3 to 10 */
+		fit = (win_h - 16 - NOTES_Y - 8 - WARN_LINES * (font_h + 2) - 44 - 6) /
+			NOTE_H;
+		nshown = fit < 3 ? 3 : fit > 10 ? 10 : fit;
+		if (nshown > nnrows)
+			nshown = nnrows;
+		notes_h = nshown * NOTE_H + 6;
+		warn_h = NOTES_Y + notes_h + 8 + WARN_LINES * (font_h + 2) + 44;
+	} else
+		warn_w = WARN_W;
+	dlg_new(warn_w, warn_h);
+	if (nnrows)
+		GrSelectEvents(dlg, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
+			GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_WHEEL);
 }
 
 static void warn_done(int ok)
@@ -1023,6 +1241,14 @@ static void dlg_done(int ok)
 
 static void dlg_key(int ch)
 {
+	if (dlg_warn && nnrows) {
+		switch (ch) {
+		case MWKEY_UP:       notes_scroll(-1); return;
+		case MWKEY_DOWN:     notes_scroll(1); return;
+		case MWKEY_PAGEUP:   notes_scroll(-nshown); return;
+		case MWKEY_PAGEDOWN: notes_scroll(nshown); return;
+		}
+	}
 	if (ch == MWKEY_ENTER || ch == '\n' || ch == '\r')
 		dlg_done(1);
 	else if (ch == MWKEY_ESCAPE)
@@ -1033,11 +1259,27 @@ static void dlg_key(int ch)
 		field_draw(&dlg_f, dlg, 14, 48, DLG_W - 28, 18, 1);
 }
 
-/* a click in the text box puts the cursor there */
-static void dlg_press(int x, int y)
+/* a click in the text box puts the cursor there; in the System Update's
+ * notes, the wheel and the scroll bar scroll */
+static void dlg_press(int x, int y, int buttons)
 {
-	if (dlg_warn)
+	if (dlg_warn) {
+		struct sbar b;
+		if (!nnrows)
+			return;
+		if (buttons & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
+			notes_scroll(buttons & GR_BUTTON_SCROLLUP ? -3 : 3);
+			return;
+		}
+		b = notes_bar();
+		switch (sb_hit(&b, x, y)) {
+		case SB_UP:	notes_scroll(-1); break;
+		case SB_DOWN:	notes_scroll(1); break;
+		case SB_PGUP:	notes_scroll(-nshown); break;
+		case SB_PGDN:	notes_scroll(nshown); break;
+		}
 		return;
+	}
 	if (x >= 14 && x < DLG_W - 14 && y >= 46 && y < 68) {
 		field_click(&dlg_f, x - 14);
 		field_draw(&dlg_f, dlg, 14, 48, DLG_W - 28, 18, 1);
@@ -1046,7 +1288,7 @@ static void dlg_press(int x, int y)
 
 static void dlg_click(int x, int y)
 {
-	int w = dlg_warn ? WARN_W : DLG_W, h = dlg_warn ? WARN_H : DLG_H;
+	int w = dlg_warn ? warn_w : DLG_W, h = dlg_warn ? warn_h : DLG_H;
 
 	if (y < h - 32 || y >= h - 32 + BTN_H)
 		return;
@@ -1221,7 +1463,8 @@ int main(int argc, char **argv)
 			if (!dlg)
 				click(&ev.button);
 			else if (ev.button.wid == dlg)
-				dlg_press(ev.button.x, ev.button.y);
+				dlg_press(ev.button.x, ev.button.y,
+					  ev.button.changebuttons);
 			break;
 		case GR_EVENT_TYPE_BUTTON_UP:
 			sb_rep = rep_n = 0;

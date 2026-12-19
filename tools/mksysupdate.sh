@@ -18,7 +18,17 @@
 #   sys/boot/SYSLINUX.CFG  the boot menu
 # Links (BusyBox's programs) are not in it: sxpkg installs plain files.
 #
-# Needs: bash, tar, gzip, find.
+# OUTDIR/sxsys.txt (also in the bundle) holds the notes the Store shows
+# before an update, newest first, one "VERSION|title" line per change:
+# the titles of the commits that each merge into main brought (or of a
+# commit made on main itself), with the merge's time as the version, in
+# the same yymmdd.HHMM form as /etc/sxsys.ver, so the Store lists the
+# ones newer than the card's. Docs:, CI:, Build: and Tests: commits are
+# left out. Without git history there are no notes. sxpkg would refuse a
+# package with anything beside app.txt and sys/, so the notes stay out
+# of sxsys.tar.
+#
+# Needs: bash, tar, gzip, find, git (for the notes).
 set -euo pipefail
 STAGE=$1
 KERNEL=$2
@@ -45,9 +55,27 @@ printf 'id=system\nname=System Update\nversion=%s\nsystem=yes\nabout=%s\n' \
 	"$VERSION" "Kernel, desktop and programs from GitHub; restart afterwards" \
 	> "$pkg/app.txt"
 mkdir -p "$OUT"
+notes() {
+	git -C "$TOP" rev-parse --git-dir >/dev/null 2>&1 || return 0
+	TZ=UTC git -C "$TOP" log --first-parent -n 60 \
+		--date=format-local:%y%m%d.%H%M --format='%H %cd %P|%s' |
+	while IFS= read -r line; do
+		subj=${line#*|}
+		set -- ${line%%|*}
+		if [ $# -gt 3 ]; then	# a merge: the commits it brought
+			git -C "$TOP" log --no-merges --format=%s "$3..$1" |
+			while IFS= read -r t; do
+				printf '%s|%s\n' "$2" "$t"
+			done
+		else
+			printf '%s|%s\n' "$2" "$subj"
+		fi
+	done | grep -v -E '^[^|]*\|(Docs|CI|Build|Tests?):' || true
+}
+notes > "$OUT/sxsys.txt"
 tar --format=ustar --owner=0 --group=0 -C "$pkg" -cf "$OUT/sxsys.tar" app.txt sys
-cp "$OUT/sxsys.tar" "$@" "$bundle/"
+cp "$OUT/sxsys.tar" "$OUT/sxsys.txt" "$@" "$bundle/"
 tar --format=ustar --owner=0 --group=0 -C "$bundle" -czf "$OUT/sx-linux-store.tar.gz" \
-	sxsys.tar $(for p in "$@"; do basename "$p"; done)
+	sxsys.tar sxsys.txt $(for p in "$@"; do basename "$p"; done)
 echo "System Update $VERSION: $(tar -tf "$OUT/sxsys.tar" | grep -c -v '/$') files," \
-	"$(( $(stat -c %s "$OUT/sxsys.tar") / 1024 )) KB"
+	"$(( $(stat -c %s "$OUT/sxsys.tar") / 1024 )) KB, $(wc -l < "$OUT/sxsys.txt") notes"

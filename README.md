@@ -242,7 +242,10 @@ python3 tools/store-server.py --github
 It fetches the System Update and the Store's programs (the Music
 Player) of the newest nightly (and checks again at most every 10 minutes) and keeps backups in `store/backups/`. On the
 laptop, open the Store, press Server... and type the PC's address (the
-server prints it), then choose System Update and Update. It replaces the
+server prints it), then choose System Update and Update. The window that
+asks first lists what is new since your card's version (the titles of
+the changes, by day; scroll it with the wheel or the arrows), so you can
+still say Cancel. It replaces the
 kernel, the programs and the start-up scripts, but not your settings or
 files, and it only writes the ones that changed since your card's
 version: the kernel stays when nobody changed it. Restart afterwards.

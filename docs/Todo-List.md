@@ -19,7 +19,8 @@ zoom level.
     - Done 2026-12-19 (PR 34): Edit > Word Wrap (with a check mark; also in the right-click menu) wraps long lines after a space, and is remembered in /etc/sxedit.wrap. Arrows, Home/End, the mouse and selections follow the rows. Checked in the PC preview.
 - [ ] Flesh out the text editor to make sure the it can edit the laptops config files and mark down files with a preview mode.
 - [ ] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
-- [ ] System update in the software store should provide notes for the user to see is new / changed since their installed version.
+- [x] System update in the software store should provide notes for the user to see is new / changed since their installed version.
+    - Done 2026-12-19 (PR 34): the build writes the change titles (`sxsys.txt`) next to the System Update; the Store's System Update window lists the ones newer than the card's version, under a heading for each day, above the warning, with a scroll bar. The store server fetches the notes with the nightly. Checked in the PC preview with a store server.
 - [x] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.
     - Done 2026-12-19 (PR 34): drag a window by its title until the pointer touches the left or right side; an outline shows the half and the window fills it when you let go. Drag a snapped window's title to give it its old size back. With a window on each half, dragging the edge between them resizes both. Checked in the PC preview, with the outline and the whole-window drag.
 - [x] Click and drag to highlight multiple desktop icons to move them all around at the same time or using delete button to remove them.
