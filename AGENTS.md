@@ -147,6 +147,44 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   back before `rcK` prints. (In QEMU the screen after "System halted"
   reads all black in a screendump, before and after accounts.)
 
+- The clock is UTC. `/etc/TZ` (a POSIX TZ string, read by `profile`) sets
+  the local time for the shell and the desktop. Settings writes it (e.g.
+  `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
+  zone changes; SX-ELKS moved UTC instead, to keep the clock face.
+- `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
+  `poweroff` ends at "System halted"; the laptop is then switched off by
+  hand. `rcK` runs `sxsound off` (`src/sxsound`, SX-ELKS's) after the
+  TERM: the FM chip holds a note until it is keyed off, even through a
+  restart.
+- The kernel restarts with `reboot=bios,warm`: a soft jump back into the
+  BIOS, like DOS's Ctrl+Alt+Del. Every hard reset (keyboard controller,
+  the M6117 watchdog, a triple fault) can leave this AMIBIOS hanging
+  after "Pri Master" on the next boot, until the laptop is switched off
+  and on. Linux's own jump into the BIOS (`arch/x86/realmode/rm/reboot.S`)
+  set CR0's 486 cache bits (CD, NW) and ran `wbinvd` if they read back
+  set. The 386's unused CR0 bits read back as 1 (the Book386 reads
+  `fffffffb`), so `wbinvd` always ran; on a 386 it is an invalid opcode,
+  and with the real-mode IDT loaded that is a triple fault. So every
+  restart was a hard reset and hung now and then, more often as time went
+  on. `patches/linux/0004` leaves the cache bits alone and runs no
+  `wbinvd`: this fixed the hang (Josh, 2026-12-18: 10 of 10 restarts,
+  and every restart from the desktop).
+- **No 486 instructions in anything that runs on the laptop**, above all
+  in kernel, real-mode or assembly code: the trap emulator only handles
+  user programs. QEMU's oldest CPU is a 486, so it can't show this kind
+  of bug; 86Box or the laptop can.
+- Hardware facts found on the way: the BIOS clears all memory on a
+  `reboot=bios,warm` restart too, and the clock resets whenever the
+  laptop is switched off (see the RTC row below), so the laptop can't
+  tell after a boot whether the last restart hung.
+- `patches/linux/0003` adds `sxskip=` (floppy, parport, rtc, eisa,
+  i8042, ne, fb, serial, ata2 = pata_legacy's 0x170/IRQ 15 probe; `usb`
+  from patch 0005) to keep drivers from starting, for when a driver is
+  suspected of trouble: type it after a label, e.g. `boot: sx sxskip=usb`.
+- Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
+  messages go to COM1 too, and `/dev/console` stays the screen (the last
+  `console=` wins). The BIOS prints nothing to the serial port.
+
 ## User accounts
 
 Josh chose (2026-12-19) a sign-in window at every start, with root's
@@ -188,43 +226,6 @@ password and the first user made on the first start.
   the first user owns it, root writes anyway. `/trash` is 1777.
 - Backup (as root) keeps each file's owner in the tar and the `/home`
   links, and puts both back.
-- The clock is UTC. `/etc/TZ` (a POSIX TZ string, read by `profile`) sets
-  the local time for the shell and the desktop. Settings writes it (e.g.
-  `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
-  zone changes; SX-ELKS moved UTC instead, to keep the clock face.
-- `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
-  `poweroff` ends at "System halted"; the laptop is then switched off by
-  hand. `rcK` runs `sxsound off` (`src/sxsound`, SX-ELKS's) after the
-  TERM: the FM chip holds a note until it is keyed off, even through a
-  restart.
-- The kernel restarts with `reboot=bios,warm`: a soft jump back into the
-  BIOS, like DOS's Ctrl+Alt+Del. Every hard reset (keyboard controller,
-  the M6117 watchdog, a triple fault) can leave this AMIBIOS hanging
-  after "Pri Master" on the next boot, until the laptop is switched off
-  and on. Linux's own jump into the BIOS (`arch/x86/realmode/rm/reboot.S`)
-  set CR0's 486 cache bits (CD, NW) and ran `wbinvd` if they read back
-  set. The 386's unused CR0 bits read back as 1 (the Book386 reads
-  `fffffffb`), so `wbinvd` always ran; on a 386 it is an invalid opcode,
-  and with the real-mode IDT loaded that is a triple fault. So every
-  restart was a hard reset and hung now and then, more often as time went
-  on. `patches/linux/0004` leaves the cache bits alone and runs no
-  `wbinvd`: this fixed the hang (Josh, 2026-12-18: 10 of 10 restarts,
-  and every restart from the desktop).
-- **No 486 instructions in anything that runs on the laptop**, above all
-  in kernel, real-mode or assembly code: the trap emulator only handles
-  user programs. QEMU's oldest CPU is a 486, so it can't show this kind
-  of bug; 86Box or the laptop can.
-- Hardware facts found on the way: the BIOS clears all memory on a
-  `reboot=bios,warm` restart too, and the clock resets whenever the
-  laptop is switched off (see the RTC row below), so the laptop can't
-  tell after a boot whether the last restart hung.
-- `patches/linux/0003` adds `sxskip=` (floppy, parport, rtc, eisa,
-  i8042, ne, fb, serial, ata2 = pata_legacy's 0x170/IRQ 15 probe; `usb`
-  from patch 0005) to keep drivers from starting, for when a driver is
-  suspected of trouble: type it after a label, e.g. `boot: sx sxskip=usb`.
-- Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
-  messages go to COM1 too, and `/dev/console` stays the screen (the last
-  `console=` wins). The BIOS prints nothing to the serial port.
 
 ## The display server (sxwin)
 
@@ -404,7 +405,8 @@ Nothing is done until it has been seen working.
    (see SX-ELKS's AGENTS.md). `tests/qemu-run.py` boots `out/sx-linux.img`
    and runs steps (`keys:`, `mouse:`, `btn:`, `shot:`, `raw:`/`print:`
    HMP commands).
-   - Desktop: type `sxwin -p sxwtest` at the prompt. QEMU's mouse
+   - Desktop: log in as root at a text prompt (`boot: text`, or
+     Ctrl+Alt+F2) and type `sxwin -p sxwtest`. QEMU's mouse
      accelerates; take a `shot:` to see where the pointer is before a
      `btn:1`. `sxwtest bench` gives the drag, full-screen, text-screen
      and menu timings to compare with the laptop, twice: sxwin's way and
@@ -414,7 +416,8 @@ Nothing is done until it has been seen working.
      before 2026-12-19 left the paint out after the pacing came in.
      In QEMU VGA writes cost nothing, so there it shows only the CPU
      side.
-   - The image boots to the desktop. Ctrl+Esc opens the Start menu,
+   - The image boots to Set Up (a new card) or Sign In, then the
+     desktop. Ctrl+Esc opens the Start menu,
      arrows and Enter work in it; Start > Run... starts `sxwtest`.
      `boot: text` (type it at the `boot:` prompt) gives a plain prompt.
    - Most server logic can be tried faster on the host:
