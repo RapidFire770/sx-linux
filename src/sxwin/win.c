@@ -873,6 +873,15 @@ static void motion_event(void)
 	}
 }
 
+/* a resize arrow over a frame's edge (or while resizing), else the arrow */
+static void pointer_shape(struct win *mw, int x, int y)
+{
+	struct win *t = mw ? top_of(mw) : NULL;
+
+	screen_set_pointer(wm_pointer(!grabwin && t && t == mw && t != root ?
+				      t : NULL, x, y));
+}
+
 /* the pointer moved to x, y and the buttons are now newb */
 void mouse_event(int x, int y, int newb)
 {
@@ -892,9 +901,14 @@ void mouse_event(int x, int y, int newb)
 			wm_motion(x, y);
 		if (up && !(buttons & GR_BUTTON_ANY))
 			wm_button_up(x, y);
+		if (wm_busy())
+			return;
+		/* the drag is over: the pointer's shape for where it is now */
+		pointer_shape(win_at(x, y), x, y);
 		return;
 	}
 	mw = win_at(x, y);
+	pointer_shape(mw, x, y);
 	if (mw != mousewin) {
 		struct win *old = mousewin;
 		mousewin = mw;
@@ -915,8 +929,10 @@ void mouse_event(int x, int y, int newb)
 				raise_win(t);
 				if (!focus || !inside(focus, t))
 					set_focus(t->client);
-				if (mw == t && wm_button_down(t, x, y, down))
+				if (mw == t && wm_button_down(t, x, y, down)) {
+					pointer_shape(mw, x, y);
 					return;
+				}
 			}
 		}
 		button_event(GR_EVENT_TYPE_BUTTON_DOWN, down);

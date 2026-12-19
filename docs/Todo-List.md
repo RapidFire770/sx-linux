@@ -20,11 +20,14 @@ zoom level.
 - [ ] Flesh out the text editor to make sure the it can edit the laptops config files and mark down files with a preview mode.
 - [ ] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
 - [ ] System update in the software store should provide notes for the user to see is new / changed since their installed version.
-- [ ] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.
+- [x] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.
+    - Done 2026-12-19 (PR 34): drag a window by its title until the pointer touches the left or right side; an outline shows the half and the window fills it when you let go. Drag a snapped window's title to give it its old size back. With a window on each half, dragging the edge between them resizes both. Checked in the PC preview, with the outline and the whole-window drag.
 - [ ] Click and drag to highlight multiple desktop icons to move them all around at the same time or using delete button to remove them.
-- [ ] Mouse should change icons when at the edges of a window to one that represents that it can drag to resize.
+- [x] Mouse should change icons when at the edges of a window to one that represents that it can drag to resize.
+    - Done 2026-12-19 (PR 34): over a window's edge the pointer is a two-headed arrow (left-right, up-down, or diagonal at the corners, which now reach 16 pixels along each edge). Checked in the PC preview.
 - [ ] CPU usage and Memory usage indictor icons by the clock that can be clicked on to show more information. (Replaces the basic memory free status line)
-- [ ] Click and drag the top bar of a program to un-maximize the window. Double click the bar to maxmize.
+- [x] Click and drag the top bar of a program to un-maximize the window. Double click the bar to maxmize.
+    - Done 2026-12-19 (PR 34): dragging a maximized window's title bar gives it its own size back under the pointer and goes on moving it. Double-clicking the title bar maximizes or restores (this already worked). Checked in the PC preview.
 - [ ] More user customizable theming for things like the Window colors, fonts, etc...
 - [ ] Print preview the user can turn on to see what the printed document should look like based on their chosen settings.
 - [ ] Proper user accounts. At a fresh card flash have the user create root password then create a user account with sudo privledges.

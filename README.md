@@ -40,8 +40,13 @@ moved over to SX-Linux's own display server, `sxwin`:
 - Windows you can drag, resize, maximize, minimize and close, with the
   touchpad, the PS/2 mouse (and its wheel) and the keyboard. Dragging a
   window by its title bar moves an outline; the window follows when you
-  let go of the button. Alt+F4 closes
-  a window. Ctrl+Alt+Backspace leaves the desktop at once.
+  let go of the button. Double-click a title bar to maximize the window
+  or bring it back; drag the title bar of a maximized window to give it
+  its own size again. The pointer becomes a two-headed arrow over an edge
+  or corner you can drag to resize. Drag a window until the pointer
+  touches the left or right side of the screen and it fills that half;
+  with a window on each half, drag the edge between them to resize both.
+  Alt+F4 closes a window. Ctrl+Alt+Backspace leaves the desktop at once.
 
 - The Terminal (Start > System > Terminal, the desktop icon, or
   right-click the desktop > Open Terminal): a shell in a window. Drag its

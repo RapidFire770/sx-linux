@@ -222,6 +222,21 @@ SX-ELKS programs port with small changes; the server underneath is new.
   `outline`) to `/etc/sxwin.drag`, which sxwin reads at the start of each
   drag. `SXWIN_FULLDRAG=1` (or `0`) in sxwin's environment wins over the
   file; `sxwtest bench` measures live moves either way.
+- Frame edges (`frame_edges` in `wm.c`): the 3-pixel border, plus 16
+  pixels along an edge from each corner for the diagonal resize. The
+  pointer's shape (`screen_set_pointer`: the arrow or one of four resize
+  arrows, each with a hot spot) follows `wm_pointer` on every mouse event
+  and stays as it was for the whole of a resize. Headless shots show
+  the pointer with `SXWIN_SHOTPTR=1`.
+- Maximized and snapped windows keep their old place in `rx`..`rh`. A
+  title drag of either restores that size once the pointer has moved 4
+  pixels, under the point where the button went down. A title drag that
+  reaches x 0 or 639 shows the half's outline and snaps there on release
+  (`snapped` 1 or 2); a whole-window drag stops moving the window while
+  that outline is up, since a latch copy would copy the XOR outline too.
+  `is_snapped` checks the geometry is still a half's, so anything else
+  that moved the window ends it. Two snapped windows that meet share the
+  inner edge: a resize there resizes both, each kept at least `MINW`.
 - `GrClearArea` on a frame redraws the frame (`wm_draw`) instead of
   filling it: Settings does that to every window after a new colour
   scheme (`GrSetSysColor`), as Nano-X's window manager did.

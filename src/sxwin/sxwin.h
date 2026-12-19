@@ -75,7 +75,8 @@ struct win {
 	struct win *frame;	/* a program's top-level window: its frame */
 	struct win *client;	/* a frame: the program's window in it */
 	int maximized;
-	int rx, ry, rw, rh;	/* frame before it was maximized */
+	int snapped;		/* 1 left half, 2 right half of the screen */
+	int rx, ry, rw, rh;	/* frame before it was maximized or snapped */
 	struct win *hashnext;
 };
 
@@ -151,6 +152,9 @@ void screen_paint_all(void);
 void pointer_moved(void);
 void screen_shot(const char *path);
 void scr_outline(int x, int y, int w, int h);	/* XOR, call twice */
+/* pointer shapes: the arrow, and the resize arrows over a window's edge */
+enum { PTR_ARROW, PTR_WE, PTR_NS, PTR_NWSE, PTR_NESW, PTR_COUNT };
+void screen_set_pointer(int shape);
 int move_top(struct win *t, int nx, int ny);	/* latch copy if it can */
 extern int ptr_x, ptr_y;
 
@@ -198,6 +202,7 @@ int wm_button_down(struct win *f, int x, int y, int b);
 int wm_busy(void);
 void wm_motion(int x, int y);
 void wm_button_up(int x, int y);
+int wm_pointer(struct win *t, int x, int y);
 void wm_focus_changed(struct win *oldf, struct win *newf);
 struct win *frame_of(struct win *w);
 void wm_resized(struct win *client);
