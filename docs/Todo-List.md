@@ -10,9 +10,11 @@
 - [ ] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
 
 ## Features:
-- [ ] Image viewer should update the zoom percentage display before changing the actual image zoom. Right now when using the scroll wheel it is hard to tell how far your zooming in until after its already trying to change the image
+- [x] Image viewer should update the zoom percentage display before changing the actual image zoom. Right now when using the scroll wheel it is hard to tell how far your zooming in until after its already trying to change the image
 zoom level.
-- [ ] Text editor highlighting with the keyboard using shift plus arrow keys.
+    - Done 2026-12-19 (PR 34): each wheel step (and +, -, Zoom in/out) shows the new percentage at once; the picture is drawn for the last one when the wheel has stopped for a third of a second. Checked in the PC preview.
+- [x] Text editor highlighting with the keyboard using shift plus arrow keys.
+    - Done 2026-12-19 (PR 34): Shift with the arrows, Home and End selects; Cut, Copy and typing over it work as with a mouse selection. Checked in the PC preview.
 - [ ] Text editor word wrap with and on and off toggle.
 - [ ] Flesh out the text editor to make sure the it can edit the laptops config files and mark down files with a preview mode.
 - [ ] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.

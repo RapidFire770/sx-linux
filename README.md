@@ -67,7 +67,8 @@ moved over to SX-Linux's own display server, `sxwin`:
 - The Text Editor (Start > Accessories > Text Editor, the desktop icon,
   or open a text file in Files): File > New, Open, Save, Save As, Edit >
   Cut, Copy, Paste and Select All (also Ctrl+X/C/V, and right-click),
-  selecting with the mouse, the scroll bars and the wheel, and long lines
+  selecting with the mouse or with Shift and the arrows, Home and End,
+  the scroll bars and the wheel, and long lines
   that scroll sideways. Files of up to 16,000 lines. It shares its
   clipboard with the Terminal. File > Print... saves the file and opens
   the Print window.
@@ -143,7 +144,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   double-click one, or choose it and press Enter. Zoom in, Zoom out,
   Fit (the whole picture in the window) and 100% are on the tool bar,
   and on the keys +, -, F and 1. The mouse wheel zooms where the
-  pointer is, a double-click zooms in there and the right button zooms
+  pointer is (the tool bar shows the new percentage at once, and the
+  picture follows once the wheel stops), a double-click zooms in there and the right button zooms
   out. Drag the picture, or use the arrows, Page Up/Down, Home and End,
   to move around in it. Maximize the window for a bigger view. Print
   sends the picture to the Print window, so the PC's printer prints it

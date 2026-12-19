@@ -1314,6 +1314,7 @@ typedef struct {
     int code;
     int ch;
     int ctrl;
+    int shift;      /* SX-Linux: Shift+cursor keys select */
 } KeyInfo;
 
 static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
@@ -1326,6 +1327,7 @@ static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
     k.code = K_NONE;
     k.ch = 0;
     k.ctrl = 0;
+    k.shift = 0;
 
     key = (int)ks->ch;
     ch = (int)ks->ch;
@@ -1334,6 +1336,11 @@ static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
     if (mods & MWKMOD_CTRL) {
         k.ctrl = 1;
     }
+#ifdef MWKMOD_SHIFT
+    if (mods & MWKMOD_SHIFT) {
+        k.shift = 1;
+    }
+#endif
 
     /* Ctrl+letter may come as the letter with Ctrl, or as a control code */
     if ((k.ctrl && (ch == 's' || ch == 'S')) || ch == 19) {
@@ -1583,6 +1590,37 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
     paint_set(PAINT_NONE, cy, cx);
 
     k = translate_key(ks);
+
+    /*
+     * SX-Linux: Shift with a cursor key selects, from where the cursor
+     * was to where it goes, as with a mouse drag. The selection keeps its
+     * start while Shift is held; a cursor key without Shift drops it.
+     */
+    if (k.shift && (k.code == K_LEFT || k.code == K_RIGHT || k.code == K_UP ||
+                    k.code == K_DOWN || k.code == K_HOME || k.code == K_END)) {
+        if (!sel_on) {
+            sel_on = 1;
+            sel_line = cy;
+            sel_col = cx;
+        }
+        switch (k.code) {
+        case K_LEFT:  move_left(); break;
+        case K_RIGHT: move_right(); break;
+        case K_UP:    move_up(); break;
+        case K_DOWN:  move_down(); break;
+        case K_HOME:  cx = 0; break;
+        default:      ensure_edit_current(); cx = edit_len; break;
+        }
+        if (cy == old_cy) {
+            if (cx != old_cx) {
+                paint_set(PAINT_LINE_TAIL, cy, cx < old_cx ? cx : old_cx);
+            }
+        } else {
+            paint_set(PAINT_FROM_LINE, cy < old_cy ? cy : old_cy, 0);
+        }
+        keep_cursor_visible();
+        return 0;
+    }
 
     /* SX-ELKS: clipboard keys, and keys that replace or drop a selection */
     if (k.code == K_CUT || k.code == K_COPY || k.code == K_PASTE) {
