@@ -2759,7 +2759,13 @@ static void dlg_open(int kind, int w, int h, const char *title)
     p.flags = GR_WM_FLAGS_TITLE;
     p.title = (char *)title;
     GrSetWMProperties(dlg, &p);
+#if SXLINUX
+    /* the wheel too, for the Open list (it reaches only windows that ask) */
+    GrSelectEvents(dlg, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
+                   GR_EVENT_MASK_WHEEL);
+#else
     GrSelectEvents(dlg, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN);
+#endif
     GrMapWindow(dlg);
     GrRaiseWindow(dlg);
 }
@@ -3081,6 +3087,23 @@ static void fd_key(int ch)
         fd_draw_field();
     }
 }
+
+#if SXLINUX
+/* the mouse wheel over the Open / Save As dialog scrolls its list */
+static void fd_wheel(int d)
+{
+    int top = fd_top + d;
+
+    if (top > fd_n - FD_ROWS)
+        top = fd_n - FD_ROWS;
+    if (top < 0)
+        top = 0;
+    if (top == fd_top)
+        return;
+    fd_top = top;
+    fd_draw_list();
+}
+#endif
 
 static void fd_button(int x, int y, GR_TIMEOUT t)
 {
@@ -4025,6 +4048,10 @@ int main(int argc, char **argv)
                 if (dlg_kind == D_NONE && !fmenu)
                     scroll_to(sb_first() +
                         ((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3));
+#if SXLINUX
+                else if (dlg_kind == D_OPEN || dlg_kind == D_SAVEAS)
+                    fd_wheel((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3);
+#endif
                 break;
             }
             GrSetFocus(frame);          /* a click makes the editor active */
