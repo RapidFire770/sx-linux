@@ -1,10 +1,10 @@
 # To Do List for SX-Linux
 ## Bugs:
-- [ ] When running a system update the kernel update warning box doesn't fully go away until the update is done. See image.
-- [ ] Program icons missing from task bar for image viewer and scan programs.
-- [ ] Right click on a program in the start menu causes the menu to close and just the right click portion of the menu to stay on screen. See attached image.
-- [ ] Default opening size for the image viewer is to large. It fills basically the whole screen at startup and the buttons are too large making the text information leave the right side of the window.
-- [ ] Scan app seemed to freeze up. I could minimize and display it again but it would not let me close it or click on any of the buttons in the application.
+- [x] When running a system update the kernel update warning box doesn't fully go away until the update is done. See image.
+- [x] Program icons missing from task bar for image viewer and scan programs.
+- [x] Right click on a program in the start menu causes the menu to close and just the right click portion of the menu to stay on screen. See attached image.
+- [x] Default opening size for the image viewer is to large. It fills basically the whole screen at startup and the buttons are too large making the text information leave the right side of the window.
+- [x] Scan app seemed to freeze up. I could minimize and display it again but it would not let me close it or click on any of the buttons in the application.
 
 ## Performance:
 - [ ] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
