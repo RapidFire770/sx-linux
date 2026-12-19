@@ -2185,6 +2185,7 @@ sb_draw(int force)
 {
     static int last_ty = -1, last_th = -1, last_on = -1;
     int     ty, th, k, c = SB_W / 2 - 1, bot = sb_h - SB_W;
+    int     oty = last_ty, oth = last_th;
 
     if (!sbar || sb_h < 2 * SB_W)
         return;
@@ -2195,6 +2196,23 @@ sb_draw(int force)
     last_th = th;
     /* the track around the thumb */
     (GrSetGCForeground)(sgc, MWRGB(224, 224, 224));
+    if (!force && oth > 0 && th > 0 && last_on == (hcount != 0)) {
+        /*
+         * Only the thumb moved: the track where it was, then the thumb.
+         * The whole track for each turn of the wheel was about a fifth
+         * of a scroll's time on the laptop.
+         */
+        int     a = oty, b = oty + oth;
+
+        if (a < ty)
+            (GrFillRect)(sbar, sgc, 0, a, SB_W, (b < ty ? b : ty) - a);
+        if (b > ty + th) {
+            a = a > ty + th ? a : ty + th;
+            (GrFillRect)(sbar, sgc, 0, a, SB_W, b - a);
+        }
+        sb_raised(0, ty, SB_W, th);
+        return;
+    }
     if (!th)
         (GrFillRect)(sbar, sgc, 0, SB_W, SB_W, bot - SB_W);
     else {
