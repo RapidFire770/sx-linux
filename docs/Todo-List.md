@@ -26,7 +26,8 @@ zoom level.
     - Done 2026-12-19 (PR 34): drag a box on the desktop to select the icons it touches (Ctrl+click adds or takes away one). Drag any of them to move them all, keeping their places relative to each other; an icon in the way moves to a place they left. Delete (or right-click > Remove from Desktop) takes them all off. Checked in the PC preview.
 - [x] Mouse should change icons when at the edges of a window to one that represents that it can drag to resize.
     - Done 2026-12-19 (PR 34): over a window's edge the pointer is a two-headed arrow (left-right, up-down, or diagonal at the corners, which now reach 16 pixels along each edge). Checked in the PC preview.
-- [ ] CPU usage and Memory usage indictor icons by the clock that can be clicked on to show more information. (Replaces the basic memory free status line)
+- [x] CPU usage and Memory usage indictor icons by the clock that can be clicked on to show more information. (Replaces the basic memory free status line)
+    - Done 2026-12-19 (PR 34): two small meters left of the clock, CPU use over the last samples (green, every 2 s) and memory used by programs (yellow), in place of the free memory text. A click on them opens the System panel: a CPU graph of the last 3.5 minutes, load, processes, time since start-up, and memory as programs, disk cache and unused. Checked in the PC preview.
 - [x] Click and drag the top bar of a program to un-maximize the window. Double click the bar to maxmize.
     - Done 2026-12-19 (PR 34): dragging a maximized window's title bar gives it its own size back under the pointer and goes on moving it. Double-clicking the title bar maximizes or restores (this already worked). Checked in the PC preview.
 - [ ] More user customizable theming for things like the Window colors, fonts, etc...

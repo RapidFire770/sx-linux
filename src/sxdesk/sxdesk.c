@@ -7,7 +7,8 @@
  * no Start menu entry or desktop icon (installed()).
  *
  * A Windows 95 style shell: teal desktop with icons (double-click to
- * open), a taskbar with a Start button, a clock and free memory, a Start
+ * open), a taskbar with a Start button, a clock and free memory (CPU and
+ * memory meters on SX-Linux), a Start
  * menu with a Programs and a Settings submenu, and a Shut Down dialog.
  *
  * Based on the ideas in nxdsktop by Anton Andreev (Microwindows demos),
@@ -21,7 +22,8 @@
  *   sub    a submenu of the Start menu
  *   dlg    the Shut Down dialog
  *   rdlg   the Run box
- *   cal    the calendar, opened by a click on the clock
+ *   cal    the calendar, opened by a click on the clock (on SX-Linux also
+ *          the System panel, opened by a click on the CPU and memory meters)
  *
  * The taskbar has a button for each window the WM framed (found by
  * walking the root's children); clicking it brings the window to the
@@ -366,6 +368,9 @@ static int dlg_pressed = -1;		/* button held down: 0 yes, 1 no */
 
 static unsigned int mem_free, mem_total;
 static int mem_valid;
+#ifdef SXLINUX
+static unsigned long mem_cache;		/* kB of disk cache (in mem_free) */
+#endif
 static int last_min = -1;
 
 static signed char lut[128];		/* art letter -> colour index */
@@ -903,7 +908,7 @@ static void update_memory(void)
 	 * Linux gives back when a program needs it (3.7 has no MemAvailable).
 	 */
 	char buf[512], *p;
-	unsigned long total = 0, avail = 0;
+	unsigned long total = 0, avail = 0, cache = 0;
 	int fd, n;
 
 	mem_valid = 0;
@@ -918,16 +923,71 @@ static void update_memory(void)
 	for (p = buf; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : NULL) {
 		if (!strncmp(p, "MemTotal:", 9))
 			total = strtoul(p + 9, NULL, 10);
-		else if (!strncmp(p, "MemFree:", 8) || !strncmp(p, "Buffers:", 8))
+		else if (!strncmp(p, "MemFree:", 8))
 			avail += strtoul(p + 8, NULL, 10);
+		else if (!strncmp(p, "Buffers:", 8))
+			cache += strtoul(p + 8, NULL, 10);
 		else if (!strncmp(p, "Cached:", 7))
-			avail += strtoul(p + 7, NULL, 10);
+			cache += strtoul(p + 7, NULL, 10);
 	}
 	mem_valid = total > 0;
 	mem_total = total;
-	mem_free = avail;
+	mem_free = avail + cache;
+	mem_cache = cache;
 #endif
 }
+
+#ifdef SXLINUX
+/*
+ * CPU use, from /proc/stat's first line (time in each state since boot):
+ * the share of the time since the last sample that wasn't idle. Sampled
+ * every CPU_EVERY seconds; the last CPU_HIST samples make the graphs.
+ */
+#define CPU_EVERY	2
+#define CPU_HIST	107		/* 2-pixel columns in the panel's graph */
+static unsigned char cpu_hist[CPU_HIST];	/* percent, oldest first */
+static int cpu_n;			/* samples so far, up to CPU_HIST */
+static unsigned long cpu_busy0, cpu_total0;
+
+static void update_cpu(void)
+{
+	char buf[160], *p;
+	unsigned long v, busy = 0, total = 0;
+	int fd, n, i, pct;
+
+	fd = open("/proc/stat", O_RDONLY);
+	if (fd < 0)
+		return;
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n < 4 || strncmp(buf, "cpu ", 4))
+		return;
+	buf[n] = '\0';
+	/* user nice system idle iowait irq softirq ...: idle and iowait are
+	 * the waiting */
+	p = buf + 4;
+	for (i = 0; i < 8; i++) {
+		v = strtoul(p, &p, 10);
+		total += v;
+		if (i != 3 && i != 4)
+			busy += v;
+		if (*p != ' ')
+			break;
+	}
+	if (cpu_total0 && total > cpu_total0) {
+		pct = (int)((busy - cpu_busy0) * 100 / (total - cpu_total0));
+		if (pct > 100)
+			pct = 100;
+		if (cpu_n == CPU_HIST)
+			memmove(cpu_hist, cpu_hist + 1, CPU_HIST - 1);
+		else
+			cpu_n++;
+		cpu_hist[cpu_n - 1] = pct;
+	}
+	cpu_busy0 = busy;
+	cpu_total0 = total;
+}
+#endif
 
 static void tray_text(char *buf, int size)
 {
@@ -937,6 +997,13 @@ static void tray_text(char *buf, int size)
 
 	if (h == 0)
 		h = 12;
+#ifdef SXLINUX
+	/* the CPU and memory meters beside it say the rest */
+	if (1)
+		snprintf(buf, size, "%d:%02d %s", h, tm->tm_min,
+			tm->tm_hour < 12 ? "AM" : "PM");
+	else
+#endif
 	if (mem_valid && mem_free >= 1024)	/* PM image: e.g. "11.8M free" */
 		snprintf(buf, size, "%u.%uM free   %d:%02d %s", mem_free / 1024,
 			(mem_free % 1024) * 10 / 1024, h, tm->tm_min,
@@ -954,13 +1021,56 @@ static int tray_x, tray_w;
 static int ntasks;			/* open windows on the taskbar */
 static void draw_tasks(void);
 
+#ifdef SXLINUX
+/*
+ * The tray's two meters, left of the clock: CPU use over the last
+ * samples (green columns, newest on the right) and memory in use by
+ * programs (a yellow level). A click on either opens the System panel.
+ * Each pixel is drawn once, in its final colour (no flicker).
+ */
+#define METER_W		16
+#define METER_H		16
+#define METERS_W	(6 + METER_W + 3 + METER_W + 6)	/* tray part */
+#define METER_Y		(START_Y + 3)
+#define C_GREEN		GR_RGB(0, 255, 0)
+#define C_YELLOW	GR_RGB(255, 255, 0)
+
+static void draw_meters(void)
+{
+	int x = tray_x + 6, i, k, hgt;
+
+	box3d(bar, x, METER_Y, METER_W, METER_H, C_DKGRAY, C_WHITE);
+	for (i = 0; i < (METER_W - 2) / 2; i++) {
+		k = cpu_n - (METER_W - 2) / 2 + i;
+		hgt = k >= 0 ? (cpu_hist[k] * (METER_H - 2) + 50) / 100 : 0;
+		if (k >= 0 && cpu_hist[k] && !hgt)
+			hgt = 1;	/* anything at all shows */
+		fill(bar, C_BLACK, x + 1 + 2 * i, METER_Y + 1, 2,
+			METER_H - 2 - hgt);
+		if (hgt)
+			fill(bar, C_GREEN, x + 1 + 2 * i,
+				METER_Y + METER_H - 1 - hgt, 2, hgt);
+	}
+	x += METER_W + 3;
+	box3d(bar, x, METER_Y, METER_W, METER_H, C_DKGRAY, C_WHITE);
+	hgt = mem_valid && mem_total ? (int)((unsigned long)(mem_total -
+		mem_free) * (METER_H - 2) / mem_total) : 0;
+	fill(bar, C_BLACK, x + 1, METER_Y + 1, METER_W - 2, METER_H - 2 - hgt);
+	if (hgt)
+		fill(bar, C_YELLOW, x + 1, METER_Y + METER_H - 1 - hgt,
+			METER_W - 2, hgt);
+}
+#else
+#define METERS_W	0
+#endif
+
 static void draw_tray(void)
 {
 	char buf[40];
 	int w;
 
 	tray_text(buf, sizeof(buf));
-	w = text_width(buf) + 18;
+	w = text_width(buf) + 18 + METERS_W;
 	if (w < tray_w)			/* got narrower: clear the old part */
 		fill(bar, C_FACE, tray_x, START_Y, tray_w - w, START_H);
 	if (w != tray_w && tray_w && ntasks) {
@@ -972,7 +1082,10 @@ static void draw_tray(void)
 	tray_x = scr_w - tray_w - 2;
 	fill(bar, C_FACE, tray_x + 1, START_Y + 1, tray_w - 2, START_H - 2);
 	box3d(bar, tray_x, START_Y, tray_w, START_H, C_DKGRAY, C_WHITE);
-	text(bar, C_BLACK, tray_x + 9, START_Y + 4, buf);
+	text(bar, C_BLACK, tray_x + 9 + METERS_W, START_Y + 4, buf);
+#ifdef SXLINUX
+	draw_meters();
+#endif
 }
 
 /* buttons for the open windows, between the Start button and the tray */
@@ -3039,6 +3152,7 @@ static void run_key(GR_KEY key)
 #define CAL_BTN_H	22
 
 static int cal_year, cal_mon;		/* month shown, cal_mon 0-11 */
+static int cal_sys;			/* the pop-up shows the System panel */
 static GR_WINDOW_ID cal_prev_focus;
 
 static const char *const mon_names[12] = {
@@ -3080,6 +3194,10 @@ static void cal_arrow(int x, int left)
 	}
 }
 
+#ifdef SXLINUX
+static void draw_sys(int all);
+#endif
+
 static void draw_cal(void)
 {
 	char buf[40];
@@ -3087,6 +3205,12 @@ static void draw_cal(void)
 	struct tm *tm = localtime(&now);
 	int first, n, d, x, y, i;
 
+#ifdef SXLINUX
+	if (cal_sys) {
+		draw_sys(1);
+		return;
+	}
+#endif
 	fill(cal, C_FACE, 0, 0, CAL_W, CAL_H);
 	raised(cal, 0, 0, CAL_W, CAL_H);
 	cal_arrow(8, 1);
@@ -3141,6 +3265,143 @@ static void cal_today(void)
 	cal_mon = tm->tm_mon;
 }
 
+#ifdef SXLINUX
+/*
+ * The System panel, opened by a click on the tray's meters: CPU use
+ * over the last few minutes, the load, the number of processes and the
+ * time since start-up; then memory, split into programs, disk cache
+ * (which Linux gives back when a program needs it) and free. It uses the
+ * calendar's pop-up window (cal, with cal_sys set) and is redrawn with
+ * each CPU sample while open.
+ */
+#define SYS_W		(2 * CPU_HIST + 22)
+#define SYS_H		204
+#define SYS_GX		11
+#define SYS_GY		29
+#define SYS_GH		48
+#define SYS_BAR_Y	150
+
+/* kB as "11.4M" or "640K" */
+static void fmt_kb(char *buf, int size, unsigned long kb)
+{
+	if (kb >= 1024)
+		snprintf(buf, size, "%lu.%luM", kb / 1024, (kb % 1024) * 10 / 1024);
+	else
+		snprintf(buf, size, "%luK", kb);
+}
+
+/* a line of text over a cleared strip, so a shorter one leaves nothing */
+static void sys_line(int y, const char *left, const char *right, int isbold)
+{
+	fill(cal, C_FACE, 6, y - 1, SYS_W - 12, 16);
+	if (isbold)
+		bold(cal, C_BLACK, 10, y, left);
+	else
+		text(cal, C_BLACK, 10, y, left);
+	if (right)
+		text(cal, C_BLACK, SYS_W - 10 - text_width(right), y, right);
+}
+
+static void legend(int x, int y, GR_COLOR col, const char *s)
+{
+	fill(cal, C_BLACK, x, y + 3, 9, 9);
+	fill(cal, col, x + 1, y + 4, 7, 7);
+	text(cal, C_BLACK, x + 13, y, s);
+}
+
+static void draw_sys(int all)
+{
+	char buf[64], a[16], b[16], c[16];
+	char la[3][8];
+	unsigned long prog, up = 0;
+	int i, k, hgt, x, fd, n, nproc = 0, w1, w2;
+
+	if (all) {
+		fill(cal, C_FACE, 0, 0, SYS_W, SYS_H);
+		raised(cal, 0, 0, SYS_W, SYS_H);
+		box3d(cal, SYS_GX - 1, SYS_GY - 1, 2 * CPU_HIST + 2, SYS_GH + 2,
+			C_DKGRAY, C_WHITE);
+		box3d(cal, SYS_GX - 1, SYS_BAR_Y - 1, 2 * CPU_HIST + 2, 16,
+			C_DKGRAY, C_WHITE);
+		hline(cal, C_DKGRAY, 6, SYS_W - 7, 122);
+		hline(cal, C_WHITE, 6, SYS_W - 7, 123);
+	}
+	snprintf(buf, sizeof(buf), "%d%% in use", cpu_n ? cpu_hist[cpu_n - 1] : 0);
+	sys_line(8, "CPU", buf, 1);
+	/* the graph, newest on the right, one column per sample */
+	for (i = 0; i < CPU_HIST; i++) {
+		k = cpu_n - CPU_HIST + i;
+		hgt = k >= 0 ? (cpu_hist[k] * SYS_GH + 50) / 100 : 0;
+		if (k >= 0 && cpu_hist[k] && !hgt)
+			hgt = 1;
+		x = SYS_GX + 2 * i;
+		fill(cal, C_BLACK, x, SYS_GY, 2, SYS_GH - hgt);
+		if (hgt)
+			fill(cal, C_GREEN, x, SYS_GY + SYS_GH - hgt, 2, hgt);
+	}
+
+	/* /proc/loadavg: "0.08 0.03 0.01 1/41 123", /proc/uptime: seconds */
+	strcpy(la[0], "?");
+	strcpy(la[1], "?");
+	strcpy(la[2], "?");
+	fd = open("/proc/loadavg", O_RDONLY);
+	if (fd >= 0) {
+		n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		buf[n > 0 ? n : 0] = '\0';
+		if (sscanf(buf, "%7s %7s %7s %*d/%d", la[0], la[1], la[2],
+			   &nproc) < 4)
+			nproc = 0;
+	}
+	fd = open("/proc/uptime", O_RDONLY);
+	if (fd >= 0) {
+		n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		buf[n > 0 ? n : 0] = '\0';
+		up = strtoul(buf, NULL, 10);
+	}
+	snprintf(buf, sizeof(buf), "Load %s  %s  %s", la[0], la[1], la[2]);
+	snprintf(a, sizeof(a), "%d processes", nproc);
+	sys_line(SYS_GY + SYS_GH + 6, buf, a, 0);
+	if (up >= 86400)
+		snprintf(buf, sizeof(buf), "Up %lu d %lu h %lu min", up / 86400,
+			up / 3600 % 24, up / 60 % 60);
+	else
+		snprintf(buf, sizeof(buf), "Up %lu h %lu min", up / 3600,
+			up / 60 % 60);
+	sys_line(SYS_GY + SYS_GH + 22, buf, NULL, 0);
+
+	/* memory: programs | disk cache | free */
+	if (!mem_valid || !mem_total)
+		return;
+	prog = mem_total - mem_free;
+	fmt_kb(a, sizeof(a), mem_free);
+	snprintf(buf, sizeof(buf), "%s free", a);
+	sys_line(130, "Memory", buf, 1);
+	w1 = (int)(prog * (2 * CPU_HIST) / mem_total);
+	w2 = (int)(mem_cache * (2 * CPU_HIST) / mem_total);
+	if (w1 + w2 > 2 * CPU_HIST)
+		w2 = 2 * CPU_HIST - w1;
+	fill(cal, C_NAVY, SYS_GX, SYS_BAR_Y, w1, 14);
+	fill(cal, C_TEAL, SYS_GX + w1, SYS_BAR_Y, w2, 14);
+	fill(cal, C_WHITE, SYS_GX + w1 + w2, SYS_BAR_Y,
+		2 * CPU_HIST - w1 - w2, 14);
+	fmt_kb(a, sizeof(a), prog);
+	fmt_kb(b, sizeof(b), mem_cache);
+	fmt_kb(c, sizeof(c), mem_free - mem_cache);
+	fill(cal, C_FACE, 6, 168, SYS_W - 12, 32);
+	snprintf(buf, sizeof(buf), "Programs %s", a);
+	legend(10, 168, C_NAVY, buf);
+	snprintf(buf, sizeof(buf), "Disk cache %s", b);
+	legend(SYS_W / 2 + 4, 168, C_TEAL, buf);
+	snprintf(buf, sizeof(buf), "Unused %s", c);
+	legend(10, 184, C_WHITE, buf);
+	fmt_kb(a, sizeof(a), mem_total);
+	snprintf(buf, sizeof(buf), "Total %s", a);
+	text(cal, C_BLACK, SYS_W / 2 + 17, 184, buf);
+}
+#endif
+
 static void close_calendar(int give_back_focus)
 {
 	GR_WINDOW_INFO wi;
@@ -3157,25 +3418,40 @@ static void close_calendar(int give_back_focus)
 	cal_prev_focus = 0;
 }
 
-/* the calendar pops up above the clock */
-static void open_calendar(void)
+/* the calendar (or, with sys set, the System panel) pops up above the
+ * clock */
+static void open_popup(int sys)
 {
-	int x = scr_w - CAL_W - 2;
+	int w = CAL_W, h = CAL_H, x;
 
+#ifdef SXLINUX
+	if (sys) {
+		w = SYS_W;
+		h = SYS_H;
+		update_memory();
+	}
+#endif
+	x = scr_w - w - 2;
 	if (cal)
 		return;
 	close_menu(0);
+	cal_sys = sys;
 	cal_today();
 	cal_prev_focus = GrGetFocus();
 	if (cal_prev_focus == GR_ROOT_WINDOW_ID)
 		cal_prev_focus = 0;
 	cal = GrNewWindowEx(GR_WM_PROPS_NODECORATE, "calendar", GR_ROOT_WINDOW_ID,
-		x, scr_h - BAR_H - CAL_H, CAL_W, CAL_H, C_FACE);
+		x, scr_h - BAR_H - h, w, h, C_FACE);
 	GrSelectEvents(cal, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
 		GR_EVENT_MASK_KEY_DOWN | GR_EVENT_MASK_FOCUS_OUT);
 	GrMapWindow(cal);
 	GrRaiseWindow(cal);
 	GrSetFocus(cal);
+}
+
+static void open_calendar(void)
+{
+	open_popup(0);
 }
 
 static void cal_step(int dir)
@@ -3193,6 +3469,8 @@ static void cal_step(int dir)
 
 static void cal_button(int x, int y)
 {
+	if (cal_sys)
+		return;
 	if (in_rect(x, y, 8, 6, 20, 18))
 		cal_step(-1);
 	else if (in_rect(x, y, CAL_W - 28, 6, 20, 18))
@@ -3210,6 +3488,8 @@ static void cal_button(int x, int y)
 
 static void cal_key(GR_KEY key)
 {
+	if (cal_sys && key != MWKEY_ESCAPE && key != '\r' && key != '\n')
+		return;
 	switch (key) {
 	case MWKEY_LEFT:
 	case MWKEY_PAGEUP:
@@ -3340,10 +3620,16 @@ static void bar_button(GR_EVENT_BUTTON *e)
 			else
 				open_menu(0, clock_menu, NITEMS(clock_menu),
 					tray_x, scr_h - BAR_H);
-		} else if (cal)
-			close_calendar(1);
-		else
-			open_calendar();
+		} else {
+			/* the meters open the System panel, the clock the
+			 * calendar; a click on what is open closes it */
+			int sys = e->x < tray_x + METERS_W;
+			int was = cal ? cal_sys : -1;
+
+			close_calendar(cal != 0);
+			if (was != sys)
+				open_popup(sys);
+		}
 		return;
 	}
 	close_calendar(0);
@@ -3493,6 +3779,9 @@ int main(int argc, char **argv)
 	GR_SCREEN_INFO si;
 	GR_EVENT ev;
 	time_t next_mem = 0, next_trash = 0;
+#ifdef SXLINUX
+	time_t next_cpu = 0;
+#endif
 
 	signal(SIGCHLD, reaper);
 	signal(SIGTERM, sigterm);
@@ -3573,6 +3862,17 @@ int main(int argc, char **argv)
 			check_trash();
 			next_trash = now + 3;
 		}
+#ifdef SXLINUX
+		if (now >= next_cpu) {
+			update_cpu();
+			next_cpu = now + CPU_EVERY;
+			if (cal && cal_sys) {
+				update_memory();
+				draw_sys(0);
+			}
+			draw_meters();
+		}
+#endif
 		if (now >= next_mem) {
 			update_memory();
 			next_mem = now + 10;

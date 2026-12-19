@@ -31,8 +31,12 @@ The plan, the design and the milestones are in the
 SX-Linux starts straight into a Windows 95 style desktop, the SX-ELKS one
 moved over to SX-Linux's own display server, `sxwin`:
 
-- Wallpaper, a taskbar with a button for each window, free memory and the
-  clock (click it for a calendar).
+- Wallpaper, a taskbar with a button for each window, and the clock
+  (click it for a calendar). Left of the clock, two small meters show how
+  busy the processor has been lately (green) and how much memory programs
+  use (yellow); click them for the System panel: a CPU graph of the last
+  few minutes, the load, the number of processes, the time since
+  start-up, and memory split into programs, disk cache and unused.
 - Desktop icons: double-click one to open it, drag it to move it.
   Drag a box over several to select them (Ctrl+click adds or takes away
   one), then drag them together or press Delete to take them off the
