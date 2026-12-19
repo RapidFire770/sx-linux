@@ -334,6 +334,16 @@ SX-ELKS programs port with small changes; the server underneath is new.
   its exposure is still on the way, so painting then showed the empty
   menu and painted it twice. Without it every click
   and key waited the 20 ms, 30 with the kernel's 10 ms ticks.
+  A program sent an exposure that hasn't answered it yet (`exposing`,
+  cleared by an `SX_IDLE` that counts that event) holds all painting
+  for up to 300 ms (`PAINT_EXPOSE_MS`, `expose_until`): the library
+  keeps a program's requests until it waits for events, so the server
+  hears nothing while a menu is drawn, and the 20 ms rule painted the
+  Start menu as an empty grey box before its items on the laptop.
+- The library's socket is close-on-exec: a program started by another
+  (Files starting the Text Editor) kept its parent's connection open,
+  so the parent's windows stayed on the screen after it ended, until
+  the child ended too.
 - Drawing speed (`pic.c`), measured with callgrind on the i386 build:
   text is put together a row of the whole string at a time and written
   plane by plane (about 500 instructions a character; it was 1600), and
@@ -439,7 +449,11 @@ Pitfalls:
   window never shows the erased screen. After 8 scrolls in one piece
   only the copy scrolls (jump scroll). Under sxwin it never asks the
   server whether it is covered (`term_covered`): each question was a
-  round trip.
+  round trip. Before its first drawing it waits up to 250 ms for the
+  shell's prompt (`first_output`), so the window appears once with its
+  text instead of empty first; `/etc/profile` uses shell built-ins only
+  (`read` for `/etc/TZ`, not `$(cat)`), since each command it runs is a
+  fork and an exec on the 386 every time a Terminal opens.
   BusyBox `less` wraps long lines itself and adds an empty line after
   one exactly as wide as the window, on any terminal.
 - The server can paint the screen between any two requests of a client.
