@@ -971,6 +971,12 @@ static void warn_done(int ok)
 	GrDestroyWindow(dlg);
 	dlg = 0;
 	dlg_warn = 0;
+	/*
+	 * Paint where the warning was now: the update keeps this program
+	 * busy for a minute or more, and the exposure would wait until then.
+	 */
+	draw_all();
+	GrFlush();
 	if (warn_all) {
 		warn_all = 0;
 		update_all(ok ? 1 : -1);
@@ -1000,6 +1006,8 @@ static void dlg_done(int ok)
 	dlg = 0;
 	if (!ok || !dlg_in[0])
 		return;
+	draw_all();		/* before the new list is fetched */
+	GrFlush();
 	if (!strchr(dlg_in, ':') && strlen(dlg_in) < sizeof(dlg_in) - 6)
 		strcat(dlg_in, ":8386");	/* the server's usual port */
 	strcpy(server, dlg_in);

@@ -20,7 +20,10 @@
  *   sxscan -t [-S scanner] [-o KEY=VALUE]...   scan without the window
  *
  * The scan itself can take a minute: the window stays alive meanwhile
- * (the server's answer comes in as a GrRegisterInput event).
+ * (the server's answer comes in as a GrRegisterInput event). Every other
+ * wait for the PC goes through wait_fd(), which keeps the window painted
+ * and closable and gives up after a while, so a PC that stops answering
+ * can't leave a window that won't close.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +32,8 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <signal.h>
+#include <time.h>
+#include <poll.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
@@ -239,6 +244,73 @@ static void draw_all(void)
 
 /* ---------- the server ---------- */
 
+#define ANSWER_SECS	90	/* for the first scanner list the PC looks around */
+#define DATA_SECS	30	/* between two pieces of a file */
+
+static void quit(void)
+{
+	GrClose();
+	exit(0);
+}
+
+/*
+ * Wait up to secs for something to read on fd: 0 when there is, -1 when
+ * the time ran out (said so). The window keeps working meanwhile as far as
+ * it can: it repaints, and Close, the close box and Esc end the program.
+ */
+static int wait_fd(int fd, int secs)
+{
+	time_t end = time(NULL) + secs;
+	GR_EVENT ev;
+
+	if (text_mode) {
+		struct pollfd pf;
+
+		pf.fd = fd;
+		pf.events = POLLIN;
+		if (poll(&pf, 1, secs * 1000) > 0)
+			return 0;
+	} else {
+		GrRegisterInput(fd);
+		while (time(NULL) < end) {
+			GrGetNextEventTimeout(&ev, ex_on ? EXPOSE_WAIT : 500);
+			switch (ev.type) {
+			case GR_EVENT_TYPE_FDINPUT:
+				if (ev.fdinput.fd == fd) {
+					GrUnregisterInput(fd);
+					return 0;
+				}
+				break;
+			case GR_EVENT_TYPE_TIMEOUT:
+				expose_paint(draw_all);
+				break;
+			case GR_EVENT_TYPE_EXPOSURE:
+				if (ev.exposure.wid == win)
+					expose_add(&ev.exposure);
+				break;
+			case GR_EVENT_TYPE_CLOSE_REQ:
+				quit();
+				break;
+			case GR_EVENT_TYPE_KEY_DOWN:
+				if (ev.keystroke.ch == MWKEY_ESCAPE)
+					quit();
+				break;
+			case GR_EVENT_TYPE_BUTTON_DOWN:
+				if (ev.button.wid == win &&
+				    ev.button.x >= WIN_W - BTN_W - 12 &&
+				    ev.button.x < WIN_W - 12 &&
+				    ev.button.y >= BTN_Y && ev.button.y < BTN_Y + BTN_H)
+					quit();
+				break;
+			}
+		}
+		GrUnregisterInput(fd);
+		expose_paint(draw_all);
+	}
+	say("The PC stopped answering. Is the store server still running?");
+	return -1;
+}
+
 static int open_server(void)
 {
 	char msg[80];
@@ -299,10 +371,23 @@ static int request(const char *method, const char *path)
 static int answer(int fd, char *buf, int size)
 {
 	char why[72];
-	int n, len = net_reply(fd, buf, size, why, sizeof(why));
+	int n, len;
 
-	while (len >= 0 && len < size - 1 && (n = read(fd, buf + len, size - 1 - len)) > 0)
+	if (wait_fd(fd, ANSWER_SECS) < 0) {
+		close(fd);
+		return -1;
+	}
+	len = net_reply(fd, buf, size, why, sizeof(why));
+	while (len >= 0 && len < size - 1) {
+		if (wait_fd(fd, DATA_SECS) < 0) {
+			close(fd);
+			return -1;
+		}
+		n = read(fd, buf + len, size - 1 - len);
+		if (n <= 0)
+			break;
 		len += n;
+	}
 	close(fd);
 	if (len < 0) {
 		say(why);
@@ -384,6 +469,10 @@ static int fetch(const char *name, long size)
 	fd = request("GET", path);
 	if (fd < 0)
 		return -1;
+	if (wait_fd(fd, ANSWER_SECS) < 0) {
+		close(fd);
+		return -1;
+	}
 	n = net_reply(fd, buf, sizeof(buf), why, sizeof(why));
 	if (n < 0) {
 		close(fd);
@@ -409,12 +498,17 @@ static int fetch(const char *name, long size)
 			say(msg);
 			next = got + 32768;
 		}
+		if (wait_fd(fd, DATA_SECS) < 0) {
+			got = -2;
+			break;
+		}
 	} while ((n = read(fd, buf, sizeof(buf))) > 0);
 	close(fd);
 	if (close(out) < 0 || got != size || rename(tmp, file) < 0) {
 		unlink(tmp);
-		say(got < 0 ? "The card is full: the scan wasn't saved" :
-		    "The scan didn't arrive whole");
+		if (got != -2)	/* -2: wait_fd said why */
+			say(got < 0 ? "The card is full: the scan wasn't saved" :
+			    "The scan didn't arrive whole");
 		return -1;
 	}
 	snprintf(last, sizeof(last), "%s", name);
@@ -662,10 +756,8 @@ static void click(GR_EVENT_BUTTON *e)
 		do_scan();
 	else if (in_rect(x, y, LAB_X + BTN_W + 8, BTN_Y, FOLD_W, BTN_H))
 		open_folder();
-	else if (in_rect(x, y, WIN_W - BTN_W - 12, BTN_Y, BTN_W, BTN_H)) {
-		GrClose();
-		exit(0);
-	}
+	else if (in_rect(x, y, WIN_W - BTN_W - 12, BTN_Y, BTN_W, BTN_H))
+		quit();
 }
 
 static void key(int k)
@@ -675,8 +767,7 @@ static void key(int k)
 		do_scan();
 		break;
 	case MWKEY_ESCAPE:
-		GrClose();
-		exit(0);
+		quit();
 	}
 }
 

@@ -331,7 +331,12 @@ struct menu {
 	int item_h;
 	int open_sub;			/* item whose submenu is open, or -1 */
 };
-static struct menu menus[2];		/* 0 = Start menu, 1 = submenu */
+/*
+ * 0 = Start menu (or a pop-up menu), 1 = submenu, 2 = the menu a
+ * right-click on a program in the Start menu opens over them
+ */
+static struct menu menus[3];
+static int pop_from;			/* level that menu 2 came from */
 /*
  * While the Start menu is open, an invisible input-only window covers the
  * whole screen just under the menus, so a click anywhere outside them
@@ -1000,6 +1005,12 @@ static const struct {
 	{ "World",       ic_world16 },
 	{ "Fractal",     ic_fract16 },
 	{ "Run",         ic_run16 },
+	{ "Image Viewer", ic_image16 },
+	{ "Scan",        ic_scan16 },
+	{ "Print",       ic_print16 },
+	{ "Settings",    ic_settings16 },
+	{ "Format USB Stick", ic_usb16 },
+	{ "Help",        ic_help16 },
 };
 
 static int is_ours(GR_WINDOW_ID w);
@@ -1158,7 +1169,7 @@ static void raise_bar(void)
 {
 	GR_WINDOW_INFO ri, wi;
 	GR_WINDOW_ID w;
-	int pos = 0, bar_pos = -1, m0_pos = -1, m1_pos = -1, first_other = -1;
+	int pos = 0, bar_pos = -1, m0_pos = -1, m1_pos = -1, m2_pos = -1, first_other = -1;
 	int cat_pos = -1;
 
 	GrGetWindowInfo(GR_ROOT_WINDOW_ID, &ri);
@@ -1168,6 +1179,8 @@ static void raise_bar(void)
 			m0_pos = pos;
 		else if (menus[1].wid && w == menus[1].wid)
 			m1_pos = pos;
+		else if (menus[2].wid && w == menus[2].wid)
+			m2_pos = pos;
 		else if (catcher && w == catcher)
 			cat_pos = pos;
 		else if (w == bar)
@@ -1193,8 +1206,14 @@ static void raise_bar(void)
 	}
 	if (menus[1].wid && (bar_pos < 0 || m1_pos > bar_pos ||
 	    (first_other >= 0 && m1_pos > first_other) ||
-	    (menus[0].wid && m1_pos > m0_pos)))
+	    (menus[0].wid && m1_pos > m0_pos))) {
 		GrRaiseWindow(menus[1].wid);
+		m1_pos = -2;
+	}
+	if (menus[2].wid && (bar_pos < 0 || m2_pos > bar_pos ||
+	    (first_other >= 0 && m2_pos > first_other) ||
+	    m2_pos > m0_pos || m2_pos > m1_pos))
+		GrRaiseWindow(menus[2].wid);
 }
 
 /* rescan windows and focus; redraw the buttons if anything changed */
@@ -2162,15 +2181,18 @@ static void close_menu(int level)
 {
 	struct menu *m = &menus[level];
 
-	if (level == 0) {
-		close_menu(1);
+	if (level < 2)
+		close_menu(level + 1);	/* the menus over this one first */
+	if (level == 0)
 		hover_pending = 0;
-	}
 	if (!m->wid)
 		return;
 	GrDestroyWindow(m->wid);
 	m->wid = 0;
-	if (level == 1) {
+	if (level == 2) {		/* back to the menu it came from */
+		if (kbd_level == 2)
+			kbd_level = pop_from;
+	} else if (level == 1) {
 		if (menus[0].wid)
 			menus[0].open_sub = -1;
 		if (kbd_level == 1)
@@ -2219,7 +2241,7 @@ static int usable_items(const struct mitem *items, int n, struct mitem *out)
 
 static void open_menu(int level, const struct mitem *items, int n, int x, int y_anchor)
 {
-	static struct mitem shown[2][NCAT + NBUILTIN + MAXAPPS + 8];
+	static struct mitem shown[3][NCAT + NBUILTIN + MAXAPPS + 8];
 	struct menu *m = &menus[level];
 	int i, tw = 0, start = (items == start_menu);
 
@@ -2242,7 +2264,7 @@ static void open_menu(int level, const struct mitem *items, int n, int x, int y_
 	if (start) {			/* above the Start button */
 		m->x = START_X;
 		m->y = scr_h - BAR_H - m->h + 1;
-	} else if (level == 0) {	/* a pop-up menu at x, y_anchor */
+	} else if (level != 1) {	/* a pop-up menu at x, y_anchor */
 		m->x = x;
 		m->y = y_anchor;
 		if (m->x + m->w > scr_w)
@@ -2284,6 +2306,9 @@ static void open_menu(int level, const struct mitem *items, int n, int x, int y_
 		GrSetFocus(m->wid);
 		draw_start_button();
 	}
+	/* the Start menu keeps the keyboard; the arrows move in this one */
+	if (level == 2)
+		kbd_level = 2;
 }
 
 static void open_submenu(int i)
@@ -2327,8 +2352,9 @@ static void menu_activate(int level, int i)
 
 /*
  * Right-click on a program in the Start menu: a small menu to open it or
- * give it a desktop icon (in the first free place). The Start menu closes
- * first, as there are only two menu levels.
+ * give it a desktop icon (in the first free place). It opens over the
+ * Start menu, which stays as it is until a choice is made, as on
+ * Windows 95. A click elsewhere in the Start menu or Esc closes just it.
  */
 static struct mitem prog_menu[2];
 
@@ -2338,7 +2364,7 @@ static int is_program(const struct mitem *it)
 	       it->act == A_APP_TERM;
 }
 
-static void prog_popup(const struct mitem *it, int x, int y)
+static void prog_popup(int level, const struct mitem *it, int x, int y)
 {
 	int have = has_icon(it->label);
 
@@ -2350,8 +2376,9 @@ static void prog_popup(const struct mitem *it, int x, int y)
 	prog_menu[1].sub = 0;
 	prog_menu[1].arg = it->label;	/* builtin[] or apps[]: stays put */
 	menu_col = menu_row = -1;	/* the first free place */
-	close_menu(0);
-	open_menu(0, prog_menu, NITEMS(prog_menu), x, y);
+	hover_pending = 0;		/* no submenu opens or closes under it */
+	pop_from = level;
+	open_menu(2, prog_menu, NITEMS(prog_menu), x, y);
 }
 
 static int menu_level(GR_WINDOW_ID wid)
@@ -2360,6 +2387,8 @@ static int menu_level(GR_WINDOW_ID wid)
 		return 0;
 	if (menus[1].wid && wid == menus[1].wid)
 		return 1;
+	if (menus[2].wid && wid == menus[2].wid)
+		return 2;
 	return -1;
 }
 
@@ -2383,7 +2412,7 @@ static void hover_run(void)
 	if (!hover_pending || (long)(now_ms() - hover_due) < 0)
 		return;
 	hover_pending = 0;
-	if (!menus[0].wid)
+	if (!menus[0].wid || menus[2].wid)
 		return;
 	if (hover_item >= 0)
 		open_submenu(hover_item);
@@ -2396,6 +2425,12 @@ static void menu_motion(int level, int x, int y)
 	int i = menu_hit(&menus[level], x, y);
 
 	if (i < 0)
+		return;
+	if (level == 2) {		/* the right-click menu */
+		menu_select(2, i);
+		return;
+	}
+	if (menus[2].wid)		/* the menus under it stay as they are */
 		return;
 	kbd_level = level;
 	if (level == 1) {
@@ -2454,8 +2489,8 @@ static void menu_key(GR_KEY key)
 		}
 		break;
 	case MWKEY_LEFT:
-		if (kbd_level == 1)
-			close_menu(1);
+		if (kbd_level == 1 || kbd_level == 2)
+			close_menu(kbd_level);
 		break;
 	case MWKEY_ENTER:
 	case '\n':
@@ -3144,6 +3179,7 @@ static void bar_button(GR_EVENT_BUTTON *e)
 static int is_ours(GR_WINDOW_ID w)
 {
 	return w == desk || w == bar || w == menus[0].wid || w == menus[1].wid ||
+		(menus[2].wid && w == menus[2].wid) ||
 		(catcher && w == catcher) || (cal && w == cal);
 }
 
@@ -3186,10 +3222,13 @@ static void handle(GR_EVENT *ev)
 		else if ((level = menu_level(ev->button.wid)) >= 0) {
 			int i = menu_hit(&menus[level], ev->button.x, ev->button.y);
 
-			if (i >= 0 && (ev->button.changebuttons & GR_BUTTON_R) &&
+			if (level < 2 && menus[2].wid)
+				close_menu(2);	/* a click beside the right-click menu */
+			else if (i >= 0 && level < 2 &&
+			    (ev->button.changebuttons & GR_BUTTON_R) &&
 			    menus[0].banner &&
 			    is_program(&menus[level].items[i]))
-				prog_popup(&menus[level].items[i], ev->button.rootx,
+				prog_popup(level, &menus[level].items[i], ev->button.rootx,
 					ev->button.rooty);
 			else if (i >= 0)
 				menu_activate(level, i);

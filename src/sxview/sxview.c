@@ -75,16 +75,17 @@
 #define C_NAVY		GR_RGB(0, 0, 128)
 #define BG_COLOUR	8		/* around the picture: dark grey */
 
-#define TB_H		30		/* the tool bar */
+#define TB_H		27		/* the tool bar */
 #define BTN_Y		3
-#define BTN_H		24
+#define BTN_H		21
 #define ROW_H		16		/* the Open list */
 #define LIST_TOP	(TB_H + 22)
 
 static GR_WINDOW_ID win;
 static GR_GC_ID gc;
 static int font_h = 13;
-static int win_w = 600, win_h = 420;
+/* a window that leaves room for others on the 640 x 480 screen */
+static int win_w = 480, win_h = 340;
 
 /* ---------- the picture ---------- */
 
@@ -167,7 +168,7 @@ enum { B_OPEN, B_PRINT, B_IN, B_OUT, B_FIT, B_100, NBTN };
 static const char *const btn_label[NBTN] = {
 	"Open", "Print", "Zoom in", "Zoom out", "Fit", "100%"
 };
-static const int btn_w[NBTN] = { 50, 50, 64, 70, 40, 46 };
+static int btn_w[NBTN];		/* each label's width plus a margin */
 
 static int btn_x(int i)
 {
@@ -1353,6 +1354,15 @@ int main(int argc, char **argv)
 		font_h = h;
 	}
 	make_luts();
+	{
+		int i;
+
+		for (i = 0; i < NBTN; i++) {
+			btn_w[i] = text_width(btn_label[i]) + 14;
+			if (btn_w[i] < 32)
+				btn_w[i] = 32;
+		}
+	}
 	win = GrNewWindowEx(GR_WM_PROPS_APPWINDOW, "Image Viewer", GR_ROOT_WINDOW_ID,
 			    -1, -1, win_w, win_h, C_FACE);
 	GrSelectEvents(win, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
