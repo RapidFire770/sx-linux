@@ -67,7 +67,6 @@
 #define C_DKGRAY	GR_RGB(128, 128, 128)
 #define C_FACE		GR_RGB(192, 192, 192)
 #define C_WHITE		GR_RGB(255, 255, 255)
-#define C_NAVY		GR_RGB(0, 0, 128)
 
 #define PANES_FILE	user_file("sxfiles.panes")	/* "on": two panes at start */
 #define HOME_FILE	user_file("sxfiles.home")	/* the folder Files opens in */
@@ -135,6 +134,7 @@ static GR_GC_ID gc, gcb;
 #include "sxopl.h"
 #include "sxusb.h"
 #include "sxuser.h"
+#include "sxtheme.h"
 static int font_h = 13;
 
 /* tar_is_pkg's last answer (reading the file again for every menu
@@ -560,14 +560,15 @@ static void draw_row(int p, int i)
 		if (tw > nw + 4)
 			tw = nw + 4;
 		if (on)
-			fill(win, (p == act || !two) ? C_NAVY : C_DKGRAY, x + 22, y + 1, tw,
+			fill(win, (p == act || !two) ? C_SEL : C_DKGRAY, x + 22, y + 1, tw,
 			     ROW_H - 2);
 		else {		/* several marked: the cursor is a frame */
 			GrSetGCForeground(gc, C_DKGRAY);
 			GrRect(win, gc, x + 22, y + 1, tw, ROW_H - 2);
 		}
 	}
-	text_fit(win, on ? C_WHITE : C_BLACK, x + 24, y + (ROW_H - font_h) / 2, e->name, nw);
+	text_fit(win, !on ? C_BLACK : (p == act || !two) ? C_SELTEXT : C_WHITE,
+		 x + 24, y + (ROW_H - font_h) / 2, e->name, nw);
 	size_text(sz, e);
 	text(win, C_BLACK, x + w - 4 - text_width(sz), y + (ROW_H - font_h) / 2, sz);
 }
@@ -610,8 +611,9 @@ static void draw_head(int p)
 	int y = LIST_Y, w = pp->w;
 
 	if (two) {
-		fill(win, p == act ? C_NAVY : C_DKGRAY, pp->x + 2, y + 2, w - 4, HEAD_H);
-		text_fit(win, C_WHITE, pp->x + 6, y + 2 + (HEAD_H - font_h) / 2, pp->path, w - 12);
+		fill(win, p == act ? C_CAP : C_DKGRAY, pp->x + 2, y + 2, w - 4, HEAD_H);
+		text_fit(win, p == act ? C_CAPTEXT : C_WHITE, pp->x + 6,
+			 y + 2 + (HEAD_H - font_h) / 2, pp->path, w - 12);
 	} else {
 		fill(win, C_FACE, pp->x + 2, y + 2, w - 4, HEAD_H);
 		raised(win, pp->x + 2, y + 2, w - 4 - SB_W - SIZE_W, HEAD_H);
@@ -1293,8 +1295,8 @@ static void dlg_draw(void)
 
 	fill(dlg, C_FACE, 0, 0, dlg_w, dlg_h);
 	raised(dlg, 0, 0, dlg_w, dlg_h);
-	fill(dlg, C_NAVY, 3, 3, dlg_w - 6, 18);
-	text(dlg, C_WHITE, 8, 3 + (18 - font_h) / 2, dlg_title);
+	fill(dlg, C_CAP, 3, 3, dlg_w - 6, 18);
+	text(dlg, C_CAPTEXT, 8, 3 + (18 - font_h) / 2, dlg_title);
 	y = 30;
 	for (i = 0; i < 4; i++) {
 		if (dlg_text[i][0]) {
@@ -3038,8 +3040,8 @@ static void m_draw_item(int i)
 		hline(menu, C_WHITE, 3, m_w - 4, y + 4);
 		return;
 	}
-	fill(menu, i == m_sel && on ? C_NAVY : C_FACE, 3, y, m_w - 6, MI_H);
-	fg = !on ? C_DKGRAY : i == m_sel ? C_WHITE : C_BLACK;
+	fill(menu, i == m_sel && on ? C_SEL : C_FACE, 3, y, m_w - 6, MI_H);
+	fg = !on ? C_DKGRAY : i == m_sel ? C_SELTEXT : C_BLACK;
 	if (!on)
 		text(menu, C_WHITE, 21, y + (MI_H - font_h) / 2 + 1, it->label);
 	text(menu, fg, 20, y + (MI_H - font_h) / 2, it->label);
@@ -3706,6 +3708,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sxfiles: can't open Nano-X\n");
 		return 1;
 	}
+	theme_load();
 	GrGetScreenInfo(&si);
 	scr_cols = si.cols;
 	scr_rows = si.rows;

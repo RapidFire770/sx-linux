@@ -75,6 +75,7 @@ enum {
 	SX_INJECTPTR,
 	SX_INJECTKEY,
 	SX_SCREENSHOT,
+	SX_TITLEFONT,	/* a[0] 1: title bars in SystemBold */
 	SX_NREQ
 };
 
@@ -92,7 +93,7 @@ struct sx_draw {
 	uint8_t fg, bg;		/* VGA colour numbers 0-15 */
 	uint8_t usebg;
 	uint8_t mode;		/* GR_MODE_COPY / XOR / OR / AND */
-	uint8_t font;		/* 0 sans, 1 fixed */
+	uint8_t font;		/* sx_fonts[] in common.h */
 	uint8_t pad[3];
 	int32_t a[8];
 	/* then points, text or bitmap words for some requests */

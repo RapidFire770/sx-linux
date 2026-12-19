@@ -102,9 +102,18 @@ moved over to SX-Linux's own display server, `sxwin`:
     and table rows. The wheel, the scroll bar, the arrows and PgUp/PgDn
     scroll it; Esc (or the menu item again) goes back to editing.
 - Settings (Start > Settings, or right-click the desktop > Properties):
-  the wallpaper and desktop colour, desktop sounds, the colour scheme of
-  title bars, the Terminal's colours, the mouse, and the date, time and
-  time zone. On the Mouse page, "Dragging a window by its title bar
+  the wallpaper and desktop colour, desktop sounds, the look of windows,
+  the Terminal's colours and text size, the mouse, and the date, time and
+  time zone. On the Appearance page, a colour scheme colours the title
+  bars, their text and selected items (menus, lists, the dialogs of
+  Files, the Store and the other programs); "Your own" scheme starts
+  from the one you had: click a part (in the picture, or in the list
+  under it), then one of the 16 colours. "Large, bold title bars" puts
+  window titles in a bigger bold font. Programs that are already open
+  get the new colours for their own dialogs when they start again. On
+  the Terminal page, Large text is the PC's own 8 x 16 text font, in a
+  window of 76 columns, for Terminal windows opened afterwards. The
+  scheme is the same for every account. On the Mouse page, "Dragging a window by its title bar
   shows" picks an outline (the default, quicker) or the whole window. "Use
   for pointing" can leave out the touchpad or the PS/2 mouse from the next
   restart. On the Date & Time page, "Set the clock from the internet"
@@ -146,6 +155,17 @@ moved over to SX-Linux's own display server, `sxwin`:
   security certificate changed (after a firmware update, for example)
   needs its old certificate removed on the PC:
   `sudo rm /etc/cups/ssl/NAME*`, then restart CUPS.
+  Tick "Preview first" (or press V) and Print shows the pages before
+  they print, laid out by the PC's CUPS as the printer will get them:
+  the paper, landscape, pages per sheet, scaling and the pages chosen.
+  `<` and `>` (or the arrows, PgUp/PgDn and the wheel) turn the pages;
+  Print there prints, Close (Esc) goes back to change the choices. The
+  box stays ticked for the next time. The preview needs `cupsfilter`
+  and `pdftoppm` on the PC (Alpine: `sudo apk add cups-filters
+  poppler-utils`; Debian: `sudo apt install cups-filters
+  poppler-utils`); the store server says so when they are missing. It
+  shows the first 30 pages, in four greys. `sxprint -v FILE` asks for a
+  preview and lists its pages.
 - Scan (Start > Accessories > Scan): scans a page on a scanner on the
   network, such as a printer that scans, through the PC that runs the
   store server, started with `--scan` (`python3 tools/store-server.py

@@ -20,12 +20,24 @@
  *   sxprint -l                   list the PC's printers
  *   sxprint -O [-P printer]      list a printer's choices
  *
+ *   sxprint -v [-P printer] [-L] [-p PAGES] [-o KEY=VALUE]... FILE
+ *                                ask for a preview and list its pages
+ *
  * Files (right-click > Print...) and the Text Editor (File > Print...)
  * open the window.
  *
+ * Preview first (a check box, kept in ~/.sxprint.preview): Print shows
+ * the pages first, as the PC's CUPS will lay them out with the choices
+ * made (PUT /preview/<file name> with the same query plus pw and ph; the
+ * answer is "N pages of M" and a "page|NAME.pgm" line a page, each
+ * fetched with GET /previews/NAME.pgm when it is shown, in four greys,
+ * sxgrey.h). Print there prints, Close goes back to the choices.
+ *
  * Keys: Up/Down choose the printer, + and - the copies, L landscape,
- * Enter prints, Esc closes. Click Pages to type page numbers. A choice
- * box opens a list: click, the wheel, or Up/Down and Enter pick from it.
+ * V preview first, Enter prints, Esc closes. Click Pages to type page
+ * numbers. A choice box opens a list: click, the wheel, or Up/Down and
+ * Enter pick from it. In the preview, Left/Right (PgUp/PgDn) turn the
+ * pages, Enter prints and Esc closes it.
  *
  * SX-Linux only: SX-ELKS has the older window without the choices.
  */
@@ -50,7 +62,6 @@
 #define C_DKGRAY	GR_RGB(128, 128, 128)
 #define C_FACE		GR_RGB(192, 192, 192)
 #define C_WHITE		GR_RGB(255, 255, 255)
-#define C_NAVY		GR_RGB(0, 0, 128)
 
 #define WIN_W		404
 #define BTN_W		80
@@ -70,6 +81,14 @@
 #define STAT_Y		(BTN_Y + BTN_H + 10)
 #define WIN_H		(STAT_Y + 18)
 #define NUM_W		36			/* the copies number */
+
+#define PV_BOX		360		/* the preview's page, at most */
+#define PW_W		(PV_BOX + 16)	/* its window */
+#define PW_BTN_Y	(8 + PV_BOX + 8)
+#define PW_H		(PW_BTN_Y + BTN_H + 8)
+#define PW_BTN_W	72
+#define PV_PAGES	30		/* the server's PREVIEW_PAGES */
+#define PREVIEW_FILE	user_file("sxprint.preview")	/* "on": preview first */
 
 #define MAXPR		12
 #define CHOICE_MAX	(OPT_ROWS * 2 - 2)	/* after Copies and Pages */
@@ -93,11 +112,20 @@ static char pages[24];			/* "" = all of them */
 static int pages_focus;
 static const char *cmd_ch[16];	/* -o in text mode */
 static int ncmd_opts;
+static int preview_on;			/* "Preview first" */
+static GR_WINDOW_ID pwin;		/* the preview's window, or 0 */
+static char pv_names[PV_PAGES][40];	/* its pages on the server */
+static int pv_n, pv_total, pv_cur;	/* pages drawn, in all, shown */
+static unsigned char pv[PV_BOX * PV_BOX];	/* the page shown, 4 greys */
+static int pv_w, pv_h;			/* 0: none (yet) */
+static char pv_why[72];			/* why there is none */
 
 #include "sxnet.h"
 #include "sxpaint.h"
 #include "sxfield.h"
 #include "sxchoice.h"
+#include "sxgrey.h"
+#include "sxuser.h"
 static struct field pf;
 
 /* ---------- drawing ---------- */
@@ -185,11 +213,11 @@ static void draw_row(int i)
 
 	if (i < top || i >= top + ROWS)
 		return;
-	fill(i == sel && i < npr ? C_NAVY : C_WHITE, 10, y, WIN_W - 20, ROW_H);
+	fill(i == sel && i < npr ? C_SEL : C_WHITE, 10, y, WIN_W - 20, ROW_H);
 	if (i >= npr)
 		return;
 	snprintf(buf, sizeof(buf), "%s%s", prs[i].name, prs[i].def ? " (default)" : "");
-	text(i == sel ? C_WHITE : C_BLACK, 16, y + (ROW_H - font_h) / 2, buf);
+	text(i == sel ? C_SELTEXT : C_BLACK, 16, y + (ROW_H - font_h) / 2, buf);
 }
 
 static void draw_list(void)
@@ -259,9 +287,25 @@ static void draw_options(void)
 	}
 }
 
+static void checkbox(int x, int y, int on, const char *label)
+{
+	fill(C_WHITE, x + 2, y + 2, 9, 9);
+	sunken(x, y, 13, 13);
+	if (on) {
+		int i;
+
+		for (i = 0; i < 3; i++) {	/* a tick */
+			line(C_BLACK, x + 3, y + 5 + i, x + 5, y + 7 + i);
+			line(C_BLACK, x + 5, y + 7 + i, x + 9, y + 3 + i);
+		}
+	}
+	text(C_BLACK, x + 20, y + (13 - font_h) / 2, label);
+}
+
 static void draw_buttons(void)
 {
 	fill(C_FACE, 0, BTN_Y, WIN_W, BTN_H);
+	checkbox(12, BTN_Y + (BTN_H - 13) / 2, preview_on, "Preview first");
 	button(WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, "Print", npr > 0);
 	button(WIN_W - BTN_W - 10, BTN_Y, BTN_W, "Cancel", 1);
 }
@@ -465,11 +509,16 @@ static int pages_ok(const char *s)
 	return 1;
 }
 
-/* send the file; 0 when the PC took it (the status says to which printer) */
-static int send_file(const char *printer)
+/*
+ * Send the file to print it, or with preview set for a preview (its
+ * pages into pv_names[]); 0 when the PC took it (the status says to
+ * which printer).
+ */
+static int send_file(const char *printer, int preview)
 {
 	static char req[1024];
-	char buf[512], why[72], kv[72], *base;
+	static char buf[64 + PV_PAGES * 48];
+	char why[72], kv[72], *base;
 	struct stat st;
 	long left, done = 0, next = 16384;
 	int fd, sock, n, i;
@@ -496,13 +545,17 @@ static int send_file(const char *printer)
 		return -1;
 	}
 	base = strrchr(file, '/');
-	strcpy(req, "PUT /print/");
+	strcpy(req, preview ? "PUT /preview/" : "PUT /print/");
 	enc(req, sizeof(req) - 80, base ? base + 1 : file);
 	strcat(req, "?printer=");
 	enc(req, sizeof(req) - 80, printer);
 	n = strlen(req);
-	snprintf(req + n, sizeof(req) - n, "&copies=%d%s", copies,
-	         landscape ? "&layout=landscape" : "");
+	if (preview)
+		snprintf(req + n, sizeof(req) - n, "&pw=%d&ph=%d%s", PV_BOX, PV_BOX,
+		         landscape ? "&layout=landscape" : "");
+	else
+		snprintf(req + n, sizeof(req) - n, "&copies=%d%s", copies,
+		         landscape ? "&layout=landscape" : "");
 	if (pages[0]) {
 		strcat(req, "&pages=");
 		enc(req, sizeof(req) - 80, pages);
@@ -548,8 +601,34 @@ static int send_file(const char *printer)
 		return -1;
 	}
 	if (!text_mode)
-		say("The PC is printing it...");
+		say(preview ? "The PC is laying out the pages..." : "The PC is printing it...");
 	n = net_reply(sock, buf, sizeof(buf), why, sizeof(why));
+	if (n >= 0 && preview) {	/* "N pages of M", then "page|NAME" lines */
+		char *p, *e;
+		int k;
+
+		while (n < (int)sizeof(buf) - 1 && (k = read(sock, buf + n, sizeof(buf) - 1 - n)) > 0)
+			n += k;
+		buf[n] = '\0';
+		close(sock);
+		pv_n = pv_total = 0;
+		if (sscanf(buf, "%*d pages of %d", &pv_total) != 1) {
+			say("The server doesn't make previews: update it");
+			return -1;
+		}
+		for (p = buf; *p && pv_n < PV_PAGES; p = e) {
+			e = p + strcspn(p, "\n");
+			if (*e)
+				*e++ = '\0';
+			if (!strncmp(p, "page|", 5))
+				snprintf(pv_names[pv_n++], sizeof(pv_names[0]), "%s", p + 5);
+		}
+		if (!pv_n) {
+			say("The preview has no pages");
+			return -1;
+		}
+		return 0;
+	}
 	if (n >= 0) {			/* "Printed on <printer> ..." */
 		int k;
 
@@ -572,7 +651,9 @@ static int usage(void)
 	                "       sxprint -t [-P printer] [-n copies] [-L] [-p PAGES]\n"
 	                "                  [-o KEY=VALUE]... FILE\n"
 	                "       sxprint -l                list the PC's printers\n"
-	                "       sxprint -O [-P printer]   list a printer's choices\n");
+	                "       sxprint -O [-P printer]   list a printer's choices\n"
+	                "       sxprint -v [-P printer] [-L] [-p PAGES] [-o KEY=VALUE]... FILE\n"
+	                "                                 a preview: list its pages\n");
 	return 2;
 }
 
@@ -583,7 +664,8 @@ static int text_main(int argc, char **argv, char mode)
 
 	text_mode = 1;
 	for (i = 1; i < argc; i++) {
-		if (!strcmp(argv[i], "-t") || !strcmp(argv[i], "-l") || !strcmp(argv[i], "-O"))
+		if (!strcmp(argv[i], "-t") || !strcmp(argv[i], "-l") || !strcmp(argv[i], "-O") ||
+		    !strcmp(argv[i], "-v"))
 			continue;
 		else if (!strcmp(argv[i], "-P") && i + 1 < argc)
 			printer = argv[++i];
@@ -631,7 +713,15 @@ static int text_main(int argc, char **argv, char mode)
 			        cmd_ch[i], printer);
 			return 2;
 		}
-	return send_file(printer) < 0;
+	if (mode == 'v') {
+		if (send_file(printer, 1) < 0)
+			return 1;
+		printf("%d pages, %d drawn\n", pv_total, pv_n);
+		for (i = 0; i < pv_n; i++)
+			printf("%s\n", pv_names[i]);
+		return 0;
+	}
+	return send_file(printer, 0) < 0;
 }
 
 /* ---------- the window ---------- */
@@ -675,16 +765,208 @@ static void new_printer(void)
 	say(nch > 1 ? "Choose how to print it" : "This printer has no other choices");
 }
 
+/* ---------- the preview ---------- */
+
+/* GET page k of the preview into pv[]; pv_w 0 and pv_why say if not */
+static void fetch_page(int k)
+{
+	static char buf[PV_BOX * PV_BOX + 64];
+	char req[128];
+	int fd, n, len, w, h;
+
+	pv_w = pv_h = 0;
+	snprintf(pv_why, sizeof(pv_why), "The PC didn't send the page");
+	fd = open_server();
+	if (fd < 0)
+		return;
+	strcpy(req, "GET /previews/");
+	enc(req, sizeof(req) - 40, pv_names[k]);
+	n = strlen(req);
+	snprintf(req + n, sizeof(req) - n, " HTTP/1.0\r\nHost: %s\r\n\r\n", host);
+	len = -1;
+	if (net_write_all(fd, req, strlen(req)) == 0)
+		len = net_reply(fd, buf, sizeof(buf), pv_why, sizeof(pv_why));
+	while (len >= 0 && len < (int)sizeof(buf) - 1 &&
+	       (n = read(fd, buf + len, sizeof(buf) - 1 - len)) > 0)
+		len += n;
+	close(fd);
+	if (len >= 0 && grey_pgm(buf, len, pv, PV_BOX, PV_BOX, &w, &h) == 0) {
+		pv_w = w;
+		pv_h = h;
+	}
+}
+
+/* the drawing helpers draw in win: point it at the preview for a while */
+static GR_WINDOW_ID swap_win(GR_WINDOW_ID w)
+{
+	GR_WINDOW_ID old = win;
+
+	win = w;
+	return old;
+}
+
+static void draw_pwin_buttons(void)
+{
+	GR_WINDOW_ID old = swap_win(pwin);
+	char buf[40];
+
+	fill(C_FACE, 0, PW_BTN_Y, PW_W, PW_H - PW_BTN_Y);
+	button(8, PW_BTN_Y, 28, "<", pv_cur > 0);
+	button(40, PW_BTN_Y, 28, ">", pv_cur < pv_n - 1);
+	if (pv_total > pv_n)
+		snprintf(buf, sizeof(buf), "Page %d of %d (%d shown)", pv_cur + 1, pv_total, pv_n);
+	else
+		snprintf(buf, sizeof(buf), "Page %d of %d", pv_cur + 1, pv_total);
+	text(C_BLACK, 76, PW_BTN_Y + (BTN_H - font_h) / 2, buf);
+	button(PW_W - 2 * PW_BTN_W - 14, PW_BTN_Y, PW_BTN_W, "Print", 1);
+	button(PW_W - PW_BTN_W - 8, PW_BTN_Y, PW_BTN_W, "Close", 1);
+	swap_win(old);
+}
+
+/* the page in the middle of the dark grey box, each pixel drawn once */
+static void draw_page_box(void)
+{
+	GR_WINDOW_ID old = swap_win(pwin);
+	int x0 = 8 + (PV_BOX - pv_w) / 2, y0 = 8 + (PV_BOX - pv_h) / 2;
+
+	fill(C_FACE, 0, 0, PW_W, 8);
+	fill(C_FACE, 0, 8, 8, PV_BOX);
+	fill(C_FACE, 8 + PV_BOX, 8, PW_W - 8 - PV_BOX, PV_BOX);
+	fill(C_FACE, 0, 8 + PV_BOX, PW_W, PW_BTN_Y - 8 - PV_BOX);
+	if (!pv_w) {
+		fill(C_DKGRAY, 8, 8, PV_BOX, PV_BOX);
+		text(C_WHITE, 8 + (PV_BOX - text_width(pv_why)) / 2,
+		     8 + PV_BOX / 2 - font_h / 2, pv_why);
+		swap_win(old);
+		return;
+	}
+	fill(C_DKGRAY, 8, 8, PV_BOX, y0 - 8);
+	fill(C_DKGRAY, 8, y0 + pv_h, PV_BOX, 8 + PV_BOX - y0 - pv_h);
+	fill(C_DKGRAY, 8, y0, x0 - 8, pv_h);
+	fill(C_DKGRAY, x0 + pv_w, y0, 8 + PV_BOX - x0 - pv_w, pv_h);
+	grey_draw(pwin, gc, x0, y0, pv, pv_w, pv_h);
+	swap_win(old);
+}
+
+static void show_page(int k)
+{
+	if (k < 0 || k >= pv_n)
+		return;
+	pv_cur = k;
+	draw_pwin_buttons();
+	GrFlush();
+	fetch_page(k);
+	draw_page_box();
+}
+
+static void close_preview(void)
+{
+	if (!pwin)
+		return;
+	GrDestroyWindow(pwin);
+	pwin = 0;
+	GrSetFocus(win);
+}
+
+/* lay the file out on the PC and show the first page */
+static void open_preview(void)
+{
+	if (!npr || send_file(prs[sel].name, 1) < 0)
+		return;
+	if (!pwin) {
+		pwin = GrNewWindowEx(GR_WM_PROPS_APPWINDOW | GR_WM_PROPS_NORESIZE,
+		                     "Print Preview", GR_ROOT_WINDOW_ID, -1, -1,
+		                     PW_W, PW_H, C_FACE);
+		GrSelectEvents(pwin, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
+		               GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_KEY_DOWN |
+		               GR_EVENT_MASK_CLOSE_REQ | GR_EVENT_MASK_WHEEL);
+		GrMapWindow(pwin);
+	}
+	GrSetFocus(pwin);
+	say(pv_total == 1 ? "1 page" : "The pages as the printer will print them");
+	pv_cur = 0;
+	pv_w = 0;
+	snprintf(pv_why, sizeof(pv_why), "Fetching the page...");
+	draw_page_box();
+	show_page(0);
+}
+
 /* print, and close the window when the PC took the file */
 static void do_print(void)
 {
 	if (!npr)
 		return;
-	if (send_file(prs[sel].name) == 0) {
+	if (send_file(prs[sel].name, 0) == 0) {
+		close_preview();
 		GrFlush();
 		sleep(2);		/* time to read where it went */
 		GrClose();
 		exit(0);
+	}
+}
+
+/* Print: a preview first when that is ticked */
+static void print_button(void)
+{
+	if (preview_on)
+		open_preview();
+	else
+		do_print();
+}
+
+static void set_preview_on(int on)
+{
+	int fd;
+
+	preview_on = on;
+	draw_buttons();
+	fd = open(PREVIEW_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd >= 0) {
+		write(fd, on ? "on\n" : "off\n", on ? 3 : 4);
+		close(fd);
+	}
+}
+
+static void pwin_click(GR_EVENT_BUTTON *e)
+{
+	int x = e->x, y = e->y;
+
+	GrSetFocus(pwin);
+	if (e->changebuttons & GR_BUTTON_SCROLLUP)
+		show_page(pv_cur - 1);
+	else if (e->changebuttons & GR_BUTTON_SCROLLDN)
+		show_page(pv_cur + 1);
+	else if (in_rect(x, y, 8, PW_BTN_Y, 28, BTN_H))
+		show_page(pv_cur - 1);
+	else if (in_rect(x, y, 40, PW_BTN_Y, 28, BTN_H))
+		show_page(pv_cur + 1);
+	else if (in_rect(x, y, PW_W - 2 * PW_BTN_W - 14, PW_BTN_Y, PW_BTN_W, BTN_H))
+		do_print();
+	else if (in_rect(x, y, PW_W - PW_BTN_W - 8, PW_BTN_Y, PW_BTN_W, BTN_H))
+		close_preview();
+}
+
+static void pwin_key(int ch)
+{
+	switch (ch) {
+	case MWKEY_LEFT: case MWKEY_PAGEUP: case MWKEY_UP:
+		show_page(pv_cur - 1);
+		break;
+	case MWKEY_RIGHT: case MWKEY_PAGEDOWN: case MWKEY_DOWN: case ' ':
+		show_page(pv_cur + 1);
+		break;
+	case MWKEY_HOME:
+		show_page(0);
+		break;
+	case MWKEY_END:
+		show_page(pv_n - 1);
+		break;
+	case MWKEY_ENTER: case '\n':
+		do_print();
+		break;
+	case MWKEY_ESCAPE:
+		close_preview();
+		break;
 	}
 }
 
@@ -729,8 +1011,10 @@ static void click(GR_EVENT_BUTTON *e)
 			choice_popup(win, k - 2, box_x(k), item_y(k), BOX_W, BOX_H, WIN_W, WIN_H);
 			return;
 		}
-	if (in_rect(x, y, WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, BTN_H))
-		do_print();
+	if (in_rect(x, y, 10, BTN_Y, 110, BTN_H))
+		set_preview_on(!preview_on);
+	else if (in_rect(x, y, WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, BTN_H))
+		print_button();
 	else if (in_rect(x, y, WIN_W - BTN_W - 10, BTN_Y, BTN_W, BTN_H)) {
 		GrClose();
 		exit(0);
@@ -743,7 +1027,7 @@ static void key(int ch)
 
 	if (pages_focus) {
 		if (ch == MWKEY_ENTER || ch == '\n')
-			do_print();
+			print_button();
 		else if (ch == MWKEY_ESCAPE || ch == '\t')
 			set_pages_focus(0);
 		else if (field_key(&pf, ch, NULL))
@@ -757,8 +1041,9 @@ static void key(int ch)
 	case '-':            set_copies(copies - 1); return;
 	case '\t':           set_pages_focus(1); return;
 	case 'l': case 'L':  set_landscape(!landscape); return;
+	case 'v': case 'V':  set_preview_on(!preview_on); return;
 	case MWKEY_ENTER: case '\n':
-		do_print();
+		print_button();
 		return;
 	case MWKEY_ESCAPE:
 		GrClose();
@@ -781,18 +1066,26 @@ int main(int argc, char **argv)
 		server[strcspn(server, " \r\n")] = '\0';
 	}
 	if (argc > 1 && (!strcmp(argv[1], "-t") || !strcmp(argv[1], "-l") ||
-	                 !strcmp(argv[1], "-O")))
+	                 !strcmp(argv[1], "-O") || !strcmp(argv[1], "-v")))
 		return text_main(argc, argv, argv[1][1]);
 	if (argc != 2 || argv[1][0] == '-')
 		return usage();
 	file = argv[1];
 	layout_opt();
+	fd = open(PREVIEW_FILE, O_RDONLY);
+	if (fd >= 0) {
+		char word[4] = "";
+
+		preview_on = read(fd, word, 2) == 2 && !strncmp(word, "on", 2);
+		close(fd);
+	}
 	field_init(&pf, pages, sizeof(pages) - 1, 0);
 
 	if (GrOpen() < 0) {
 		fprintf(stderr, "sxprint: can't open Nano-X\n");
 		return 1;
 	}
+	theme_load();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
 	{
@@ -843,14 +1136,28 @@ int main(int argc, char **argv)
 		case GR_EVENT_TYPE_EXPOSURE:
 			if (ev.exposure.wid == win)
 				expose_add(&ev.exposure);
+			else if (pwin && ev.exposure.wid == pwin) {
+				draw_page_box();
+				draw_pwin_buttons();
+			}
 			break;
 		case GR_EVENT_TYPE_BUTTON_DOWN:
-			click(&ev.button);
+			if (pwin && ev.button.wid == pwin)
+				pwin_click(&ev.button);
+			else
+				click(&ev.button);
 			break;
 		case GR_EVENT_TYPE_KEY_DOWN:
-			key(ev.keystroke.ch);
+			if (pwin && ev.keystroke.wid == pwin)
+				pwin_key(ev.keystroke.ch);
+			else
+				key(ev.keystroke.ch);
 			break;
 		case GR_EVENT_TYPE_CLOSE_REQ:
+			if (pwin && ev.general.wid == pwin) {
+				close_preview();
+				break;
+			}
 			GrClose();
 			return 0;
 		}

@@ -18,6 +18,10 @@
  * - SxScreenShot() writes the screen to a PPM file (for tests).
  * - SxPaintSync() is GrSync that paints what is waiting first, and
  *   SxSolid() turns plain-coloured VGA runs on or off (sxwtest bench).
+ * - SxTitleFont(1) draws title bars in the large bold SystemBold font
+ *   (Settings), SxTitleFont(0) in System, drawn twice (bold).
+ * - Fonts: "System", "SystemFixed", "SystemBold" (14x16) and "Fixed8x16"
+ *   (the PC's text font) for GrCreateFontEx.
  *
  * Constants and structures come from Microwindows (MPL/GPL). Copyright
  * 2026 the SX-Linux authors. GPL v2.
@@ -661,6 +665,7 @@ void		GrInjectKeyboardEvent(GR_WINDOW_ID wid, GR_KEY keyvalue,
 void		SxScreenShot(const char *path);
 void		SxPaintSync(void);
 void		SxSolid(int on);
+void		SxTitleFont(int large);
 
 #ifdef __cplusplus
 }

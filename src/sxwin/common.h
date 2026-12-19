@@ -28,6 +28,12 @@ static inline int sx_pixel(uint32_t c)
 	int i, best = 0;
 	long bd = 1L << 30;
 
+	/*
+	 * SX-ELKS programs call colour 6 (128, 64, 0), the EGA's brown,
+	 * which is as near maroon as olive: it is colour 6 here too.
+	 */
+	if (r == 128 && g == 64 && b == 0)
+		return 6;
 	for (i = 0; i < 16; i++) {
 		long dr = r - sx_palette[i][0];
 		long dg = g - sx_palette[i][1];
@@ -58,7 +64,16 @@ struct sxfont {
 
 #include "fonts.h"
 
-static const struct sxfont *const sx_fonts[2] = { &font_sans, &font_fixed };
+/* font numbers in requests: System, SystemFixed, SystemBold, Fixed8x16 */
+#define SX_NFONTS	4
+static const struct sxfont *const sx_fonts[SX_NFONTS] = {
+	&font_sans, &font_fixed, &font_bold, &font_fixed16
+};
+
+static inline const struct sxfont *sx_font(int i)
+{
+	return sx_fonts[i >= 0 && i < SX_NFONTS ? i : 0];
+}
 
 static inline int sx_glyph(const struct sxfont *f, int ch)
 {

@@ -46,6 +46,7 @@
 #include <time.h>
 #include "nano-X.h"
 #include "common.h"
+#include "../sxdesk/sxtheme.h"
 #include "tjpgd.h"
 
 #define STBI_ONLY_PNG
@@ -72,7 +73,6 @@
 #define C_DKGRAY	GR_RGB(128, 128, 128)
 #define C_FACE		GR_RGB(192, 192, 192)
 #define C_WHITE		GR_RGB(255, 255, 255)
-#define C_NAVY		GR_RGB(0, 0, 128)
 #define BG_COLOUR	8		/* around the picture: dark grey */
 
 #define TB_H		27		/* the tool bar */
@@ -1080,12 +1080,12 @@ static void draw_list(void)
 		const struct ent *e = &ents[ltop + i];
 		int y = LIST_TOP + 2 + i * ROW_H, sel = ltop + i == lsel;
 		if (sel)
-			fill(C_NAVY, 6, y, win_w - 12, ROW_H);
+			fill(C_SEL, 6, y, win_w - 12, ROW_H);
 		if (!strcmp(e->name, ".."))
 			snprintf(buf, sizeof(buf), "[Up one folder]");
 		else
 			snprintf(buf, sizeof(buf), e->dir ? "[%s]" : "%s", e->name);
-		text(sel ? C_WHITE : C_BLACK, 10, y + (ROW_H - font_h) / 2, buf);
+		text(sel ? C_SELTEXT : C_BLACK, 10, y + (ROW_H - font_h) / 2, buf);
 	}
 }
 
@@ -1407,6 +1407,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sxview: no display server\n");
 		return 1;
 	}
+	theme_load();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
 	{

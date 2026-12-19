@@ -19,6 +19,8 @@
 #ifndef SXCHOICE_H
 #define SXCHOICE_H
 
+#include "sxtheme.h"		/* the selected row: call theme_load() */
+
 #define CHOICE_VALS	16		/* values a choice can have */
 #define CHOICE_ROW	16		/* a row of an open list */
 #define CHOICE_ROWS	12		/* rows a list shows at once */
@@ -181,9 +183,9 @@ static void ch_pop_draw(void)
 	GrRect(ch_pop, gc, 0, 0, ch_w, ch_h);
 	for (i = ch_top; i < c->n && i < ch_top + CHOICE_ROWS; i++) {
 		y = 1 + (i - ch_top) * CHOICE_ROW;
-		GrSetGCForeground(gc, i == ch_sel ? GR_RGB(0, 0, 128) : GR_RGB(255, 255, 255));
+		GrSetGCForeground(gc, i == ch_sel ? C_SEL : GR_RGB(255, 255, 255));
 		GrFillRect(ch_pop, gc, 1, y, ch_w - 2, CHOICE_ROW);
-		GrSetGCForeground(gc, i == ch_sel ? GR_RGB(255, 255, 255) : GR_RGB(0, 0, 0));
+		GrSetGCForeground(gc, i == ch_sel ? C_SELTEXT : GR_RGB(0, 0, 0));
 		GrText(ch_pop, gc, 5, y + (CHOICE_ROW - ch_fh) / 2, c->name[i], strlen(c->name[i]),
 		       GR_TFASCII | GR_TFTOP);
 	}
