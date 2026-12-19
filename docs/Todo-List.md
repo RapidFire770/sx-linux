@@ -1,0 +1,36 @@
+# To Do List for SX-Linux
+## Bugs:
+- [ ] When running a system update the kernel update warning box doesn't fully go away until the update is done. See image.
+- [ ] Program icons missing from task bar for image viewer and scan programs.
+- [ ] Right click on a program in the start menu causes the menu to close and just the right click portion of the menu to stay on screen. See attached image.
+- [ ] Default opening size for the image viewer is to large. It fills basically the whole screen at startup and the buttons are too large making the text information leave the right side of the window.
+- [ ] Scan app seemed to freeze up. I could minimize and display it again but it would not let me close it or click on any of the buttons in the application.
+
+## Performance:
+- [ ] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
+
+## Features:
+- [ ] Image viewer should update the zoom percentage display before changing the actual image zoom. Right now when using the scroll wheel it is hard to tell how far your zooming in until after its already trying to change the image
+zoom level.
+- [ ] Text editor highlighting with the keyboard using shift plus arrow keys.
+- [ ] Text editor word wrap with and on and off toggle.
+- [ ] Flesh out the text editor to make sure the it can edit the laptops config files and mark down files with a preview mode.
+- [ ] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
+- [ ] System update in the software store should provide notes for the user to see is new / changed since their installed version.
+- [ ] Drag windows to the left and right of the screen to fill half the screen. If two windows are open then you can drag in the center of the two windows to resize them both.
+- [ ] Click and drag to highlight multiple desktop icons to move them all around at the same time or using delete button to remove them.
+- [ ] Mouse should change icons when at the edges of a window to one that represents that it can drag to resize.
+- [ ] CPU usage and Memory usage indictor icons by the clock that can be clicked on to show more information. (Replaces the basic memory free status line)
+- [ ] Click and drag the top bar of a program to un-maximize the window. Double click the bar to maxmize.
+- [ ] More user customizable theming for things like the Window colors, fonts, etc...
+- [ ] Print preview the user can turn on to see what the printed document should look like based on their chosen settings.
+- [ ] Proper user accounts. At a fresh card flash have the user create root password then create a user account with sudo privledges.
+     - Create a home section in the /data partition and symlink users home folder there so the small root partition does not get filled up with user files.
+
+## New Software:
+-- Built Into the OS --
+- [ ] PDF reader - If a document is too large warn the user it cannot be opened.
+- [ ] Paint and image editor program
+- [ ] System monitor application. Shows processes, cpu and memory usage, disk usage. Allow the user to kill an application.
+-- Installable from Software Store --
+- [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
