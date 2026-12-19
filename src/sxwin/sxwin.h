@@ -199,6 +199,7 @@ void win_init(void);
 /* wm.c */
 void wm_frame(struct win *w);
 void wm_draw(struct win *f);
+extern int wm_title_font;		/* 1: title bars in SystemBold */
 int wm_button_down(struct win *f, int x, int y, int b);
 int wm_busy(void);
 void wm_motion(int x, int y);

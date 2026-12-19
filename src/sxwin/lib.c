@@ -290,7 +290,7 @@ void GrGetScreenInfo(GR_SCREEN_INFO *sip)
 	sip->planes = 4;
 	sip->bpp = 4;
 	sip->ncolors = 16;
-	sip->fonts = 2;
+	sip->fonts = SX_NFONTS;
 	sip->buttons = GR_BUTTON_L | GR_BUTTON_R | GR_BUTTON_M;
 	sip->modifiers = MWKMOD_SHIFT | MWKMOD_CTRL | MWKMOD_ALT;
 	sip->size = 640 * 480 / 2;
@@ -806,7 +806,10 @@ void GrSetGCBackground(GR_GC_ID gc, GR_COLOR c)
 void GrSetGCUseBackground(GR_GC_ID gc, GR_BOOL flag) { getgc(gc)->usebg = flag; }
 void GrSetGCMode(GR_GC_ID gc, int mode) { getgc(gc)->mode = mode & GR_MODE_DRAWMASK; }
 
-/* ---- fonts: 1 = System (sans), 2 = SystemFixed ---- */
+/*
+ * ---- fonts: 1 = System (sans), 2 = SystemFixed, 3 = SystemBold (14x16),
+ * 4 = Fixed8x16 (the PC's text font); the id is sx_fonts[] + 1 ----
+ */
 
 GR_FONT_ID GrCreateFontEx(const char *name, GR_COORD height, GR_COORD width,
 	void *plogfont)
@@ -814,8 +817,14 @@ GR_FONT_ID GrCreateFontEx(const char *name, GR_COORD height, GR_COORD width,
 	(void)height;
 	(void)width;
 	(void)plogfont;
-	if (name && (strstr(name, "Fixed") || strstr(name, "fixed") ||
-	    strstr(name, "6x13") || strstr(name, "mono")))
+	if (!name)
+		return 1;
+	if (strstr(name, "8x16"))
+		return 4;
+	if (strstr(name, "Bold") || strstr(name, "14x16"))
+		return 3;
+	if (strstr(name, "Fixed") || strstr(name, "fixed") ||
+	    strstr(name, "6x13") || strstr(name, "mono"))
 		return 2;
 	return 1;
 }
@@ -824,12 +833,12 @@ void GrDestroyFont(GR_FONT_ID fontid) { (void)fontid; }
 
 void GrSetGCFont(GR_GC_ID gc, GR_FONT_ID font)
 {
-	getgc(gc)->font = font == 2 ? 1 : 0;
+	getgc(gc)->font = font >= 1 && font <= SX_NFONTS ? font - 1 : 0;
 }
 
 void GrGetFontInfo(GR_FONT_ID font, GR_FONT_INFO *fip)
 {
-	const struct sxfont *f = sx_fonts[font == 2 ? 1 : 0];
+	const struct sxfont *f = sx_font((int)font - 1);
 	int i;
 
 	memset(fip, 0, sizeof(*fip));
@@ -888,7 +897,7 @@ void GrGetGCTextSize(GR_GC_ID gc, const void *str, int count,
 	GR_TEXTFLAGS flags, GR_SIZE *retwidth, GR_SIZE *retheight,
 	GR_SIZE *retbase)
 {
-	const struct sxfont *f = sx_fonts[getgc(gc)->font];
+	const struct sxfont *f = sx_font(getgc(gc)->font);
 	char buf[1024];
 	int n = get_text(str, count, flags, buf, sizeof(buf));
 
@@ -1030,7 +1039,7 @@ void GrFillPoly(GR_DRAW_ID id, GR_GC_ID gc, GR_COUNT count, GR_POINT *pts)
 void GrText(GR_DRAW_ID id, GR_GC_ID gc, GR_COORD x, GR_COORD y,
 	const void *str, GR_COUNT count, GR_TEXTFLAGS flags)
 {
-	const struct sxfont *f = sx_fonts[getgc(gc)->font];
+	const struct sxfont *f = sx_font(getgc(gc)->font);
 	char buf[1024];
 	int n = get_text(str, count, flags, buf, sizeof(buf));
 	struct sx_draw *d;
@@ -1180,4 +1189,13 @@ void SxScreenShot(const char *path)
 	r->a[0] = n;
 	memcpy(r + 1, path, n);
 	wait_reply();
+}
+
+/* title bars in the large bold font (1) or the normal one (0) */
+void SxTitleFont(int large)
+{
+	struct sx_req *r = simple(SX_TITLEFONT, 0);
+
+	if (r)
+		r->a[0] = large;
 }

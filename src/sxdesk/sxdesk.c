@@ -144,7 +144,7 @@ static const struct {
 /* each opens the Settings program (sxset) at one of its pages */
 static const struct mitem settings_menu[] = {
 	{ "Desktop",   ic_desktop16,  A_SETTINGS, 0, "desktop" },
-	{ "Colors",    ic_colors16,   A_SETTINGS, 0, "colors" },
+	{ "Appearance", ic_colors16,  A_SETTINGS, 0, "colors" },
 	{ "Terminal",  ic_terminal16, A_SETTINGS, 0, "terminal" },
 	{ "Mouse",     ic_mouse16,    A_SETTINGS, 0, "mouse" },
 	{ "Date & Time", ic_clock16,  A_SETTINGS, 0, "datetime" },
@@ -720,23 +720,34 @@ static int in_rect(int x, int y, int rx, int ry, int rw, int rh)
 static char wall_name[12] = WALL_DEFAULT;
 static int desk_color = -1;		/* 0-15, or -1: the wallpaper's own */
 static GR_COLOR hl_col = C_NAVY;	/* selected menu item, from the theme */
+static GR_COLOR hl_text = C_WHITE;	/* its text */
+static GR_COLOR hl_face = C_NAVY;	/* hl_col, or black if it's too light
+					   to read on the grey face */
 static volatile int reload_wanted;	/* SIGUSR1 from the Settings program */
 
 static void load_settings(void)
 {
 	char word[12];
-	int t;
 
 	strcpy(wall_name, WALL_DEFAULT);
 	load_word(WALL_FILE, wall_name, sizeof(wall_name));
 	strcpy(word, "auto");
 	load_word(COLOR_FILE, word, sizeof(word));
 	desk_color = parse_color(word);
-	strcpy(word, "standard");
-	load_word(THEME_FILE, word, sizeof(word));
-	t = find_theme(word);
-	hl_col = themes[t].active;
-	set_theme_colors(t);
+	{
+		unsigned char col[NTCOLS];
+
+		load_theme(col);
+		hl_col = ega_cols[col[TC_SEL]];
+		hl_text = ega_cols[col[TC_SELTEXT]];
+		hl_face = (((hl_col >> 16) & 0xFF) >= 192 ||
+			   ((hl_col >> 8) & 0xFF) >= 192 ||
+			   (hl_col & 0xFF) >= 192) ? C_BLACK : hl_col;
+		set_theme_colors(col);
+#ifdef SXLINUX
+		SxTitleFont(load_title_font());
+#endif
+	}
 
 	/* the time zone, which Settings may have changed in /bootopts */
 	{
@@ -1543,7 +1554,7 @@ static void draw_desk_icon(int i)
 		fill(desk, hl_col, tx - 2, y + ICON_TOP + 35, tw + 4, 14);
 		/* dotted focus outline would go here; keep it simple */
 	}
-	text(desk, C_WHITE, tx, y + ICON_TOP + 35, s);
+	text(desk, icons[i].sel ? hl_text : C_WHITE, tx, y + ICON_TOP + 35, s);
 }
 
 static void draw_desk(int ex, int ey, int ew, int eh)
@@ -2422,7 +2433,7 @@ static void draw_item(struct menu *m, int i)
 	int h = item_height(m, i);
 	int w = m->w - 3 - left;
 	int sel = (i == m->sel);
-	GR_COLOR fg = sel ? C_WHITE : C_BLACK;
+	GR_COLOR fg = sel ? hl_text : C_BLACK;
 
 	if (it->act == A_SEP) {
 		fill(m->wid, C_FACE, left, y, w, h);
@@ -3236,7 +3247,7 @@ static void draw_cal(void)
 	for (i = 0; i < 7; i++) {
 		buf[0] = day_names[i][0];
 		buf[1] = '\0';
-		text(cal, hl_col, CAL_X0 + i * CAL_COLW + (CAL_COLW - text_width(buf)) / 2,
+		text(cal, hl_face, CAL_X0 + i * CAL_COLW + (CAL_COLW - text_width(buf)) / 2,
 			32, buf);
 	}
 	hline(cal, C_DKGRAY, 6, CAL_W - 7, 48);
@@ -3253,7 +3264,7 @@ static void draw_cal(void)
 		snprintf(buf, sizeof(buf), "%d", d);
 		if (today)
 			fill(cal, hl_col, x + 2, y, CAL_COLW - 3, CAL_ROWH - 1);
-		text(cal, today ? C_WHITE : C_BLACK,
+		text(cal, today ? hl_text : C_BLACK,
 			x + CAL_COLW - 6 - text_width(buf), y + 2, buf);
 	}
 

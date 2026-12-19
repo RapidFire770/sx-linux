@@ -29,10 +29,13 @@
 #define SXCONF_H
 
 #define LOOK_FILE	"/etc/nxterm.look"
+#define TERMFONT_FILE	"/etc/nxterm.font"	/* "large": the 8x16 font */
 #define WALL_FILE	"/etc/sxdesk.wall"
 #define WALL_DEFAULT	"logo"		/* without WALL_FILE: the quickest to draw */
 #define COLOR_FILE	"/etc/sxdesk.color"
-#define THEME_FILE	"/etc/sxdesk.theme"
+#define THEME_FILE	"/etc/sxdesk.theme"	/* a scheme's name, or "custom" */
+#define CUSTOM_FILE	"/etc/sxdesk.custom"	/* NTCOLS colour numbers */
+#define TITLE_FILE	"/etc/sxdesk.title"	/* "large": bold title bars */
 #define NETTIME_FILE	"/etc/sxdesk.nettime"
 #define BOOTOPTS	"/bootopts"
 #ifdef SXLINUX
@@ -59,25 +62,34 @@ static const GR_COLOR ega_cols[16] = {
 };
 
 /*
- * Colour schemes. "active" is the title bar of the window in front, and
- * the highlight of selected menu items; "inactive" the other title bars.
+ * Colour schemes: the colours of the title bar of the window in front
+ * and its text, of the other title bars and their text, and of selected
+ * items (menus, lists) and their text, as numbers of ega_cols[]. The
+ * user's own scheme ("custom" in THEME_FILE) keeps its numbers in
+ * CUSTOM_FILE; Settings starts it from the scheme that was chosen.
  */
+enum { TC_BAR, TC_TEXT, TC_IBAR, TC_ITEXT, TC_SEL, TC_SELTEXT, NTCOLS };
+
 struct theme {
 	const char *name;		/* word in THEME_FILE */
 	const char *label;		/* shown in Settings */
-	GR_COLOR active, inactive;
+	unsigned char col[NTCOLS];
 };
 
 static const struct theme themes[] = {
-	{ "standard", "Standard", GR_RGB(0, 0, 128),   GR_RGB(128, 128, 128) },
-	{ "plum",     "Plum",             GR_RGB(128, 0, 128), GR_RGB(128, 128, 128) },
-	{ "brick",    "Brick",            GR_RGB(128, 0, 0),   GR_RGB(128, 128, 128) },
-	{ "spruce",   "Spruce",           GR_RGB(0, 128, 0),   GR_RGB(128, 128, 128) },
-	{ "marine",   "Marine",           GR_RGB(0, 128, 128), GR_RGB(128, 128, 128) },
-	{ "midnight", "Midnight",         GR_RGB(0, 0, 0),     GR_RGB(128, 128, 128) },
-	{ "bright",   "Bright Blue",      GR_RGB(0, 0, 255),   GR_RGB(0, 0, 128) },
+	{ "standard", "Standard",	{ 1, 15, 8, 7, 1, 15 } },
+	{ "plum",     "Plum",		{ 5, 15, 8, 7, 5, 15 } },
+	{ "brick",    "Brick",		{ 4, 15, 8, 7, 4, 15 } },
+	{ "spruce",   "Spruce",		{ 2, 15, 8, 7, 2, 15 } },
+	{ "marine",   "Marine",		{ 3, 15, 8, 7, 3, 15 } },
+	{ "midnight", "Midnight",	{ 0, 15, 8, 7, 0, 15 } },
+	{ "bright",   "Bright Blue",	{ 9, 15, 1, 7, 9, 15 } },
+	{ "olive",    "Olive",		{ 6, 15, 8, 7, 6, 15 } },
+	{ "sunny",    "Sunshine",	{ 14, 0, 8, 7, 14, 0 } },
+	{ "contrast", "High Contrast",	{ 0, 14, 15, 0, 1, 14 } },
 };
 #define NTHEMES		((int)(sizeof(themes) / sizeof(themes[0])))
+#define THEME_CUSTOM	NTHEMES		/* the user's own colours */
 
 /* first word of a small file into buf, if there is one */
 static void load_word(const char *path, char *buf, int size)
@@ -131,12 +143,77 @@ static int parse_color(const char *word)
 	return c >= 0 && c < 16 ? c : -1;
 }
 
-/* make the server draw title bars in a scheme (windows repainted later) */
-static void set_theme_colors(int t)
+/*
+ * The scheme in THEME_FILE, its colours into col[]: the theme's number,
+ * or THEME_CUSTOM for the user's own (from CUSTOM_FILE, the standard
+ * scheme's colours where that file has none).
+ */
+static int load_theme(unsigned char *col)
 {
-	GrSetSysColor(GR_COLOR_ACTIVECAPTION, themes[t].active);
-	GrSetSysColor(GR_COLOR_INACTIVECAPTION, themes[t].inactive);
-	GrSetSysColor(GR_COLOR_HIGHLIGHT, themes[t].active);
+	char word[12], buf[40], *p;
+	int t, i, fd, n;
+	long v;
+
+	strcpy(word, "standard");
+	load_word(THEME_FILE, word, sizeof(word));
+	if (strcmp(word, "custom")) {
+		t = find_theme(word);
+		memcpy(col, themes[t].col, NTCOLS);
+		return t;
+	}
+	memcpy(col, themes[0].col, NTCOLS);
+	fd = open(CUSTOM_FILE, O_RDONLY);
+	if (fd >= 0) {
+		n = read(fd, buf, sizeof(buf) - 1);
+		close(fd);
+		buf[n > 0 ? n : 0] = '\0';
+		p = buf;
+		for (i = 0; i < NTCOLS; i++) {
+			char *e;
+			v = strtol(p, &e, 10);
+			if (e == p || v < 0 || v > 15)
+				break;
+			col[i] = v;
+			p = e;
+		}
+	}
+	return THEME_CUSTOM;
+}
+
+static void save_custom(const unsigned char *col)
+{
+	char buf[40];
+	int i, n = 0;
+	int fd = open(CUSTOM_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+	if (fd < 0)
+		return;
+	for (i = 0; i < NTCOLS; i++)
+		n += snprintf(buf + n, sizeof(buf) - n, "%d%c", col[i],
+			      i < NTCOLS - 1 ? ' ' : '\n');
+	write(fd, buf, n);
+	close(fd);
+	sync();
+}
+
+/* make the server draw title bars in a scheme (windows repainted later) */
+static void set_theme_colors(const unsigned char *col)
+{
+	GrSetSysColor(GR_COLOR_ACTIVECAPTION, ega_cols[col[TC_BAR]]);
+	GrSetSysColor(GR_COLOR_ACTIVECAPTIONTEXT, ega_cols[col[TC_TEXT]]);
+	GrSetSysColor(GR_COLOR_INACTIVECAPTION, ega_cols[col[TC_IBAR]]);
+	GrSetSysColor(GR_COLOR_INACTIVECAPTIONTEXT, ega_cols[col[TC_ITEXT]]);
+	GrSetSysColor(GR_COLOR_HIGHLIGHT, ega_cols[col[TC_SEL]]);
+	GrSetSysColor(GR_COLOR_HIGHLIGHTTEXT, ega_cols[col[TC_SELTEXT]]);
+}
+
+/* title bars in the large bold font, or the normal one */
+static int load_title_font(void)
+{
+	char word[12] = "normal";
+
+	load_word(TITLE_FILE, word, sizeof(word));
+	return !strcmp(word, "large");
 }
 
 /* the TZ= value in /bootopts into buf ("" if there is none) */

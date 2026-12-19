@@ -517,7 +517,7 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 void pic_text(struct pic *p, const struct rect *clip, int nclip, int x, int y,
 	const char *s, int n, int font, int fg, int bg, int usebg, int mode)
 {
-	const struct sxfont *f = sx_fonts[font ? 1 : 0];
+	const struct sxfont *f = sx_font(font);
 	int i, k, r;
 
 	if (n > 0 && text_rows(p, clip, nclip, x, y, s, n, f, fg, bg, usebg,

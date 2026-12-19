@@ -233,6 +233,7 @@ static void button(GR_WINDOW_ID w, int x, int y, int wd, const char *label, int 
 
 #include "sxnet.h"
 #include "sxscroll.h"
+#include "sxtheme.h"
 
 static void set_status(const char *s);
 
@@ -735,7 +736,7 @@ static void draw_row(int i)
 
 	if (i < top || i >= top + rows)
 		return;
-	fill(win, i == sel && i < npkgs ? C_NAVY : C_WHITE, 2, y, LIST_R - 2, ROW_H);
+	fill(win, i == sel && i < npkgs ? C_SEL : C_WHITE, 2, y, LIST_R - 2, ROW_H);
 	if (i >= npkgs)
 		return;
 	p = &pkgs[i];
@@ -745,7 +746,7 @@ static void draw_row(int i)
 		     LIST_R - 20 - text_width(p->name), 1);
 		return;
 	}
-	fg = i == sel ? C_WHITE : C_BLACK;
+	fg = i == sel ? C_SELTEXT : C_BLACK;
 	draw_art(6, y + 1, p->installed ? ic_exe16 : ic_doc16);
 	text(win, fg, 28, y + (ROW_H - font_h) / 2, p->name);
 	text(win, fg, COL_VER, y + (ROW_H - font_h) / 2, p->ver);
@@ -1113,8 +1114,8 @@ static void warn_draw(void)
 
 	fill(dlg, C_FACE, 0, 0, warn_w, warn_h);
 	raised(dlg, 0, 0, warn_w, warn_h);
-	fill(dlg, C_NAVY, 3, 3, warn_w - 6, 18);
-	text(dlg, C_WHITE, 8, 3 + (18 - font_h) / 2, "System Update");
+	fill(dlg, C_CAP, 3, 3, warn_w - 6, 18);
+	text(dlg, C_CAPTEXT, 8, 3 + (18 - font_h) / 2, "System Update");
 	if (nnrows) {
 		text(dlg, C_BLACK, 12, 26, notes_since ?
 			"What's new since your version:" : "What's new:");
@@ -1135,8 +1136,8 @@ static void dlg_draw(void)
 	}
 	fill(dlg, C_FACE, 0, 0, DLG_W, DLG_H);
 	raised(dlg, 0, 0, DLG_W, DLG_H);
-	fill(dlg, C_NAVY, 3, 3, DLG_W - 6, 18);
-	text(dlg, C_WHITE, 8, 3 + (18 - font_h) / 2, "Store Server");
+	fill(dlg, C_CAP, 3, 3, DLG_W - 6, 18);
+	text(dlg, C_CAPTEXT, 8, 3 + (18 - font_h) / 2, "Store Server");
 	text(dlg, C_BLACK, 12, 28, "Address of the store (PC address:port):");
 	sunken(dlg, 12, 46, DLG_W - 24, 22);
 	field_draw(&dlg_f, dlg, 14, 48, DLG_W - 28, 18, 1);
@@ -1393,6 +1394,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sxstore: can't open Nano-X\n");
 		return 1;
 	}
+	theme_load();
 	init_lut();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);

@@ -796,6 +796,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sxscan: can't open Nano-X\n");
 		return 1;
 	}
+	theme_load();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
 	{

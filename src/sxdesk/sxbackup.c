@@ -110,6 +110,7 @@ static int nbk, sel, top;
 #include "sxnet.h"
 #include "sxusb.h"
 #include "sxradio.h"
+#include "sxtheme.h"
 
 #define USB_BAK		USB_DIR "/sxbackup"
 #define USB_X		(WIN_W - 120)	/* the "USB stick" choice */
@@ -246,10 +247,10 @@ static void draw_row(int i)
 
 	if (i < top || i >= top + ROWS)
 		return;
-	fill(win, i == sel && i < nbk ? C_NAVY : C_WHITE, 10, y, WIN_W - 20, ROW_H);
+	fill(win, i == sel && i < nbk ? C_SEL : C_WHITE, 10, y, WIN_W - 20, ROW_H);
 	if (i >= nbk)
 		return;
-	fg = i == sel ? C_WHITE : C_BLACK;
+	fg = i == sel ? C_SELTEXT : C_BLACK;
 	text(win, fg, 16, y + (ROW_H - font_h) / 2, bks[i].date);
 	text(win, fg, 170, y + (ROW_H - font_h) / 2, bks[i].name);
 	text(win, fg, WIN_W - 90, y + (ROW_H - font_h) / 2, bks[i].kb);
@@ -1098,8 +1099,8 @@ static void dlg_draw(void)
 
 	fill(dlg, C_FACE, 0, 0, DLG_W, DLG_H);
 	raised(dlg, 0, 0, DLG_W, DLG_H);
-	fill(dlg, C_NAVY, 3, 3, DLG_W - 6, 18);
-	text(dlg, C_WHITE, 8, 3 + (18 - font_h) / 2, what);
+	fill(dlg, C_CAP, 3, 3, DLG_W - 6, 18);
+	text(dlg, C_CAPTEXT, 8, 3 + (18 - font_h) / 2, what);
 	snprintf(buf, sizeof(buf), "%s the backup from %s?", what, sel < nbk ? bks[sel].date : "");
 	text(dlg, C_BLACK, 12, 30, buf);
 	if (dlg_del && to_usb) {
@@ -1242,6 +1243,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sxbackup: can't open Nano-X\n");
 		return 1;
 	}
+	theme_load();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
 	{

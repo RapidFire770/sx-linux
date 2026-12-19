@@ -83,6 +83,9 @@
 #include <time.h>
 #endif
 #endif
+#if SXLINUX
+#include "../sxdesk/sxtheme.h"	/* the right-click menu's selected item */
+#endif
 
 /*
  * SX-ELKS: the terminal starts at stdcol x stdrow and can be resized or
@@ -155,6 +158,36 @@ load_look(void)
         stdbackground = BLACK;
     }
 }
+
+#if SXLINUX
+/*
+ * The text size, from $NXTERM_FONT or /etc/nxterm.font (Settings):
+ * "large" is the PC's own 8x16 text font, with 76 columns so the window
+ * fits the screen; anything else the usual 6x13.
+ */
+static int large_font;
+
+static void
+load_font(void)
+{
+    char    buf[16];
+    char   *s = getenv("NXTERM_FONT");
+    int     fd, n;
+
+    if (!s) {
+        fd = open("/etc/nxterm.font", O_RDONLY);
+        if (fd >= 0) {
+            n = read(fd, buf, sizeof(buf) - 1);
+            close(fd);
+            if (n > 0) {
+                buf[n] = '\0';
+                s = buf;
+            }
+        }
+    }
+    large_font = s && !strncmp(s, "large", 5);
+}
+#endif
 #define LINEBUF MAXCOL
 
 /*
@@ -1987,10 +2020,17 @@ pm_draw_item(int i)
     int     y = 3 + i * PM_IH;
     int     on = (i == 0) ? sel_order(&r0, &c0, &r1, &c1) : 1;
 
+#if SXLINUX
+    (GrSetGCForeground)(pgc, i == pm_sel && on ? C_SEL : MWRGB(192, 192, 192));
+    (GrFillRect)(pmenu, pgc, 3, y, PM_W - 6, PM_IH);
+    (GrSetGCForeground)(pgc, !on ? MWRGB(128, 128, 128) :
+                        i == pm_sel ? C_SELTEXT : MWRGB(0, 0, 0));
+#else
     (GrSetGCForeground)(pgc, i == pm_sel && on ? MWRGB(0, 0, 128) : MWRGB(192, 192, 192));
     (GrFillRect)(pmenu, pgc, 3, y, PM_W - 6, PM_IH);
     (GrSetGCForeground)(pgc, !on ? MWRGB(128, 128, 128) :
                         i == pm_sel ? MWRGB(255, 255, 255) : MWRGB(0, 0, 0));
+#endif
     (GrText)(pmenu, pgc, 18, y + 3, (void *)pm_label[i], strlen(pm_label[i]),
             GR_TFASCII | GR_TFTOP);
 }
@@ -2998,10 +3038,21 @@ main(int argc, char **argv)
 
     col = stdcol;
     row = stdrow;
+#if SXLINUX
+    theme_load();
+    load_font();
+    if (large_font)
+        col = 76;
+#endif
     scrolltop = 0;
     scrollbottom = row;
 
+#if SXLINUX
+    regFont = GrCreateFontEx(large_font ? "Fixed8x16" : GR_FONT_SYSTEM_FIXED,
+                             0, 0, NULL);
+#else
     regFont = GrCreateFontEx(GR_FONT_SYSTEM_FIXED, 0, 0, NULL);
+#endif
     /* regFont = GrCreateFontEx(GR_FONT_OEM_FIXED, 0, 0, NULL); */
     /* boldFont = GrCreateFontEx(GR_FONT_SYSTEM_FIXED, 0, 0, NULL); */
     GrGetFontInfo(regFont, &fi);

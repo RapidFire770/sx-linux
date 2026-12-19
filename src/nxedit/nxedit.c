@@ -258,7 +258,15 @@ static PaintAction paint_action;
  * clipboard file, which the Terminal shares.
  */
 #define CLIP_FILE       "/tmp/clipboard"
+#if SXLINUX
+/* the colour scheme's selection and title bar colours */
+#include "../sxdesk/sxtheme.h"
+#else
 #define C_SEL           GR_RGB(0, 0, 128)
+#define C_SELTEXT       GR_RGB(255, 255, 255)
+#define C_CAP           GR_RGB(0, 0, 128)
+#define C_CAPTEXT       GR_RGB(255, 255, 255)
+#endif
 static unsigned char sel_on;
 static unsigned short sel_line, sel_col;
 static unsigned char dragging;
@@ -1360,7 +1368,7 @@ static void draw_seg(unsigned short line_no, const char *s, unsigned short len,
         b = end;
     }
     if (a < b) {
-        GrSetGCForeground(gc, GR_RGB(255, 255, 255));
+        GrSetGCForeground(gc, C_SELTEXT);
         GrSetGCBackground(gc, C_SEL);
         GrText(win, gc, COL_X(a - base), y,
                (void *)(s + a), b - a, GR_TFASCII);
@@ -2416,7 +2424,6 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
 #define MBAR_H      20
 #define C_FACE      GR_RGB(192, 192, 192)
 #define C_SHADOW    GR_RGB(128, 128, 128)
-#define C_NAVY      GR_RGB(0, 0, 128)
 #define C_WHITE     GR_RGB(255, 255, 255)
 #define C_BLACK     GR_RGB(0, 0, 0)
 
@@ -2602,11 +2609,11 @@ static void fm_draw_item(int i)
         GrLine(fmenu, ugc, 3, y + 4, FM_W - 4, y + 4);
         return;
     }
-    ui_fill(fmenu, i == fm_sel ? C_NAVY : C_FACE, 3, y, FM_W - 6, FM_ITEM_H);
-    ui_text(fmenu, i == fm_sel ? C_WHITE : C_BLACK, 20,
+    ui_fill(fmenu, i == fm_sel ? C_SEL : C_FACE, 3, y, FM_W - 6, FM_ITEM_H);
+    ui_text(fmenu, i == fm_sel ? C_SELTEXT : C_BLACK, 20,
             y + (FM_ITEM_H - ufont_h) / 2, fm_label[i]);
     if (fm_accel[i])
-        ui_text(fmenu, i == fm_sel ? C_WHITE : C_BLACK, 88,
+        ui_text(fmenu, i == fm_sel ? C_SELTEXT : C_BLACK, 88,
                 y + (FM_ITEM_H - ufont_h) / 2, fm_accel[i]);
 #if SXLINUX
     if (fm_which != MN_FILE && ((i == E_WRAP && wrap_on) || (i == E_PREVIEW && md_on))) {
@@ -2615,7 +2622,7 @@ static void fm_draw_item(int i)
 #endif
         int k, cy0 = y + FM_ITEM_H / 2;     /* a check mark */
 
-        GrSetGCForeground(ugc, i == fm_sel ? C_WHITE : C_BLACK);
+        GrSetGCForeground(ugc, i == fm_sel ? C_SELTEXT : C_BLACK);
         for (k = 0; k < 2; k++) {
             GrLine(fmenu, ugc, 7, cy0 - 1 + k, 9, cy0 + 1 + k);
             GrLine(fmenu, ugc, 9, cy0 + 1 + k, 14, cy0 - 4 + k);
@@ -2784,8 +2791,8 @@ static void draw_dlg_frame(int w, int h, const char *title)
 {
     ui_fill(dlg, C_FACE, 0, 0, w, h);
     ui_raised(dlg, 0, 0, w, h);
-    ui_fill(dlg, C_NAVY, 3, 3, w - 6, 18);
-    ui_text(dlg, C_WHITE, 8, 3 + (18 - ufont_h) / 2, title);
+    ui_fill(dlg, C_CAP, 3, 3, w - 6, 18);
+    ui_text(dlg, C_CAPTEXT, 8, 3 + (18 - ufont_h) / 2, title);
 }
 
 /* the file dialog's list of names, folders first, sorted */
@@ -2871,8 +2878,8 @@ static void fd_draw_list(void)
         if (fd_isdir[k])
             strcat(buf, "/");
         if (k == fd_sel) {
-            ui_fill(dlg, C_NAVY, FD_LIST_X + 3, y, FD_LIST_W - 6, FD_ROW_H);
-            ui_text(dlg, C_WHITE, FD_LIST_X + 6, y, buf);
+            ui_fill(dlg, C_SEL, FD_LIST_X + 3, y, FD_LIST_W - 6, FD_ROW_H);
+            ui_text(dlg, C_SELTEXT, FD_LIST_X + 6, y, buf);
         } else
             ui_text(dlg, C_BLACK, FD_LIST_X + 6, y, buf);
     }
@@ -3834,6 +3841,9 @@ static int nx_init(void)
     if (GrOpen() < 0) {
         return -1;
     }
+#if SXLINUX
+    theme_load();
+#endif
 
     regFont = GrCreateFontEx(GR_FONT_SYSTEM_FIXED, 0, 0, NULL);
     GrGetFontInfo(regFont, &fi);

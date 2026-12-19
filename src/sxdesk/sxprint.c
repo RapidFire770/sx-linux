@@ -50,7 +50,6 @@
 #define C_DKGRAY	GR_RGB(128, 128, 128)
 #define C_FACE		GR_RGB(192, 192, 192)
 #define C_WHITE		GR_RGB(255, 255, 255)
-#define C_NAVY		GR_RGB(0, 0, 128)
 
 #define WIN_W		404
 #define BTN_W		80
@@ -185,11 +184,11 @@ static void draw_row(int i)
 
 	if (i < top || i >= top + ROWS)
 		return;
-	fill(i == sel && i < npr ? C_NAVY : C_WHITE, 10, y, WIN_W - 20, ROW_H);
+	fill(i == sel && i < npr ? C_SEL : C_WHITE, 10, y, WIN_W - 20, ROW_H);
 	if (i >= npr)
 		return;
 	snprintf(buf, sizeof(buf), "%s%s", prs[i].name, prs[i].def ? " (default)" : "");
-	text(i == sel ? C_WHITE : C_BLACK, 16, y + (ROW_H - font_h) / 2, buf);
+	text(i == sel ? C_SELTEXT : C_BLACK, 16, y + (ROW_H - font_h) / 2, buf);
 }
 
 static void draw_list(void)
@@ -793,6 +792,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sxprint: can't open Nano-X\n");
 		return 1;
 	}
+	theme_load();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
 	{

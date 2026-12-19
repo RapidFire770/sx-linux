@@ -86,6 +86,7 @@ static int full_drag(void)
 static GR_WINDOW_ID next_id = 2;
 static long last_click;
 static int last_cx, last_cy;
+int wm_title_font;		/* SxTitleFont: 1 = the large bold font */
 
 struct win *frame_of(struct win *w)
 {
@@ -338,10 +339,15 @@ void wm_draw(struct win *f)
 				if (tc[k].x0 < tc[k].x1)
 					k++;
 			}
-			pic_text(fp, tc, k, fx0 + x + 3, y + 2, c->title, n, 0,
-				 col, 0, 0, 0);
-			pic_text(fp, tc, k, fx0 + x + 4, y + 2, c->title, n, 0,
-				 col, 0, 0, 0);
+			if (wm_title_font)	/* 16 high: 1 pixel each side */
+				pic_text(fp, tc, k, fx0 + x + 3, y + 1, c->title,
+					 n, 2, col, 0, 0, 0);
+			else {		/* System, twice: bold */
+				pic_text(fp, tc, k, fx0 + x + 3, y + 2, c->title,
+					 n, 0, col, 0, 0, 0);
+				pic_text(fp, tc, k, fx0 + x + 4, y + 2, c->title,
+					 n, 0, col, 0, 0, 0);
+			}
 		}
 		if (p & GR_WM_PROPS_CLOSEBOX) {
 			draw_box(f, B_CLOSE, drag.mode == BOX && drag.f == f && drag.box == B_CLOSE);

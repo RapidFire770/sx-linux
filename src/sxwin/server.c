@@ -387,7 +387,7 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 	}
 	case SX_TEXT: {
 		const char *s = (const char *)(d + 1);
-		const struct sxfont *f = sx_fonts[d->font ? 1 : 0];
+		const struct sxfont *f = sx_font(d->font);
 		int k, w = 0;
 		if (len < sizeof(*d) + (size_t)a[2])
 			return;
@@ -581,6 +581,9 @@ static void handle(struct client *c, struct sx_hdr *h)
 		reply(c, NULL, 0);
 		break;
 	case SX_BELL:
+		break;
+	case SX_TITLEFONT:
+		wm_title_font = r->a[0] != 0;
 		break;
 	case SX_INJECTPTR:
 		mouse_event(r->a[0] < 0 ? 0 : r->a[0] >= SW ? SW - 1 : r->a[0],

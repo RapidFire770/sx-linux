@@ -45,6 +45,7 @@
 #include "nano-X.h"
 #include "sxopl.h"
 #include "sxpaint.h"
+#include "sxtheme.h"
 
 #define USER_DIR	"/data/music"
 #define PKG_DIR		"/data/lib/music"
@@ -754,14 +755,14 @@ static void draw_row(int i)
 
 	if (i < top || i >= top + ROWS)
 		return;
-	fill(i == sel && i < nsong ? C_NAVY : C_WHITE, 10, y, WIN_W - 20, ROW_H);
+	fill(i == sel && i < nsong ? C_SEL : C_WHITE, 10, y, WIN_W - 20, ROW_H);
 	if (i >= nsong) {
 		if (i == 0)
 			text(C_DKGRAY, 16, y + (ROW_H - font_h) / 2,
 			     "No songs: put .mid files in /data/music");
 		return;
 	}
-	fg = i == sel ? C_WHITE : C_BLACK;
+	fg = i == sel ? C_SELTEXT : C_BLACK;
 	song_title(buf, i);
 	text(fg, 30, y + (ROW_H - font_h) / 2, buf);
 	if (i == cur) {			/* a small "play" arrow */
@@ -1281,6 +1282,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sxmusic: can't open Nano-X\n");
 		return 1;
 	}
+	theme_load();
 	if (pass_on()) {
 		GrClose();
 		return 0;

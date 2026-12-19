@@ -61,13 +61,13 @@
 #define C_WHITE		GR_RGB(255, 255, 255)
 
 #define WIN_W		380
-#define WIN_H		300
+#define WIN_H		(PANEL_Y + PANEL_H + 8 + BTN_H + 8)
 #define TAB_Y		6
 #define TAB_H		20
 #define PANEL_X		6
 #define PANEL_Y		(TAB_Y + TAB_H)
 #define PANEL_W		(WIN_W - 12)
-#define PANEL_H		232
+#define PANEL_H		300
 #define BTN_Y		(PANEL_Y + PANEL_H + 8)
 #define BTN_W		75
 #define BTN_H		23
@@ -87,16 +87,29 @@
 #define AUTO_Y		222		/* "wallpaper's colour" check box */
 #define SND_Y		240		/* "play sounds" check box */
 
-/* Colors page */
-#define TH_Y		160		/* scheme radio buttons */
-#define TH_ROW		20
-#define TH_COL2		196
+/* Appearance page */
+#define TH_Y		(PANEL_Y + 114)	/* scheme radio buttons, 3 columns */
+#define TH_ROW		18
+#define TH_COLW		120
+#define IT_Y		(PANEL_Y + 212)	/* the parts a custom scheme colours */
+#define IT_ROW		16
+#define IT_COLW		104
+#define CS_X		232		/* their 16 colours */
+#define CS_Y		IT_Y
+#define CS_PITCH	17
+#define TF_Y		(PANEL_Y + 268)	/* "large title bars" check box */
 
 enum { P_DESKTOP, P_COLORS, P_TERMINAL, P_MOUSE, P_DATETIME, NPAGES };
 static const char *const page_names[NPAGES] = {
 	"desktop", "colors", "terminal", "mouse", "datetime" };
 static const char *const tab_labels[NPAGES] = {
-	"Desktop", "Colors", "Terminal", "Mouse", "Date & Time" };
+	"Desktop", "Appearance", "Terminal", "Mouse", "Date & Time" };
+
+/* the parts of a scheme, in sxconf.h's TC_ order */
+static const char *const part_labels[NTCOLS] = {
+	"Title bar", "Title text", "Inactive bar", "Inactive text",
+	"Selection", "Selected text" };
+static int part;			/* the part the colours change */
 
 /*
  * Time zones. TZ in /bootopts is "<name><hours west>", e.g. EST5, CET-1.
@@ -159,6 +172,9 @@ struct choice {
 	int zone, dst, net;
 	int sound;		/* desktop sounds (sxopl.h) */
 	int drag;		/* SX-Linux: 1 = a drag moves the whole window */
+	unsigned char cols[NTCOLS];	/* the scheme's colours (sxconf.h) */
+	int titlefont;		/* 1: large bold title bars */
+	int termfont;		/* 1: the Terminal's large text */
 };
 static struct choice cur, saved;
 
@@ -550,9 +566,11 @@ static void load(void)
 	strcpy(word, "auto");
 	load_word(COLOR_FILE, word, sizeof(word));
 	cur.color = parse_color(word);
-	strcpy(word, "standard");
-	load_word(THEME_FILE, word, sizeof(word));
-	cur.theme = find_theme(word);
+	cur.theme = load_theme(cur.cols);
+	cur.titlefont = load_title_font();
+	strcpy(word, "small");
+	load_word(TERMFONT_FILE, word, sizeof(word));
+	cur.termfont = !strcmp(word, "large");
 	strcpy(word, "white");
 	load_word(LOOK_FILE, word, sizeof(word));
 	cur.look = word_index(word, looks, 3);
@@ -635,11 +653,22 @@ static void apply(void)
 			waitpid(pidm, NULL, 0);
 	}
 #endif
-	if (cur.theme != saved.theme) {
-		save_word(THEME_FILE, themes[cur.theme].name);
-		set_theme_colors(cur.theme);
+	if (cur.theme != saved.theme || memcmp(cur.cols, saved.cols, NTCOLS) ||
+	    cur.titlefont != saved.titlefont) {
+		if (cur.theme == THEME_CUSTOM) {
+			save_custom(cur.cols);
+			save_word(THEME_FILE, "custom");
+		} else
+			save_word(THEME_FILE, themes[cur.theme].name);
+		save_word(TITLE_FILE, cur.titlefont ? "large" : "normal");
+		set_theme_colors(cur.cols);
+#ifdef SXLINUX
+		SxTitleFont(cur.titlefont);
+#endif
 		repaint_frames();
 	}
+	if (cur.termfont != saved.termfont)
+		save_word(TERMFONT_FILE, cur.termfont ? "large" : "small");
 	if (cur.net != saved.net) {
 		save_word(NETTIME_FILE, cur.net ? "on" : "off");
 #ifdef SXLINUX
@@ -830,7 +859,7 @@ static void draw_wall_list(void)
 {
 	int i, y;
 	char label[12];
-	GR_COLOR hl = themes[saved.theme].active;
+	GR_COLOR hl = ega_cols[saved.cols[TC_SEL]];
 
 	sunken(WALL_LX, WALL_LY, WALL_LW, MAXWALLS * ROW_H + 4);
 	fill(C_WHITE, WALL_LX + 2, WALL_LY + 2, WALL_LW - 4, MAXWALLS * ROW_H);
@@ -841,7 +870,8 @@ static void draw_wall_list(void)
 			label[0] -= 'a' - 'A';
 		if (i == cur.wall)
 			fill(hl, WALL_LX + 2, y, WALL_LW - 4, ROW_H);
-		text(i == cur.wall ? C_WHITE : C_BLACK, WALL_LX + 5, y, label);
+		text(i == cur.wall ? ega_cols[saved.cols[TC_SELTEXT]] : C_BLACK,
+		     WALL_LX + 5, y, label);
 	}
 }
 
@@ -878,7 +908,11 @@ static void draw_desktop_page(void)
 	draw_sound_box();
 }
 
-/* ---------- Colors page ---------- */
+/* ---------- Appearance page ---------- */
+
+#ifdef SXLINUX
+static GR_FONT_ID bold_font;		/* SystemBold, for large title bars */
+#endif
 
 static void mini_window(int x, int y, int w, int h, GR_COLOR cap, GR_COLOR capt,
 	const char *title)
@@ -886,26 +920,60 @@ static void mini_window(int x, int y, int w, int h, GR_COLOR cap, GR_COLOR capt,
 	raised(x, y, w, h);
 	fill(C_FACE, x + 2, y + 2, w - 4, h - 4);
 	fill(cap, x + 3, y + 3, w - 6, 16);
+#ifdef SXLINUX
+	if (cur.titlefont) {
+		GrSetGCFont(gc, bold_font);
+		text(capt, x + 6, y + 3, title);
+		GrSetGCFont(gc, 0);
+		return;
+	}
+#endif
 	text(capt, x + 6, y + 4, title);
 	text(capt, x + 7, y + 4, title);
 }
 
-#define PV_Y		(PANEL_Y + 10)	/* the preview */
-#define PV_H		100
+#define PV_Y		(PANEL_Y + 8)	/* the preview */
+#define PV_H		84
+#define PV_AX		110		/* the active window in it */
+#define PV_AY		(PV_Y + 22)
+#define PV_AW		230
+
+static GR_COLOR part_col(int p)
+{
+	return ega_cols[cur.cols[p]];
+}
 
 static void draw_colors_preview(void)
 {
-	const struct theme *t = &themes[cur.theme];
-
 	sunken(16, PV_Y, PANEL_W - 20, PV_H);
 	fill(desk_color_of(&saved), 18, PV_Y + 2, PANEL_W - 24, PV_H - 4);
-	mini_window(30, PV_Y + 8, 200, 56, t->inactive, C_FACE, "Inactive window");
-	mini_window(110, PV_Y + 30, 230, 64, t->active, C_WHITE, "Active window");
-	sunken(116, PV_Y + 50, 218, 40);
-	fill(C_WHITE, 118, PV_Y + 52, 214, 36);
-	text(C_BLACK, 122, PV_Y + 54, "Normal text");
-	fill(t->active, 118, PV_Y + 70, 214, 15);
-	text(C_WHITE, 122, PV_Y + 71, "Selected item");
+	mini_window(30, PV_Y + 4, 200, 44, part_col(TC_IBAR), part_col(TC_ITEXT),
+		"Inactive window");
+	mini_window(PV_AX, PV_AY, PV_AW, 56, part_col(TC_BAR), part_col(TC_TEXT),
+		"Active window");
+	sunken(PV_AX + 6, PV_AY + 21, PV_AW - 12, 31);
+	fill(C_WHITE, PV_AX + 8, PV_AY + 23, PV_AW - 16, 27);
+	text(C_BLACK, PV_AX + 12, PV_AY + 23, "Normal text");
+	fill(part_col(TC_SEL), PV_AX + 8, PV_AY + 37, PV_AW - 16, 13);
+	text(part_col(TC_SELTEXT), PV_AX + 12, PV_AY + 37, "Selected item");
+}
+
+/* the part of the preview at (x, y), or -1 */
+static int preview_part(int x, int y)
+{
+	if (in_rect(x, y, PV_AX + 8, PV_AY + 37, PV_AW - 16, 13))
+		return TC_SEL;
+	if (in_rect(x, y, PV_AX + 3, PV_AY + 3, PV_AW - 6, 16))
+		return TC_BAR;
+	if (in_rect(x, y, 33, PV_Y + 7, 194, 16) && !in_rect(x, y, PV_AX, PV_AY, PV_AW, 56))
+		return TC_IBAR;
+	return -1;
+}
+
+static void theme_pos(int i, int *x, int *y)
+{
+	*x = 20 + (i / 4) * TH_COLW;
+	*y = TH_Y + (i % 4) * TH_ROW;
 }
 
 static void draw_theme_list(void)
@@ -913,28 +981,137 @@ static void draw_theme_list(void)
 	int i, x, y;
 
 	fill(C_FACE, 16, TH_Y - 2, PANEL_W - 20, 4 * TH_ROW);
-	for (i = 0; i < NTHEMES; i++) {
-		x = i < 4 ? 24 : TH_COL2;
-		y = TH_Y + (i < 4 ? i : i - 4) * TH_ROW;
-		/* a chip of the scheme's colour, then its name */
+	for (i = 0; i <= NTHEMES; i++) {
+		const unsigned char *c = i < NTHEMES ? themes[i].col : cur.cols;
+
+		theme_pos(i, &x, &y);
+		/* a chip of the scheme's title bar colour, then its name */
 		radio(x, y + 1, i == cur.theme);
 		sunken(x + 18, y, 14, 14);
-		fill(themes[i].active, x + 20, y + 2, 10, 10);
-		text(C_BLACK, x + 38, y, themes[i].label);
+		fill(ega_cols[c[TC_BAR]], x + 20, y + 2, 10, 10);
+		text(C_BLACK, x + 38, y, i < NTHEMES ? themes[i].label : "Your own");
 	}
+}
+
+static void part_pos(int i, int *x, int *y)
+{
+	*x = 20 + (i & 1) * IT_COLW;
+	*y = IT_Y + (i >> 1) * IT_ROW;
+}
+
+static void swatch_pos(int c, int *x, int *y)
+{
+	*x = CS_X + (c & 7) * CS_PITCH;
+	*y = CS_Y + (c >> 3) * (CS_PITCH + 1);
+}
+
+/* the parts and the colours: the chosen part's colour has a black frame */
+static void draw_parts(void)
+{
+	int i, x, y;
+
+	fill(C_FACE, 16, IT_Y - 2, PANEL_W - 20, 3 * IT_ROW + 4);
+	for (i = 0; i < NTCOLS; i++) {
+		part_pos(i, &x, &y);
+		radio_item(x, y + 1, part_labels[i], i == part);
+	}
+	for (i = 0; i < 16; i++) {
+		swatch_pos(i, &x, &y);
+		if (i == cur.cols[part]) {
+			GrSetGCForeground(gc, C_BLACK);
+			GrRect(win, gc, x - 2, y - 2, 18, 18);
+		}
+		sunken(x, y, 14, 14);
+		fill(ega_cols[i], x + 2, y + 2, 10, 10);
+	}
+}
+
+static void draw_title_box(void)
+{
+	fill(C_FACE, 16, TF_Y - 2, PANEL_W - 20, 18);
+	checkbox(20, TF_Y, cur.titlefont);
+	text(C_BLACK, 40, TF_Y, "Large, bold title bars");
 }
 
 static void draw_colors_page(void)
 {
 	draw_colors_preview();
-	text(C_BLACK, 16, TH_Y - 19, "Colour scheme:");
+	text(C_BLACK, 16, TH_Y - 17, "Colour scheme:");
 	draw_theme_list();
+	text(C_BLACK, 16, IT_Y - 19, "Your own: click a part, then a colour.");
+	draw_parts();
+	draw_title_box();
+}
+
+/* a click on the Appearance page */
+static void colors_click(int x, int y)
+{
+	int i, px, py;
+
+	i = preview_part(x, y);
+	if (i >= 0 && i != part) {
+		part = i;
+		draw_parts();
+		return;
+	}
+	for (i = 0; i <= NTHEMES; i++) {
+		theme_pos(i, &px, &py);
+		if (in_rect(x, y, px, py - 2, TH_COLW - 4, TH_ROW)) {
+			cur.theme = i;
+			if (i < NTHEMES)
+				memcpy(cur.cols, themes[i].col, NTCOLS);
+		}
+	}
+	for (i = 0; i < NTCOLS; i++) {
+		part_pos(i, &px, &py);
+		if (in_rect(x, y, px, py - 1, IT_COLW - 4, IT_ROW) && i != part) {
+			part = i;
+			draw_parts();
+			return;
+		}
+	}
+	for (i = 0; i < 16; i++) {
+		swatch_pos(i, &px, &py);
+		if (in_rect(x, y, px - 1, py - 1, CS_PITCH, CS_PITCH + 1) &&
+		    cur.cols[part] != i) {
+			cur.cols[part] = i;
+			cur.theme = THEME_CUSTOM;
+		}
+	}
+	if (in_rect(x, y, 18, TF_Y - 2, 180, 17))
+		cur.titlefont = !cur.titlefont;
 }
 
 /* ---------- Terminal and Mouse pages ---------- */
 
 #define LOOK_Y		(PANEL_Y + 20)
 #define LOOK_ROW	50
+
+#ifdef SXLINUX
+#define TS_Y		(LOOK_Y + 3 * LOOK_ROW + 8)	/* text size */
+#define TS_ROW		38
+static const char *const size_labels[2] = { "Small text", "Large text" };
+static const char *const size_notes[2] = {
+	"6 x 13, 80 columns", "8 x 16, 76 columns" };
+static GR_FONT_ID term_fonts[2];	/* SystemFixed, Fixed8x16 */
+
+static void draw_size_choice(void)
+{
+	int i, y;
+
+	for (i = 0; i < 2; i++) {
+		y = TS_Y + i * TS_ROW;
+		fill(C_FACE, 16, y, 190, TS_ROW - 4);
+		radio_item(24, y + 2, size_labels[i], i == cur.termfont);
+		text(C_DKGRAY, 42, y + 16, size_notes[i]);
+		sunken(210, y, 140, TS_ROW - 4);
+		fill(look_bg[cur.look], 212, y + 2, 136, TS_ROW - 8);
+		GrSetGCFont(gc, term_fonts[i]);
+		text(look_fg[cur.look], 216, y + 4, "# ls /bin");
+		GrSetGCFont(gc, 0);
+	}
+}
+#endif
 
 static void draw_terminal_page(void)
 {
@@ -948,8 +1125,14 @@ static void draw_terminal_page(void)
 		text(look_fg[i], 216, y + 4, "# ls /bin");
 		text(look_fg[i], 216, y + 18, "cat  cp  date  ls");
 	}
+#ifdef SXLINUX
+	draw_size_choice();
+	text(C_BLACK, 24, PANEL_Y + PANEL_H - 42, "Terminal windows opened from now on");
+	text(C_BLACK, 24, PANEL_Y + PANEL_H - 26, "use the colours and the size you pick.");
+#else
 	text(C_BLACK, 24, PANEL_Y + PANEL_H - 50, "Terminal windows opened from now on");
 	text(C_BLACK, 24, PANEL_Y + PANEL_H - 34, "use the colours you pick.");
+#endif
 }
 
 #define MOUSE_Y		(PANEL_Y + 24)
@@ -1085,8 +1268,8 @@ static void field_text(int i)
 	}
 	field_string(i, buf, sizeof(buf));
 	if (i == edit_f) {		/* selected: typing replaces it */
-		fill(themes[saved.theme].active, x + 3, y + 3, text_width(buf) + 4, SPIN_H - 6);
-		text(C_WHITE, x + 5, y + 3, buf);
+		fill(ega_cols[saved.cols[TC_SEL]], x + 3, y + 3, text_width(buf) + 4, SPIN_H - 6);
+		text(ega_cols[saved.cols[TC_SELTEXT]], x + 5, y + 3, buf);
 	} else
 		text(C_BLACK, x + 5, y + 3, buf);
 }
@@ -1345,8 +1528,8 @@ static void drop_row(int k)
 		snprintf(buf, sizeof(buf), "%s", mon_names[k]);
 	else
 		zone_label(k, buf, sizeof(buf));
-	fill(on ? themes[saved.theme].active : C_WHITE, x + 1, y, w - 2 - drop_sb(), ROW_H);
-	text(on ? C_WHITE : C_BLACK, x + 4, y, buf);
+	fill(on ? ega_cols[saved.cols[TC_SEL]] : C_WHITE, x + 1, y, w - 2 - drop_sb(), ROW_H);
+	text(on ? ega_cols[saved.cols[TC_SELTEXT]] : C_BLACK, x + 4, y, buf);
 }
 
 /* thumb position and size in the scroll bar's track */
@@ -1828,12 +2011,20 @@ static void choice_changed(const struct choice *old)
 			draw_screen_picture();
 		break;
 	case P_COLORS:
-		draw_theme_list();
+		if (old->theme != cur.theme || memcmp(old->cols, cur.cols, NTCOLS))
+			draw_theme_list();
+		if (memcmp(old->cols, cur.cols, NTCOLS))
+			draw_parts();
+		if (old->titlefont != cur.titlefont)
+			draw_title_box();
 		draw_colors_preview();
 		break;
 	case P_TERMINAL:
 		radio(24, LOOK_Y + old->look * LOOK_ROW + 11, 0);
 		radio(24, LOOK_Y + cur.look * LOOK_ROW + 11, 1);
+#ifdef SXLINUX
+		draw_size_choice();	/* its samples show the look too */
+#endif
 		break;
 	case P_MOUSE:
 		radio(32, MOUSE_Y + 27 + old->mouse * MOUSE_ROW, 0);
@@ -1870,17 +2061,17 @@ static void page_click(int x, int y)
 			cur.sound = !cur.sound;
 		break;
 	case P_COLORS:
-		for (i = 0; i < NTHEMES; i++) {
-			int tx = i < 4 ? 24 : TH_COL2;
-			int ty = TH_Y + (i < 4 ? i : i - 4) * TH_ROW;
-			if (in_rect(x, y, tx, ty - 2, 165, TH_ROW))
-				cur.theme = i;
-		}
+		colors_click(x, y);
 		break;
 	case P_TERMINAL:
 		for (i = 0; i < 3; i++)
 			if (in_rect(x, y, 16, LOOK_Y + i * LOOK_ROW, PANEL_W - 20, 40))
 				cur.look = i;
+#ifdef SXLINUX
+		for (i = 0; i < 2; i++)
+			if (in_rect(x, y, 16, TS_Y + i * TS_ROW, PANEL_W - 20, TS_ROW - 4))
+				cur.termfont = i;
+#endif
 		break;
 	case P_MOUSE:
 		for (i = 0; i < 3; i++)
@@ -1910,7 +2101,7 @@ static void page_key(int dir)
 
 	switch (page) {
 	case P_DESKTOP:	v = &cur.wall;	n = nwalls;	break;
-	case P_COLORS:	v = &cur.theme;	n = NTHEMES;	break;
+	case P_COLORS:	v = &cur.theme;	n = NTHEMES + 1; break;
 	case P_TERMINAL: v = &cur.look;	n = 3;		break;
 	case P_MOUSE:	v = &cur.mouse;	n = 3;		break;
 	case P_DATETIME:	/* the time zone, without painting the page */
@@ -1921,6 +2112,8 @@ static void page_key(int dir)
 		return;
 	old = cur;
 	*v += dir;
+	if (page == P_COLORS && cur.theme < NTHEMES)
+		memcpy(cur.cols, themes[cur.theme].col, NTCOLS);
 	choice_changed(&old);
 }
 
@@ -2041,6 +2234,11 @@ int main(int argc, char **argv)
 
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
+#ifdef SXLINUX
+	bold_font = GrCreateFontEx("SystemBold", 0, 0, NULL);
+	term_fonts[0] = GrCreateFontEx(GR_FONT_SYSTEM_FIXED, 0, 0, NULL);
+	term_fonts[1] = GrCreateFontEx("Fixed8x16", 0, 0, NULL);
+#endif
 	win = GrNewWindowEx(GR_WM_PROPS_APPWINDOW | GR_WM_PROPS_NORESIZE, "Settings",
 		GR_ROOT_WINDOW_ID, (scr_w - WIN_W) / 2, (scr_h - 28 - WIN_H) / 2 - 10,
 		WIN_W, WIN_H, C_FACE);
