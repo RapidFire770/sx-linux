@@ -162,6 +162,11 @@ void send_event(struct client *c, const GR_EVENT *ev)
 		/* it may draw again in answer: not idle until it says so */
 		c->nev++;
 		c->idle = 0;
+		if (ev->type == GR_EVENT_TYPE_EXPOSURE) {
+			c->exposing = 1;
+			c->expose_at = c->nev;
+			c->expose_ms = now_ms();
+		}
 	}
 }
 
@@ -556,6 +561,8 @@ static void handle(struct client *c, struct sx_hdr *h)
 		 * first and paints it twice (a menu, opening).
 		 */
 		c->idle = r->id == c->nev;
+		if (c->exposing && (int32_t)(r->id - c->expose_at) >= 0)
+			c->exposing = 0;
 		return;
 	}
 	if (h->type != SX_NEWWIN && h->type != SX_HELLO)
@@ -766,6 +773,29 @@ static void new_client(void)
 #define SLICE_MS	40
 #define PAINT_IDLE_MS	20
 #define PAINT_MAX_MS	100
+#define PAINT_EXPOSE_MS	300
+
+/*
+ * A program that was sent an exposure (a window of its own appeared or
+ * was uncovered) and has not drawn it yet: until then, for at most
+ * PAINT_EXPOSE_MS, damage waits for it, whatever the other rules say.
+ * The library keeps a program's requests until it waits for events,
+ * so the server hears nothing while a menu is drawn, and painting after
+ * PAINT_IDLE_MS of quiet showed the Start menu as an empty grey box
+ * before its items. Returns when the wait ends (0: none).
+ */
+static long expose_until(long t)
+{
+	struct client *c;
+	long until = 0;
+
+	for (c = clients; c; c = c->next)
+		if (!c->dead && c->exposing &&
+		    t - c->expose_ms < PAINT_EXPOSE_MS &&
+		    c->expose_ms + PAINT_EXPOSE_MS > until)
+			until = c->expose_ms + PAINT_EXPOSE_MS;
+	return until;
+}
 
 /* has every program that drew since the last paint finished drawing? */
 static int all_waiting(void)
@@ -1007,10 +1037,13 @@ int main(int argc, char **argv)
 		if (busy) {
 			timeout = 0;
 		} else if (screen_pending()) {
-			long due = last_data + PAINT_IDLE_MS;
-			if (due > dmg_since + PAINT_MAX_MS)
-				due = dmg_since + PAINT_MAX_MS;
-			timeout = due - now_ms();
+			long tn = now_ms(), due = expose_until(tn);
+			if (!due) {
+				due = last_data + PAINT_IDLE_MS;
+				if (due > dmg_since + PAINT_MAX_MS)
+					due = dmg_since + PAINT_MAX_MS;
+			}
+			timeout = due - tn;
 			if (timeout < 0)
 				timeout = 0;
 		}
@@ -1059,7 +1092,10 @@ int main(int argc, char **argv)
 			for (c = clients; c; c = c->next)
 				busy |= c->busy;
 		}
-		if (screen_pending() &&
+		if (screen_pending() && expose_until(t)) {
+			/* a window is being drawn: wait for it (see above) */
+			screen_pointer();
+		} else if (screen_pending() &&
 		    ((!busy && (all_waiting() || t - last_data >= PAINT_IDLE_MS)) ||
 		     t - dmg_since >= PAINT_MAX_MS)) {
 			paint_now();
