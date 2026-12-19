@@ -796,6 +796,39 @@ more_output(void)
     p.events = POLLIN;
     return poll(&p, 1, 20) > 0;
 }
+
+/*
+ * Before the window is first drawn: the shell's first output (the
+ * prompt), if it comes within 250 ms, goes into the copy, so the window
+ * appears once, with its text. Drawing the empty window first showed it
+ * being painted top to bottom on the laptop and then the prompt after
+ * it. The display server waits up to 300 ms for a new window's drawing.
+ */
+static void
+first_output(void)
+{
+    struct pollfd p;
+    char    b[512];
+    int     n, i;
+
+    p.fd = termfd;
+    p.events = POLLIN;
+    if (poll(&p, 1, 250) <= 0)
+        return;
+    sh_defer = 1;
+    batch_scrolls = 0;
+    sh_erased = 0;
+    sh_since = 0;
+    do {
+        if ((n = read(termfd, b, sizeof(b))) <= 0)
+            break;
+        for (i = 0; i < n; i++)
+            printc(b[i]);
+    } while (poll(&p, 1, 20) > 0);
+    sflush();
+    batch_scrolls = 0;
+    sh_defer = 0;
+}
 #endif
 
 #define GrText(w, g, x, y, s, n, f)         sh_text(w, g, x, y, s, n, f)
@@ -2513,6 +2546,9 @@ term(void)
             if (!gotexpose) {
                 GrRegisterInput(termfd);
                 gotexpose = GR_TRUE;
+#if SXLINUX
+                first_output();
+#endif
             }
             if (pmenu && wevent.exposure.wid == pmenu) {
                 pm_draw();

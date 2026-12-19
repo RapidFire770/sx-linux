@@ -6,5 +6,7 @@ export HOME=${HOME:-/root} TERM=${TERM:-linux}
 PS1='\u@book386:\w\$ '
 # The clock runs in UTC; /etc/TZ holds the local time zone as a POSIX TZ
 # string, e.g. CST6CDT,M3.2.0,M11.1.0 (US Central with summer time).
-[ -s /etc/TZ ] && export TZ="$(cat /etc/TZ)"
+# (read, a shell built-in: a $(cat) costs a fork and an exec on the 386,
+# every time a Terminal opens)
+[ -s /etc/TZ ] && { read -r TZ < /etc/TZ; export TZ; }
 cd

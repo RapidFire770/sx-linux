@@ -101,6 +101,9 @@ struct client {
 	int drew;		/* sent requests since the last paint */
 	int idle;		/* and then said it waits for events (SX_IDLE) */
 	uint32_t nev;		/* events sent to it, which SX_IDLE counts too */
+	int exposing;		/* sent an exposure it has not drawn yet */
+	uint32_t expose_at;	/* nev of that exposure */
+	long expose_ms;		/* and when */
 	struct client *next;
 };
 

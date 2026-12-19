@@ -14,6 +14,7 @@
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <poll.h>
 #include <signal.h>
@@ -234,6 +235,13 @@ int GrOpen(void)
 		sock = socket(AF_UNIX, SOCK_STREAM, 0);
 		if (sock < 0)
 			return -1;
+		/*
+		 * Not for the programs this one starts: Files started the
+		 * Text Editor, which kept Files' connection open, so Files'
+		 * window stayed on the screen after it had ended until the
+		 * editor was closed too.
+		 */
+		fcntl(sock, F_SETFD, FD_CLOEXEC);
 		if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) == 0)
 			break;
 		close(sock);
