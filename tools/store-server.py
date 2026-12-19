@@ -53,6 +53,12 @@ found), GET /scanopts.txt?scanner=S for its choices (same lines as
 options.txt) and POST /scan?scanner=S&o=KEY=VALUE... to scan. The files
 are kept in FOLDER/scans and the laptop fetches them from there, with a
 small grey picture of the first page for its preview (needs Pillow).
+
+Print preview (with --print): PUT /preview/<file name> with the same
+query as a print, plus pw=W&ph=H, lays the file out with CUPS's own
+filters (cupsfilter) and draws the pages with pdftoppm (poppler-utils).
+The answer is "N pages of M" and a "page|NAME.pgm" line for each page,
+which the laptop fetches with GET /previews/NAME.pgm (kept 15 minutes).
 """
 import argparse
 import http.server
@@ -592,6 +598,164 @@ def print_file(path, text, printer, copies, landscape, extra=()):
     return True, 'Sent to %s%s' % (printer, ' as ' + job if job else '')
 
 
+# ---------- print preview (--print) ----------
+#
+# The laptop's Print window can show the pages before they are printed:
+# it sends the file with PUT /preview/<name> and the same choices as a
+# print, and fetches each page as a small grey picture (GET
+# /previews/<file>.pgm). The pages are made the way CUPS makes them for
+# the printer: cupsfilter runs CUPS's own filters (texttopdf for text,
+# imagetopdf for pictures, pdftopdf for pages a sheet, the page range,
+# landscape and scaling) into a PDF, and pdftoppm (poppler) draws its
+# pages. cupsfilter needs a PPD: the queue's own when it has one this
+# server can read, else a small one made here for the chosen paper, with
+# the 4.2 mm margins most printers without a driver have.
+
+PREVIEW_PAGES = 30          # pages drawn at most
+PREVIEW_KEEP = 15 * 60      # seconds a preview's pictures are kept
+PREVIEW_HELP = """\
+  The Print window's preview needs CUPS's filters and poppler here:
+    Alpine:          sudo apk add cups cups-filters poppler-utils
+    Debian/Ubuntu:   sudo apt install cups cups-filters poppler-utils
+    Fedora:          sudo dnf install cups cups-filters poppler-utils
+    macOS:           brew install poppler"""
+_preview_dir = None
+
+
+def preview_dir():
+    """the folder of the preview pictures; old ones are removed"""
+    global _preview_dir
+    if _preview_dir is None:
+        _preview_dir = tempfile.mkdtemp(prefix='sxpreview-')
+    now = time.time()
+    for n in os.listdir(_preview_dir):
+        f = os.path.join(_preview_dir, n)
+        try:
+            if now - os.path.getmtime(f) > PREVIEW_KEEP:
+                os.unlink(f)
+        except OSError:
+            pass
+    return _preview_dir
+
+
+def media_points(media):
+    """(width, height) in points of an IPP media name such as
+    na_letter_8.5x11in or iso_a4_210x297mm; Letter if it has no size"""
+    m = re.search(r'_(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(in|mm)$', media or '')
+    if not m:
+        return 612, 792
+    k = 72 if m.group(3) == 'in' else 72 / 25.4
+    return round(float(m.group(1)) * k), round(float(m.group(2)) * k)
+
+
+def preview_ppd(media):
+    """a small PPD for cupsfilter: one paper size, 12-point margins"""
+    w, h = media_points(media)
+    size = '<</PageSize[%d %d]/ImagingBBox null>>setpagedevice' % (w, h)
+    return '\n'.join([
+        '*PPD-Adobe: "4.3"', '*FormatVersion: "4.3"', '*FileVersion: "1.0"',
+        '*LanguageVersion: English', '*LanguageEncoding: ISOLatin1',
+        '*PCFileName: "SXPREV.PPD"', '*Manufacturer: "SX-Linux"',
+        '*Product: "(Preview)"', '*ModelName: "SX-Linux preview"',
+        '*ShortNickName: "SX-Linux preview"', '*NickName: "SX-Linux preview"',
+        '*PSVersion: "(3010.000) 0"', '*LanguageLevel: "3"', '*ColorDevice: True',
+        '*DefaultColorSpace: RGB', '*FileSystem: False', '*Throughput: "1"',
+        '*LandscapeOrientation: Plus90', '*TTRasterizer: Type42',
+        '*OpenUI *PageSize/Media Size: PickOne', '*OrderDependency: 10 AnySetup *PageSize',
+        '*DefaultPageSize: Chosen', '*PageSize Chosen/Chosen: "%s"' % size,
+        '*CloseUI: *PageSize',
+        '*OpenUI *PageRegion: PickOne', '*OrderDependency: 10 AnySetup *PageRegion',
+        '*DefaultPageRegion: Chosen', '*PageRegion Chosen/Chosen: "%s"' % size,
+        '*CloseUI: *PageRegion',
+        '*DefaultImageableArea: Chosen',
+        '*ImageableArea Chosen/Chosen: "12 12 %d %d"' % (w - 12, h - 12),
+        '*DefaultPaperDimension: Chosen',
+        '*PaperDimension Chosen/Chosen: "%d %d"' % (w, h), ''])
+
+
+def make_preview(path, printer, landscape, extra, pw, ph):
+    """the pages of a print as PGM files of at most pw x ph pixels in
+    preview_dir(); (pages drawn, pages in all, their names) or a short
+    reason for the laptop"""
+    if WINDOWS:
+        return "The preview isn't offered on Windows"
+    if not shutil.which('cupsfilter') or not shutil.which('pdftoppm'):
+        print('preview: cupsfilter or pdftoppm is missing.\n' + PREVIEW_HELP, file=sys.stderr)
+        return "The PC can't make previews: see the server's window"
+    opts = ['-o', 'landscape'] if landscape else []
+    media = ''
+    i = 0
+    while i < len(extra):           # lp's arguments: -o KEY=VALUE, -P PAGES
+        if extra[i] == '-o':
+            if extra[i + 1].startswith('media='):
+                media = extra[i + 1][6:]
+            opts += ['-o', extra[i + 1]]
+        elif extra[i] == '-P':
+            opts += ['-o', 'page-ranges=' + extra[i + 1]]
+        i += 2
+    if not media:
+        media = next((d for k, _, d, _ in printer_options(printer) if k == 'media'), '')
+    d = preview_dir()
+    stamp = '%x%04x' % (int(time.time()), os.getpid() & 0xffff) + os.urandom(2).hex()
+    pdf = os.path.join(d, stamp + '.pdf')
+    ppd = '/etc/cups/ppd/%s.ppd' % printer
+    tmp_ppd = None
+    if media or not os.access(ppd, os.R_OK):
+        # the chosen paper is easiest in a PPD of our own
+        tmp_ppd = os.path.join(d, stamp + '.ppd')
+        with open(tmp_ppd, 'w') as f:
+            f.write(preview_ppd(media))
+        ppd = tmp_ppd
+    try:
+        with open(pdf, 'wb') as out:
+            r = subprocess.run(['cupsfilter', '-p', ppd, '-m', 'application/vnd.cups-pdf']
+                               + opts + [path], stdout=out, stderr=subprocess.PIPE,
+                               timeout=120)
+        if r.returncode != 0 or os.path.getsize(pdf) < 100:
+            err = [ln for ln in r.stderr.decode(errors='replace').splitlines()
+                   if ln.startswith('ERROR')]
+            print('preview: cupsfilter failed: ' + ('; '.join(err[-2:]) or 'no PDF'),
+                  file=sys.stderr)
+            return "The PC's filters couldn't lay out the file"
+        code, out = run(['pdfinfo', pdf]) if shutil.which('pdfinfo') else (1, '')
+        m = re.search(r'^Pages:\s+(\d+)', out, re.M)
+        total = int(m.group(1)) if m else 0
+        code, out = run(['pdftoppm', '-gray', '-scale-to-x', str(pw), '-scale-to-y', '-1',
+                         '-f', '1', '-l', str(PREVIEW_PAGES), pdf,
+                         os.path.join(d, stamp)])
+        names = sorted((n for n in os.listdir(d) if n.startswith(stamp + '-')
+                        and n.endswith('.pgm')),
+                       key=lambda n: int(n[len(stamp) + 1:-4]))
+        # a page taller than the box: draw them all again, by height
+        if names and pgm_size(os.path.join(d, names[0]))[1] > ph:
+            for n in names:
+                os.unlink(os.path.join(d, n))
+            code, out = run(['pdftoppm', '-gray', '-scale-to-x', '-1', '-scale-to-y',
+                             str(ph), '-f', '1', '-l', str(PREVIEW_PAGES), pdf,
+                             os.path.join(d, stamp)])
+            names = sorted((n for n in os.listdir(d) if n.startswith(stamp + '-')
+                            and n.endswith('.pgm')),
+                           key=lambda n: int(n[len(stamp) + 1:-4]))
+        if not names:
+            print('preview: pdftoppm failed: ' + out[-200:], file=sys.stderr)
+            return "The PC couldn't draw the pages"
+        return len(names), max(total, len(names)), names
+    except (OSError, subprocess.SubprocessError) as e:
+        print('preview: %s' % e, file=sys.stderr)
+        return "The PC couldn't make the preview"
+    finally:
+        for f in (pdf, tmp_ppd):
+            if f and os.path.exists(f):
+                os.unlink(f)
+
+
+def pgm_size(path):
+    """(width, height) of a PGM file"""
+    with open(path, 'rb') as f:
+        head = f.read(64).split()
+    return int(head[1]), int(head[2])
+
+
 # ---------- scanning (--scan) ----------
 #
 # Scanners that print too (and most network scanners from the last ten
@@ -1028,6 +1192,64 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                        ' '.join(extra), msg))
         self.send_text(200 if ok else 500, msg + '\n')
 
+    def do_preview(self):
+        """PUT /preview/<name>?printer=P&layout=landscape&pages=..&o=..&pw=W&ph=H:
+        lay the file out as the printer would and answer "N pages of M" and
+        a "page|NAME.pgm" line for each page drawn"""
+        if not self.printing:
+            self.send_text(404, 'This server does not print (start it with --print)\n')
+            return
+        url = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(url.query)
+        name = os.path.basename(urllib.parse.unquote(url.path[len('/preview/'):])) or 'file'
+        printer = q.get('printer', [''])[0]
+        landscape = q.get('layout', [''])[0] == 'landscape'
+        try:
+            pw = max(40, min(640, int(q.get('pw', ['360'])[0])))
+            ph = max(40, min(480, int(q.get('ph', ['360'])[0])))
+        except ValueError:
+            pw = ph = 360
+        names = dict(printers())
+        if not printer:
+            printer = next((n for n, d in names.items() if d), '')
+        if printer not in names:
+            self.send_text(404, 'No printer called %s here\n' % (printer or '(default)'))
+            return
+        fd, path = tempfile.mkstemp(prefix='sxprint-', suffix=os.path.splitext(name)[1][:5])
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                got = self.read_body(out, PRINT_MAX)
+            extra = lp_options(printer, q.get('o', []), q.get('pages', [''])[0])
+            r = make_preview(path, printer, landscape, extra, pw, ph)
+        except (IOError, ValueError) as e:
+            r, got = 'The file did not arrive whole (%s)' % e, 0
+        finally:
+            os.unlink(path)
+        if isinstance(r, str):
+            print('preview %s: %s' % (name, r))
+            self.send_text(500, r + '\n')
+            return
+        drawn, total, files = r
+        print('preview %s (%d bytes) for %s %s: %d pages' % (name, got, printer,
+                                                          ' '.join(extra), total))
+        self.send_text(200, '%d pages of %d\n' % (drawn, total) +
+                       ''.join('page|%s\n' % n for n in files))
+
+    def send_preview_page(self):
+        """GET /previews/<name>.pgm: a page of a preview"""
+        n = os.path.basename(urllib.parse.unquote(self.path.split('?')[0]))
+        f = os.path.join(preview_dir(), n)
+        if not self.printing or not n.endswith('.pgm') or not os.path.isfile(f):
+            self.send_text(404, 'That preview is gone: make it again\n')
+            return
+        with open(f, 'rb') as fh:
+            body = fh.read()
+        self.send_response(200)
+        self.send_header('Content-Type', 'image/x-portable-graymap')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_POST(self):
         """POST /scan?scanner=NAME&o=KEY=VALUE...&pw=W&ph=H: scan, keep the
         file in FOLDER/scans and answer with its name for a GET"""
@@ -1086,6 +1308,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/print/'):
             self.do_print()
             return
+        if self.path.startswith('/preview/'):
+            self.do_preview()
+            return
         m = re.match(r'^/backup/([^/]+)\.tar$', self.path)
         if not m or not BACKUP_NAME.match(m.group(1)):
             self.send_text(400, 'bad backup name\n')
@@ -1142,6 +1367,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_text(200, 'deleted\n')
 
     def do_GET(self):
+        if self.path.startswith('/previews/'):
+            self.send_preview_page()
+            return
         if self.path.split('?')[0] == '/backups.txt':
             self.send_text(200, backup_list(self.directory))
             return
@@ -1219,6 +1447,9 @@ def main():
             print('Printing may not work: ' + '; '.join(problems) + '.\n' + CUPS_HELP)
         print('Printing on: ' + (', '.join(n + (' (default)' if d else '') for n, d in ps)
                                  if ps else 'no printers found'))
+        if not WINDOWS and not (shutil.which('cupsfilter') and shutil.which('pdftoppm')):
+            print('The Print window shows no preview until cupsfilter and pdftoppm '
+                  'are installed.\n' + PREVIEW_HELP)
     if a.scan is not None:
         Handler.scanning = True
         if a.scan:

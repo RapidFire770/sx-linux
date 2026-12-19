@@ -88,6 +88,7 @@ static int ncmd_opts;
 #include "sxnet.h"
 #include "sxpaint.h"
 #include "sxchoice.h"
+#include "sxgrey.h"
 
 /* ---------- drawing ---------- */
 
@@ -177,13 +178,10 @@ static void draw_buttons(void)
 	button(WIN_W - BTN_W - 12, BTN_Y, BTN_W, "Close", 1);
 }
 
-static const GR_COLOR greys[4] = { C_BLACK, C_DKGRAY, C_FACE, C_WHITE };
-
 /* the preview in its frame; each pixel is drawn once, in its colour */
 static void draw_preview(void)
 {
-	static GR_BITMAP bits[16 * ((PV_W + 15) / 16)];
-	int words = (pv_w + 15) / 16, x0, y0, y, r, c, x, any;
+	int x0, y0;
 
 	box3d(PV_X - 2, PV_Y - 2, PV_W + 4, PV_H + 4, C_DKGRAY, C_WHITE);
 	box3d(PV_X - 1, PV_Y - 1, PV_W + 2, PV_H + 2, C_BLACK, C_FACE);
@@ -205,24 +203,7 @@ static void draw_preview(void)
 		fill(C_DKGRAY, PV_X, y0, x0 - PV_X, pv_h);
 		fill(C_DKGRAY, x0 + pv_w, y0, PV_X + PV_W - x0 - pv_w, pv_h);
 	}
-	for (y = 0; y < pv_h; y += 16) {
-		int rows = pv_h - y < 16 ? pv_h - y : 16;
-
-		for (c = 0; c < 4; c++) {
-			memset(bits, 0, sizeof(bits));
-			any = 0;
-			for (r = 0; r < rows; r++)
-				for (x = 0; x < pv_w; x++)
-					if (pv[(y + r) * pv_w + x] == c) {
-						bits[r * words + x / 16] |= 0x8000 >> (x & 15);
-						any = 1;
-					}
-			if (!any)
-				continue;
-			GrSetGCForeground(gc, greys[c]);
-			GrBitmap(win, gc, x0, y0 + y, pv_w, rows, bits);
-		}
-	}
+	grey_draw(win, gc, x0, y0, pv, pv_w, pv_h);
 }
 
 static void draw_all(void)
@@ -517,49 +498,20 @@ static int fetch(const char *name, long size)
 	return 0;
 }
 
-/* a 4x4 ordered dither between the four greys the screen has */
-static const unsigned char bayer[16] = {
-	0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
-};
-
-static int grey_level(int g, int x, int y)
-{
-	static const int lv[4] = { 0, 128, 192, 255 };
-	int lo = g < 128 ? 0 : g < 192 ? 1 : 2;
-
-	return (g - lv[lo]) * 16 / (lv[lo + 1] - lv[lo]) > bayer[(y & 3) * 4 + (x & 3)] ?
-	       lo + 1 : lo;
-}
-
 /* GET the server's PGM of the first page into pv[] */
 static void fetch_preview(const char *name)
 {
 	static char buf[PV_W * PV_H + 64];
-	char path[96], *p;
-	int fd, len, w, h, max, x, y;
+	char path[96];
+	int fd, len, w, h;
 
 	strcpy(path, "/scans/");
 	enc(path, sizeof(path), name);
 	fd = request("GET", path);
 	if (fd < 0 || (len = answer(fd, buf, sizeof(buf))) < 0)
 		return;
-	if (sscanf(buf, "P5 %d %d %d", &w, &h, &max) != 3 || w < 1 || h < 1 ||
-	    w > PV_W || h > PV_H)
+	if (grey_pgm(buf, len, pv, PV_W, PV_H, &w, &h) < 0)
 		return;
-	/* the pixels start after the third number and one space */
-	p = buf + 2;
-	for (x = 0; x < 3; x++) {
-		while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')
-			p++;
-		while (*p >= '0' && *p <= '9')
-			p++;
-	}
-	p++;
-	if (p + w * h > buf + len)
-		return;
-	for (y = 0; y < h; y++)
-		for (x = 0; x < w; x++)
-			pv[y * w + x] = grey_level((unsigned char)p[y * w + x], x, y);
 	pv_w = w;
 	pv_h = h;
 }

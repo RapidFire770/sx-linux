@@ -155,6 +155,17 @@ moved over to SX-Linux's own display server, `sxwin`:
   security certificate changed (after a firmware update, for example)
   needs its old certificate removed on the PC:
   `sudo rm /etc/cups/ssl/NAME*`, then restart CUPS.
+  Tick "Preview first" (or press V) and Print shows the pages before
+  they print, laid out by the PC's CUPS as the printer will get them:
+  the paper, landscape, pages per sheet, scaling and the pages chosen.
+  `<` and `>` (or the arrows, PgUp/PgDn and the wheel) turn the pages;
+  Print there prints, Close (Esc) goes back to change the choices. The
+  box stays ticked for the next time. The preview needs `cupsfilter`
+  and `pdftoppm` on the PC (Alpine: `sudo apk add cups-filters
+  poppler-utils`; Debian: `sudo apt install cups-filters
+  poppler-utils`); the store server says so when they are missing. It
+  shows the first 30 pages, in four greys. `sxprint -v FILE` asks for a
+  preview and lists its pages.
 - Scan (Start > Accessories > Scan): scans a page on a scanner on the
   network, such as a printer that scans, through the PC that runs the
   store server, started with `--scan` (`python3 tools/store-server.py
