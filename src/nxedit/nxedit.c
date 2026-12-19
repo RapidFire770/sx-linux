@@ -3589,7 +3589,11 @@ static void sb_thumb(int *ty, int *th)
 
 static void sb_raised(int x, int y, int w, int h)
 {
+#if SXLINUX
+    ui_fill(sbar, C_FACE, x + 1, y + 1, w - 3, h - 3);  /* inside the edges */
+#else
     ui_fill(sbar, C_FACE, x, y, w, h);
+#endif
     GrSetGCForeground(ugc, C_WHITE);
     GrLine(sbar, ugc, x, y, x + w - 2, y);
     GrLine(sbar, ugc, x, y, x, y + h - 2);
@@ -3606,6 +3610,9 @@ static void sb_draw(int force)
 {
     static int last_ty = -1, last_th = -1;
     int ty, th, k, c = SB_W / 2 - 1;
+#if SXLINUX
+    int oty = last_ty, oth = last_th, bot = sb_h - SB_W;
+#endif
 
     if (!sbar || sb_h < 2 * SB_W)
         return;
@@ -3614,7 +3621,38 @@ static void sb_draw(int force)
         return;
     last_ty = ty;
     last_th = th;
+#if SXLINUX
+    /*
+     * Each pixel once, in its final colour (the server may paint between
+     * two requests, and a track cleared under the thumb flickered), and
+     * when only the thumb moved, only the track where it was: the whole
+     * bar for each turn of the wheel was about a fifth of a scroll's
+     * time on the laptop.
+     */
+    if (!force && oth > 0 && th > 0) {
+        int a = oty, b = oty + oth;
+        if (a < ty)
+            ui_fill(sbar, GR_RGB(224, 224, 224), 0, a, SB_W,
+                    (b < ty ? b : ty) - a);
+        if (b > ty + th) {
+            a = a > ty + th ? a : ty + th;
+            ui_fill(sbar, GR_RGB(224, 224, 224), 0, a, SB_W, b - a);
+        }
+        sb_raised(0, ty, SB_W, th);
+        return;
+    }
+    if (!th)
+        ui_fill(sbar, GR_RGB(224, 224, 224), 0, SB_W, SB_W, bot - SB_W);
+    else {
+        if (ty > SB_W)
+            ui_fill(sbar, GR_RGB(224, 224, 224), 0, SB_W, SB_W, ty - SB_W);
+        if (ty + th < bot)
+            ui_fill(sbar, GR_RGB(224, 224, 224), 0, ty + th, SB_W,
+                    bot - ty - th);
+    }
+#else
     ui_fill(sbar, GR_RGB(224, 224, 224), 0, SB_W, SB_W, sb_h - 2 * SB_W);
+#endif
     sb_raised(0, 0, SB_W, SB_W);
     sb_raised(0, sb_h - SB_W, SB_W, SB_W);
     GrSetGCForeground(ugc, C_BLACK);

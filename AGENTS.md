@@ -338,11 +338,20 @@ SX-ELKS programs port with small changes; the server underneath is new.
   text is put together a row of the whole string at a time and written
   plane by plane (about 500 instructions a character; it was 1600), and
   copies whose source and destination start at the same bit of a byte
-  are memmoves (a terminal scroll). Check new drawing code the same way:
-  a 386SX runs roughly 5-8 million instructions a second. A copy inside
-  one picture with several clip rectangles goes through a temporary
-  picture that starts at the source's bit of a byte, so it stays a
-  memmove (bit by bit it was most of an editor scroll).
+  are worked out once for the block (`copy_rows`: edge masks and the
+  run of whole bytes) and copied row by row with `copy8` (a scroll).
+  A glyph row that fits in two bytes (any glyph up to 9 pixels wide)
+  is put together without a 32-bit shift. Check new drawing code the
+  same way: a 386SX runs roughly 3-5 million instructions a second. A
+  copy inside one picture with several clip rectangles goes through a
+  temporary picture that starts at the source's bit of a byte, so it
+  stays a byte copy (bit by bit it was most of an editor scroll); the
+  server first cuts a copy's clip list down to the rectangles it lands
+  in, so a window with a child elsewhere (the Text Editor's text window
+  has one below it) still has one. An editor wheel step was about
+  610,000 instructions in the server through the temporary picture and
+  a repaint, 435,000 after these (callgrind, 20 steps of
+  `sxwtest click 300 250 64` on `nxedit`).
 - Byte runs: `src/sxwin` is compiled with `-mstringop-strategy=libcall`
   (`STROPS` in its Makefile), since under `-Os` gcc puts `memcpy` and
   `memset` of unknown size inline as `rep movsb` / `rep stosb`, a byte
@@ -437,6 +446,9 @@ Pitfalls:
   Draw each pixel once in its final colour (no "clear, then draw on top")
   or the half-drawn state flickers: the Terminal's scroll bar thumb
   vanished while the wheel scrolled until the track was drawn around it.
+  When only a scroll bar's thumb moved, the Text Editor and the Terminal
+  fill the track just where the old thumb was, then draw the new one:
+  the whole bar for each wheel step was about a fifth of the step.
 - At shutdown init's TERM also ends `sxstart`, the shell that started
   sxwin and the console's session leader, so the kernel hangs the
   console up and every ioctl on sxwin's console file fails with EIO.
