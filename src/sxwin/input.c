@@ -36,6 +36,8 @@
 #include <linux/vt.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 #include "sxwin.h"
 
@@ -43,6 +45,7 @@ int quit_wanted;
 
 static int mfd = -1, kfd = -1;
 static int old_kbmode = -1, old_kdmode = -1;
+static int our_vt;		/* the console's number (tty1: 1), 0 unknown */
 static struct termios old_tio;
 static int tio_saved;
 static int caps, num;
@@ -311,6 +314,15 @@ static int open_console(void)
 		kfd = open("/dev/tty0", O_RDWR | O_NOCTTY | O_CLOEXEC);
 	if (kfd < 0)
 		return -1;
+	{
+		struct stat st;
+		struct vt_stat vs;
+		if (fstat(kfd, &st) == 0 && major(st.st_rdev) == 4 &&
+		    minor(st.st_rdev) >= 1 && minor(st.st_rdev) <= 63)
+			our_vt = minor(st.st_rdev);
+		else if (ioctl(kfd, VT_GETSTATE, &vs) == 0)
+			our_vt = vs.v_active;
+	}
 	if (ioctl(kfd, KDGKBMODE, &m) == 0)
 		old_kbmode = m;
 	if (ioctl(kfd, KDGETMODE, &m) == 0)
@@ -349,16 +361,34 @@ int input_open(void)
 void input_close(void)
 {
 	if (kfd >= 0) {
+		/*
+		 * Through a new file of our console: at shutdown init's
+		 * TERM ends the shell that started sxwin (sxstart), the
+		 * console's session leader, and the kernel hangs the
+		 * console up, after which every ioctl on the old file fails
+		 * (EIO). The console then stayed in graphics mode and never
+		 * showed the shutdown messages: a black screen.
+		 */
+		int fd = -1;
+		if (our_vt) {
+			char name[16];
+			snprintf(name, sizeof(name), "/dev/tty%d", our_vt);
+			fd = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+		}
+		if (fd < 0)
+			fd = kfd;
 		if (vt_set) {
 			old_vtmode.mode = VT_AUTO;
-			ioctl(kfd, VT_SETMODE, &old_vtmode);
+			ioctl(fd, VT_SETMODE, &old_vtmode);
 			vt_set = 0;
 		}
-		ioctl(kfd, KDSKBMODE, old_kbmode >= 0 ? old_kbmode : K_XLATE);
+		ioctl(fd, KDSKBMODE, old_kbmode >= 0 ? old_kbmode : K_XLATE);
 		if (tio_saved)
-			tcsetattr(kfd, TCSANOW, &old_tio);
-		ioctl(kfd, KDSETMODE, old_kdmode >= 0 ? old_kdmode : KD_TEXT);
+			tcsetattr(fd, TCSANOW, &old_tio);
+		ioctl(fd, KDSETMODE, old_kdmode >= 0 ? old_kdmode : KD_TEXT);
 		fcntl(kfd, F_SETFL, fcntl(kfd, F_GETFL) & ~O_NONBLOCK);
+		if (fd != kfd)
+			close(fd);
 	}
 	kfd = -1;
 	if (mfd >= 0)

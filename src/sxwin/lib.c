@@ -86,6 +86,8 @@ void GrFlush(void)
 	olen = 0;
 }
 
+static int sent_since_idle;	/* requests since the last SX_IDLE */
+
 /* room for a request of n bytes at the end of the buffer */
 static void *req(int type, size_t n)
 {
@@ -93,6 +95,7 @@ static void *req(int type, size_t n)
 
 	if (sock < 0)
 		return NULL;
+	sent_since_idle = 1;
 	n = (n + 3) & ~(size_t)3;
 	if (olen + n > ocap) {
 		GrFlush();
@@ -637,7 +640,23 @@ void GrGetNextEventTimeout(GR_EVENT *ep, GR_TIMEOUT timeout)
 			pf[1 + i].events = POLLIN;
 			pf[1 + i].revents = 0;
 		}
-		k = poll(pf, 1 + ninfds, ms);
+		/*
+		 * About to wait after drawing: tell the server, which can
+		 * then paint at once instead of waiting to see whether more
+		 * drawing comes. Not when something is ready to read already
+		 * (a terminal with more output), since more drawing follows.
+		 */
+		k = 0;
+		if (sent_since_idle && ms != 0) {
+			k = poll(pf, 1 + ninfds, 0);
+			if (k == 0) {
+				simple(SX_IDLE, 0);
+				GrFlush();
+				sent_since_idle = 0;
+			}
+		}
+		if (k == 0)
+			k = poll(pf, 1 + ninfds, ms);
 		if (k < 0 && errno == EINTR) {
 			/* a signal: let the program look at it */
 			ep->type = GR_EVENT_TYPE_NONE;
@@ -1165,6 +1184,20 @@ void SxPaintSync(void)
 	if (r)
 		r->a[0] = 1;
 	wait_reply();
+}
+
+/* the server's time painting and handling requests since the last call,
+ * in microseconds (sxwtest bench) */
+void SxServerStats(long *paint, long *reqs)
+{
+	struct sx_req *r = simple(SX_SYNC, 0);
+	int32_t *st;
+
+	if (r)
+		r->a[0] = 3;
+	st = wait_reply();
+	*paint = st ? st[0] : 0;
+	*reqs = st ? st[1] : 0;
 }
 
 /* plain-coloured runs in one VGA write on (1) or off (0), to compare */

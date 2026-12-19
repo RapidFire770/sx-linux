@@ -17,7 +17,9 @@
  * - GrCopyArea copies the window's own contents, never other windows.
  * - SxScreenShot() writes the screen to a PPM file (for tests).
  * - SxPaintSync() is GrSync that paints what is waiting first, and
- *   SxSolid() turns plain-coloured VGA runs on or off (sxwtest bench).
+ *   SxSolid() turns plain-coloured VGA runs on or off, and
+ *   SxServerStats() gives the server's time painting and handling
+ *   requests (sxwtest bench).
  * - SxTitleFont(1) draws title bars in the large bold SystemBold font
  *   (Settings), SxTitleFont(0) in System, drawn twice (bold).
  * - Fonts: "System", "SystemFixed", "SystemBold" (14x16) and "Fixed8x16"
@@ -665,6 +667,7 @@ void		GrInjectKeyboardEvent(GR_WINDOW_ID wid, GR_KEY keyvalue,
 void		SxScreenShot(const char *path);
 void		SxPaintSync(void);
 void		SxSolid(int on);
+void		SxServerStats(long *paint, long *reqs);
 void		SxTitleFont(int large);
 
 #ifdef __cplusplus

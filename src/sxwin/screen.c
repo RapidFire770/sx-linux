@@ -644,7 +644,7 @@ void screen_set_solid(int on)
 	solid_on = on < 0 ? -1 : on != 0;
 }
 
-static void blit(struct pic *p, int x0, int y0, int x1, int y1)
+static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
 {
 	int b0 = x0 >> 3, b1 = (x1 - 1) >> 3, pl, r;
 	u8 lm = 0xFF >> (x0 & 7), rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
@@ -717,6 +717,22 @@ static void blit(struct pic *p, int x0, int y0, int x1, int y1)
 	}
 	if (!headless)
 		mapmask(0xF);
+}
+
+/*
+ * Bands of BAND rows, each written in all four planes before the next:
+ * plane by plane over a whole window, the screen showed each plane's
+ * half-way colours for several frames (tens of milliseconds on the
+ * laptop), which looked smeary. A band costs a few more port writes.
+ */
+#define BAND	16
+
+static void blit(struct pic *p, int x0, int y0, int x1, int y1)
+{
+	int y;
+
+	for (y = y0; y < y1; y += BAND)
+		blit_band(p, x0, y, x1, y + BAND < y1 ? y + BAND : y1);
 }
 
 /*
@@ -856,23 +872,29 @@ static void latch_copy(int sx, int sy, int dx, int dy, int nb, int h)
 			}
 		return;
 	}
+	/*
+	 * One movsb a byte: its read loads the latches with all four
+	 * planes and its write puts them back (write mode 1). Not movsw:
+	 * a word read would leave only its second byte in the latches.
+	 * A C loop here cost twice the bus time on the laptop's 386SX.
+	 */
 	gc(5, 1);
 	mapmask(0xF);
+	(void)i;
 	for (r = 0; r < h; r++) {
 		int rr = back ? h - 1 - r : r;
-		volatile u8 *s = vga + (sy + rr) * BPR + sx;
-		volatile u8 *d = vga + (dy + rr) * BPR + dx;
-		u8 t;
-		if (back)
-			for (i = nb - 1; i >= 0; i--) {
-				t = s[i];
-				d[i] = t;
-			}
-		else
-			for (i = 0; i < nb; i++) {
-				t = s[i];
-				d[i] = t;
-			}
+		void *s = (void *)(vga + (sy + rr) * BPR + sx);
+		void *d = (void *)(vga + (dy + rr) * BPR + dx);
+		int n = nb;
+		if (back) {
+			s = (u8 *)s + nb - 1;
+			d = (u8 *)d + nb - 1;
+			__asm__ volatile ("std; rep movsb; cld"
+					  : "+S" (s), "+D" (d), "+c" (n) : : "memory");
+		} else {
+			__asm__ volatile ("cld; rep movsb"
+					  : "+S" (s), "+D" (d), "+c" (n) : : "memory");
+		}
 	}
 	gc(5, 0);
 }
@@ -936,6 +958,67 @@ int move_top(struct win *t, int ox, int oy)
 	}
 	pdirty = 1;
 	return 1;
+}
+
+/*
+ * A program's GrCopyArea inside top-level window t (a scroll), in screen
+ * coordinates: s is copied to d. When t is not covered there, the copy
+ * can also be done on the screen, all four planes at once with the
+ * latches, instead of painting d again from the picture: 0.78 us a
+ * byte on the laptop against 4 x 0.3, and no half-drawn colours.
+ * scroll_ok says whether it can (before the picture is copied, so the
+ * caller can paint what is waiting first); scroll_copy does it after.
+ */
+int scroll_ok(struct win *t, const struct rect *s, const struct rect *d)
+{
+	struct win *a;
+
+	if (suspended || out_on || ((s->x0 - d->x0) & 7))
+		return 0;
+	if (s->x0 < 0 || s->y0 < 0 || s->x1 > SW || s->y1 > SH ||
+	    d->x0 < 0 || d->y0 < 0 || d->x1 > SW || d->y1 > SH)
+		return 0;
+	if (((d->x0 + 7) >> 3) >= (d->x1 >> 3) || d->y0 >= d->y1)
+		return 0;		/* no whole byte to copy */
+	/* in t's picture, and nothing above t over either place */
+	if (s->x0 < t->x - t->border || s->y0 < t->y - t->border ||
+	    s->x1 > t->x + t->w + t->border || s->y1 > t->y + t->h + t->border)
+		return 0;
+	for (a = root->child; a && a != t; a = a->sib) {
+		struct rect r;
+		if (!a->mapped || a->inputonly)
+			continue;
+		r.x0 = a->x - a->border;
+		r.y0 = a->y - a->border;
+		r.x1 = a->x + a->w + a->border;
+		r.y1 = a->y + a->h + a->border;
+		if ((r.x0 < s->x1 && r.x1 > s->x0 && r.y0 < s->y1 && r.y1 > s->y0) ||
+		    (r.x0 < d->x1 && r.x1 > d->x0 && r.y0 < d->y1 && r.y1 > d->y0))
+			return 0;
+	}
+	return !a ? 0 : 1;	/* t not among the root's children: no */
+}
+
+void scroll_copy(const struct rect *s, const struct rect *d)
+{
+	int b0 = (d->x0 + 7) >> 3, b1 = d->x1 >> 3;
+	struct rect u;
+
+	u.x0 = s->x0 < d->x0 ? s->x0 : d->x0;
+	u.y0 = s->y0 < d->y0 ? s->y0 : d->y0;
+	u.x1 = s->x1 > d->x1 ? s->x1 : d->x1;
+	u.y1 = s->y1 > d->y1 ? s->y1 : d->y1;
+	if (ptr_hits(&u)) {
+		ptr_hide();
+		pdirty = 1;
+	}
+	latch_copy(b0 + ((s->x0 - d->x0) >> 3), s->y0, b0, d->y0, b1 - b0,
+		   d->y1 - d->y0);
+	/* the partial bytes at the sides come from the picture */
+	if (d->x0 < b0 * 8)
+		damage(d->x0, d->y0, b0 * 8, d->y1);
+	if (d->x1 > b1 * 8)
+		damage(b1 * 8, d->y0, d->x1, d->y1);
 }
 
 /* ---- screen shots ---- */

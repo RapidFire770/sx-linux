@@ -148,6 +148,17 @@ static double us(void)
 	return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
 }
 
+/* the server's painting and request time (ms) since the last call,
+ * divided by n */
+static void server_time(double *st, int n)
+{
+	long p, q;
+
+	SxServerStats(&p, &q);
+	st[0] = p / 1000.0 / n;
+	st[1] = q / 1000.0 / n;
+}
+
 /* show and hide window w five times; ms for one show or hide */
 static double show_hide(GR_WINDOW_ID w)
 {
@@ -168,17 +179,20 @@ static double show_hide(GR_WINDOW_ID w)
  * One run of the measurements: r[0] drag step, r[1] fastest, r[2]
  * slowest, r[3] whole screen, r[4] screen of text, r[5] menu open,
  * r[6] menu close (ms). SxPaintSync makes each wait for the paint.
+ * st[k] is the server's painting and request time in r[k] (k 0, 3-6).
  */
 static void bench_pass(GR_WINDOW_ID desk, GR_WINDOW_ID tdesk,
-		       GR_WINDOW_ID files, GR_WINDOW_ID menu, double *r)
+		       GR_WINDOW_ID files, GR_WINDOW_ID menu, double *r,
+		       double st[7][2])
 {
-	double t0, a, mo = 0, mc = 0;
+	double t0, a, mo = 0, mc = 0, so[2] = { 0, 0 }, sc[2] = { 0, 0 };
 	int i, n = 48;
 
 	r[1] = 1e9;
 	r[2] = 0;
 	GrRaiseWindow(files);
 	SxPaintSync();
+	server_time(st[0], 1);
 	t0 = us();
 	for (i = 0; i < n; i++) {
 		int k = i % 24 < 12 ? i % 12 : 12 - i % 12;
@@ -190,26 +204,41 @@ static void bench_pass(GR_WINDOW_ID desk, GR_WINDOW_ID tdesk,
 		if (a > r[2]) r[2] = a;
 	}
 	r[0] = (us() - t0) / n / 1000;
+	server_time(st[0], n);
 	r[1] /= 1000;
 	r[2] /= 1000;
 	r[3] = show_hide(desk);		/* one colour */
+	server_time(st[3], 10);
 	GrLowerWindow(desk);
 	r[4] = show_hide(tdesk);	/* lines of text */
+	server_time(st[4], 10);
 	GrLowerWindow(tdesk);
 	SxPaintSync();
 	for (i = 0; i < 5; i++) {
+		double s[2];
+		server_time(s, 1);
 		a = us();
 		GrMapWindow(menu);
 		GrRaiseWindow(menu);
 		SxPaintSync();
 		mo += us() - a;
+		server_time(s, 1);
+		so[0] += s[0] / 5;
+		so[1] += s[1] / 5;
 		a = us();
 		GrUnmapWindow(menu);
 		SxPaintSync();
 		mc += us() - a;
+		server_time(s, 1);
+		sc[0] += s[0] / 5;
+		sc[1] += s[1] / 5;
 	}
 	r[5] = mo / 5000;
 	r[6] = mc / 5000;
+	st[5][0] = so[0];
+	st[5][1] = so[1];
+	st[6][0] = sc[0];
+	st[6][1] = sc[1];
 }
 
 /*
@@ -221,7 +250,7 @@ static int bench(void)
 {
 	GR_WINDOW_ID desk, tdesk, files, menu;
 	GR_EVENT ev;
-	double r[2][7];
+	double r[2][7], st[2][7][2];
 	int i;
 
 	desk = GrNewWindowEx(GR_WM_PROPS_NODECORATE, "desktop", GR_ROOT_WINDOW_ID,
@@ -254,7 +283,7 @@ static int bench(void)
 		       "01:44 sxwin benchmark text line", -1, GR_TFTOP);
 	for (i = 0; i < 2; i++) {
 		SxSolid(!i);
-		bench_pass(desk, tdesk, files, menu, r[i]);
+		bench_pass(desk, tdesk, files, menu, r[i], st[i]);
 	}
 	SxSolid(-1);		/* back to the server's own setting */
 	printf("sxwin benchmark (640x480, 16 colours, through the server)\n");
@@ -266,6 +295,20 @@ static int bench(void)
 	printf("  Screen of text: %6.1f  %6.1f\n", r[0][4], r[1][4]);
 	printf("  Menu open:      %6.1f  %6.1f\n", r[0][5], r[1][5]);
 	printf("  Menu close:     %6.1f  %6.1f\n", r[0][6], r[1][6]);
+	/* plane by plane: what the server spent of it, the rest is the
+	 * kernel, the round trips and other programs */
+	printf("Plane by plane, of which the server spent (ms):\n");
+	printf("                 painting  requests  rest\n");
+	{
+		static const char *nm[7] = { "Drag step", "", "", "Whole screen",
+			"Screen of text", "Menu open", "Menu close" };
+		int k;
+		for (k = 0; k < 7; k++)
+			if (*nm[k])
+				printf("  %-15s %6.1f  %8.1f  %6.1f\n", nm[k],
+				       st[1][k][0], st[1][k][1],
+				       r[1][k] - st[1][k][0] - st[1][k][1]);
+	}
 	GrDestroyWindow(menu);
 	GrDestroyWindow(files);
 	GrDestroyWindow(tdesk);

@@ -144,8 +144,8 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
 - Shut Down in the desktop: root's desktop runs `poweroff` / `reboot`; a
   user's can't, and ends with status 10 or 11 instead, and `sxlogin`
   (root) runs them. init's TERM ends sxwin, which puts the text console
-  back before `rcK` prints. (In QEMU the screen after "System halted"
-  reads all black in a screendump, before and after accounts.)
+  back (through a new file of the console, see the display server's
+  pitfalls) and the shutdown messages and "System halted" show.
 - The clock is UTC. `/etc/TZ` (a POSIX TZ string, read by `profile`) sets
   the local time for the shell and the desktop. Settings writes it (e.g.
   `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
@@ -324,6 +324,12 @@ SX-ELKS programs port with small changes; the server underneath is new.
   came, not after every batch; the pointer moves at once. Painting a
   whole window is tens of milliseconds of VGA writes on the laptop, so
   painting after each batch of a terminal's output froze the desktop.
+  But a program that has finished drawing says so: the library sends
+  `SX_IDLE` when `GrGetNextEvent` is about to block after requests
+  (not when its socket or a registered file is already readable), and
+  once every client that drew since the last paint is idle
+  (`all_waiting`), the server paints at once. Without it every click
+  and key waited the 20 ms, 30 with the kernel's 10 ms ticks.
 - Drawing speed (`pic.c`), measured with callgrind on the i386 build:
   text is put together a row of the whole string at a time and written
   plane by plane (about 500 instructions a character; it was 1600), and
@@ -333,16 +339,39 @@ SX-ELKS programs port with small changes; the server underneath is new.
   one picture with several clip rectangles goes through a temporary
   picture that starts at the source's bit of a byte, so it stays a
   memmove (bit by bit it was most of an editor scroll).
-- Painting (`blit` in `screen.c`): plane by plane, a whole screen is
-  about 120 ms on the laptop (`sxwtest bench`, 2026-12-19). `blit_mid`
-  can instead write runs of 32 or more pixels of one colour with the
-  VGA's set/reset, one write a byte for all four planes, but it is off
-  unless `SXWIN_SOLID=1`: on the laptop it was slower (whole screen 138
-  ms, a screen of text 173 against 119), because finding the runs costs
-  more CPU (20-35 ms a screen at 386SX speed) than the saved VGA writes
-  give back. So the VGA bus is faster than sxdemo's numbers suggested,
-  and CPU time is what to cut. `sxwtest bench` prints both ways; check
-  any change there with it on the laptop, not in QEMU.
+- Painting (`blit` in `screen.c`): plane by plane, in bands of 16 rows
+  (all four planes of a band before the next: plane by plane over a
+  whole window showed each plane's half-way colours for several frames,
+  which looked smeary on the laptop). `blit_mid` can instead write runs
+  of 32 or more pixels of one colour with the VGA's set/reset, one write
+  a byte for all four planes, but it is off unless `SXWIN_SOLID=1`: on
+  the laptop it was slower (whole screen 138 ms, a screen of text 173
+  against 119), because finding the runs costs more CPU than the saved
+  VGA writes give back. `sxwtest bench` prints both ways, then how much
+  of each step the server spent painting and handling requests
+  (`SxServerStats`; the rest is the kernel, round trips and other
+  programs); check any change there with it on the laptop, not in QEMU.
+- The laptop's bus (`sxdemo bus`, 2026-12-19): 16-bit transfers work
+  (SR08 bit 6 clear); a video byte costs 0.27 us written as words or
+  dwords, 0.51 as bytes, 0.9-1.3 read; `memcpy` from RAM 0.30, a latch
+  copy (read + write) 0.78, RAM to RAM 0.09, a port write 2.2 us. So a
+  whole screen plane by plane is about 43 ms of bus, and a `volatile`
+  C loop of ~7 instructions takes 2.1 us a turn (about 3 MIPS with
+  memory operands): the CPU, not the bus, is most of the rest. Cirrus
+  CR27 = 0x88, memory clock 41 MHz. BIOS Advanced Chipset Setup: AT Bus
+  Clock 14.318/2 (7.16 MHz; PCLK2/3 to /12 offered), 16Bit ISA Insert
+  Wait and ISA Write cycle end Insert Wait enabled.
+- Scrolls (`scroll_ok`, `scroll_copy` in `screen.c`): a `GrCopyArea`
+  inside one top-level window with one clip rectangle, the same bit of
+  a byte at both ends and no other window above either place is also
+  done on the screen with the latches (all four planes a byte, 0.78 us
+  against 4 x 0.30, and no half-drawn colours), after painting what was
+  waiting so the screen matches the picture; only the partial bytes at
+  the sides are painted from the picture. Latch copies (this and
+  `move_top`) are `rep movsb` (`std` for backwards): a C loop was
+  slower, and a word read would leave only its second byte in the
+  latches. Check a change by comparing a screen shot with one after
+  Ctrl+Alt+F2 and back, which repaints everything from the pictures.
 - A second `sxwin` refuses to start while one answers on the socket; a
   socket left by a killed server is replaced.
 - `SXWIN_HEADLESS=1` keeps the screen in memory (no VGA, no input) so the
@@ -382,6 +411,13 @@ Pitfalls:
   Draw each pixel once in its final colour (no "clear, then draw on top")
   or the half-drawn state flickers: the Terminal's scroll bar thumb
   vanished while the wheel scrolled until the track was drawn around it.
+- At shutdown init's TERM also ends `sxstart`, the shell that started
+  sxwin and the console's session leader, so the kernel hangs the
+  console up and every ioctl on sxwin's console file fails with EIO.
+  `input_close` opens `/dev/ttyN` again to put back text mode and the
+  keyboard; through the old file the console stayed in graphics mode
+  and the shutdown messages never showed (a black screen with a
+  cursor, on the laptop and in QEMU).
 - Switch the console to `KD_GRAPHICS` **before** vga16fb changes the
   mode. The console saves its text when it goes to graphics; in graphics
   mode the text memory reads `0xFF` and the shell comes back as white
