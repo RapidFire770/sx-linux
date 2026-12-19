@@ -43,6 +43,7 @@ zoom level.
 - [x] Proper user accounts. At a fresh card flash have the user create root password then create a user account with sudo privledges.
      - Create a home section in the /data partition and symlink users home folder there so the small root partition does not get filled up with user files.
     - Done 2026-12-19 (PR 37): on the first start a Set Up window asks for root's password and your name, user name and password; then every start shows a Sign In window, and Start > Shut Down can sign out. Your home folder is /data/home/NAME with /home/NAME pointing to it. `sudo` works with your own password; Settings, the Store, Backup, Format USB Stick and the USB stick work from your account. Your desktop icons and Files settings are your own. ssh, telnet and FTP now ask for a password. Checked in QEMU (set up, sign in, wrong password, sign out, sudo, Settings, a USB stick written as the user, shut down, clean e2fsck); the laptop check is still to do.
+- [ ] A system information tab in settings that lists the OS and its version, kernel, hardware specs and storage information, etc. Also a command line version like neofetch and the newer fastfetch.
 
 ## New Software:
 -- Built Into the OS --
@@ -51,3 +52,5 @@ zoom level.
 - [ ] System monitor application. Shows processes, cpu and memory usage, disk usage. Allow the user to kill an application.
 -- Installable from Software Store --
 - [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
+-- Other --
+- [ ] Easy to use API for developing software to work with our desktop environment
