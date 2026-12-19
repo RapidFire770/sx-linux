@@ -331,6 +331,23 @@ static void drawn(struct win *t, int x0, int y0, int x1, int y1)
 	top_damage(t, sx + x0, sy + y0, sx + x1, sy + y1);
 }
 
+/* Cut a clip list down to the box x0,y0 - x1,y1: returns how many are left */
+static int clip_cut(struct rect *clip, int n, int x0, int y0, int x1, int y1)
+{
+	int i, k = 0;
+
+	for (i = 0; i < n; i++) {
+		struct rect r = clip[i];
+		if (r.x0 < x0) r.x0 = x0;
+		if (r.y0 < y0) r.y0 = y0;
+		if (r.x1 > x1) r.x1 = x1;
+		if (r.y1 > y1) r.y1 = y1;
+		if (r.x0 < r.x1 && r.y0 < r.y1)
+			clip[k++] = r;
+	}
+	return k;
+}
+
 static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 {
 	struct rect clip[128], bb;
@@ -451,6 +468,16 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 			return;
 		st = top_of(sw);
 		if (!st->pic.pl[0])
+			return;
+		/*
+		 * Only the clip rectangles the copy lands in count. The
+		 * editor's text window has a second one below its scroll
+		 * area, and with two the copy went through a temporary
+		 * picture and could not be done on the screen.
+		 */
+		n = clip_cut(clip, n, ox + a[0], oy + a[1],
+			     ox + a[0] + a[2], oy + a[1] + a[3]);
+		if (!n)
 			return;
 		sx = abs_x(sw) - st->pic.bx * 8 + a[5];
 		sy = abs_y(sw) - st->pic.y + a[6];

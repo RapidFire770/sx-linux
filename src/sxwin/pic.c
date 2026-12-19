@@ -132,6 +132,56 @@ static void copy_bits(u8 *dst, int db, const u8 *src, int sb, int n, u8 *tmp)
 }
 
 /*
+ * pic_copy's usual case, a scroll: source and destination start at the
+ * same bit of a byte, so each row is its two edge bytes and a run of
+ * whole bytes. Worked out once for the block, not for each row and
+ * plane: a terminal's scroll is over a thousand rows and planes.
+ */
+static void copy_rows(struct pic *dst, int dx, int dy, const struct pic *src,
+	int sx, int sy, int n, int h, int up)
+{
+	int b0 = dx >> 3, b1 = (dx + n - 1) >> 3, mid = b1 - b0 - 1, r, pl;
+	int so = (sx >> 3) - b0;	/* src byte = dst byte + so */
+	int same = src == dst && sy == dy;
+	u8 lm = 0xFF >> (dx & 7), rm = (u8)(0xFF << (7 - ((dx + n - 1) & 7)));
+
+	if (b0 == b1) {
+		lm &= rm;
+		rm = 0;
+		mid = 0;
+	}
+	if (lm == 0xFF) {
+		/* a whole first byte joins the run */
+		lm = 0;
+		b0--;
+		mid++;
+	}
+	if (rm == 0xFF) {
+		rm = 0;
+		mid++;
+	}
+	for (pl = 0; pl < 4; pl++) {
+		u8 *d = dst->pl[pl] + (up ? dy + h - 1 : dy) * dst->bpr;
+		const u8 *s = src->pl[pl] + (up ? sy + h - 1 : sy) * src->bpr + so;
+		int dstep = up ? -dst->bpr : dst->bpr;
+		int sstep = up ? -src->bpr : src->bpr;
+		for (r = 0; r < h; r++, d += dstep, s += sstep) {
+			u8 ls = lm ? s[b0] : 0, rs = rm ? s[b1] : 0;
+			if (mid > 0) {
+				if (same)
+					memmove(d + b0 + 1, s + b0 + 1, mid);
+				else
+					copy8(d + b0 + 1, s + b0 + 1, mid);
+			}
+			if (lm)
+				d[b0] = (d[b0] & ~lm) | (ls & lm);
+			if (rm)
+				d[b1] = (d[b1] & ~rm) | (rs & rm);
+		}
+	}
+}
+
+/*
  * Give the picture a new place and size on the screen (a window moved or
  * was resized). keep: keep the pixels, which stay where they were in the
  * window. A move by a multiple of 8 pixels just changes the numbers.
@@ -460,12 +510,22 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 			unsigned vm = cw >= 16 ? 0xFFFF : (0xFFFFu << (16 - cw)) & 0xFFFF;
 			u8 *b = buf + (pos >> 3);
 			int sh = 16 - (pos & 7);
-			for (r = 0; r < f->height; r++, b += nb) {
-				uint32_t v = (uint32_t)(*gb++ & vm) << sh;
-				b[0] |= v >> 24;
-				b[1] |= v >> 16;
-				b[2] |= v >> 8;
-			}
+			if (cw <= sh) {
+				/* the usual case: the glyph's row lands in two
+				 * bytes, so no 32-bit shift and one byte less */
+				int rs = pos & 7;
+				for (r = 0; r < f->height; r++, b += nb) {
+					unsigned v = (*gb++ & vm) >> rs;
+					b[0] |= v >> 8;
+					b[1] |= v;
+				}
+			} else
+				for (r = 0; r < f->height; r++, b += nb) {
+					uint32_t v = (uint32_t)(*gb++ & vm) << sh;
+					b[0] |= v >> 24;
+					b[1] |= v >> 16;
+					b[2] |= v >> 8;
+				}
 			pos += cw;
 		}
 	}
@@ -818,6 +878,11 @@ void pic_copy(struct pic *dst, const struct rect *clip, int nclip, int dx,
 		n = x1 - x0;
 		/* copying down within one picture: start at the bottom */
 		up = src == dst && y0 > sy + (y0 - dy);
+		if (((sx + (x0 - dx)) & 7) == (x0 & 7)) {
+			copy_rows(dst, x0, y0, src, sx + (x0 - dx),
+				  sy + (y0 - dy), n, y1 - y0, up);
+			continue;
+		}
 		for (r = 0; r < y1 - y0; r++) {
 			int rr = up ? y1 - y0 - 1 - r : r;
 			int srow = sy + (y0 - dy) + rr, scol = sx + (x0 - dx);
