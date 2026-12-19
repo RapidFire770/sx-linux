@@ -8,6 +8,7 @@
 
 ## Performance:
 - [ ] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
+    - In progress 2026-12-19 (PR 35): plain-coloured areas (window backgrounds, the desktop, the empty part of each line) now go to the screen in one write instead of four, which should cut the time a whole-screen paint takes from about 100 ms to about half (estimated from earlier laptop timings; same pixels in QEMU). The Text Editor scrolls by moving the lines that stay and drawing only the new ones. `sxwtest bench` in the Terminal now prints the timings both ways; to be confirmed on the laptop.
 
 ## Features:
 - [x] Image viewer should update the zoom percentage display before changing the actual image zoom. Right now when using the scroll wheel it is hard to tell how far your zooming in until after its already trying to change the image

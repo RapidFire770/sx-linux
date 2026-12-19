@@ -154,6 +154,7 @@ void screen_shot(const char *path);
 void scr_outline(int x, int y, int w, int h);	/* XOR, call twice */
 /* pointer shapes: the arrow, and the resize arrows over a window's edge */
 enum { PTR_ARROW, PTR_WE, PTR_NS, PTR_NWSE, PTR_NESW, PTR_COUNT };
+void screen_set_solid(int on);
 void screen_set_pointer(int shape);
 int move_top(struct win *t, int nx, int ny);	/* latch copy if it can */
 extern int ptr_x, ptr_y;

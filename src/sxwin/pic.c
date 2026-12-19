@@ -750,13 +750,17 @@ void pic_copy(struct pic *dst, const struct rect *clip, int nclip, int dx,
 	if (w <= 0 || h <= 0)
 		return;
 	if (src == dst && nclip > 1) {
-		/* a later piece must not read what an earlier one wrote */
+		/* a later piece must not read what an earlier one wrote. The
+		 * copy in t starts at the same bit of a byte as the source,
+		 * so both copies are byte moves for a scroll (bits_put a
+		 * byte at a time was most of an editor's scroll) */
 		struct pic t;
-		struct rect all = { 0, 0, w, h };
-		if (pic_alloc(&t, 0, 0, w, h) < 0)
+		int o = sx & 7;
+		struct rect all = { 0, 0, w + o, h };
+		if (pic_alloc(&t, 0, 0, w + o, h) < 0)
 			return;
-		pic_copy(&t, &all, 1, 0, 0, src, sx, sy, w, h);
-		pic_copy(dst, clip, nclip, dx, dy, &t, 0, 0, w, h);
+		pic_copy(&t, &all, 1, o, 0, src, sx, sy, w, h);
+		pic_copy(dst, clip, nclip, dx, dy, &t, o, 0, w, h);
 		pic_free(&t);
 		return;
 	}

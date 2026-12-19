@@ -1148,6 +1148,28 @@ void GrInjectKeyboardEvent(GR_WINDOW_ID wid, GR_KEY keyvalue,
 	}
 }
 
+/* paint what is waiting now, then answer: for timing a paint (bench) */
+void SxPaintSync(void)
+{
+	struct sx_req *r = simple(SX_SYNC, 0);
+
+	if (r)
+		r->a[0] = 1;
+	wait_reply();
+}
+
+/* plain-coloured runs in one VGA write on (1) or off (0), to compare */
+void SxSolid(int on)
+{
+	struct sx_req *r = simple(SX_SYNC, 0);
+
+	if (r) {
+		r->a[0] = 2;
+		r->a[1] = on;
+	}
+	wait_reply();
+}
+
 void SxScreenShot(const char *path)
 {
 	size_t n = strlen(path);

@@ -148,23 +148,95 @@ static double us(void)
 	return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
 }
 
-/* the same measurements as sxdemo bench, through the server */
+/* show and hide window w five times; ms for one show or hide */
+static double show_hide(GR_WINDOW_ID w)
+{
+	double t0 = us();
+	int i;
+
+	for (i = 0; i < 5; i++) {
+		GrUnmapWindow(w);
+		SxPaintSync();
+		GrMapWindow(w);
+		GrRaiseWindow(w);
+		SxPaintSync();
+	}
+	return (us() - t0) / 10 / 1000;
+}
+
+/*
+ * One run of the measurements: r[0] drag step, r[1] fastest, r[2]
+ * slowest, r[3] whole screen, r[4] screen of text, r[5] menu open,
+ * r[6] menu close (ms). SxPaintSync makes each wait for the paint.
+ */
+static void bench_pass(GR_WINDOW_ID desk, GR_WINDOW_ID tdesk,
+		       GR_WINDOW_ID files, GR_WINDOW_ID menu, double *r)
+{
+	double t0, a, mo = 0, mc = 0;
+	int i, n = 48;
+
+	r[1] = 1e9;
+	r[2] = 0;
+	GrRaiseWindow(files);
+	SxPaintSync();
+	t0 = us();
+	for (i = 0; i < n; i++) {
+		int k = i % 24 < 12 ? i % 12 : 12 - i % 12;
+		a = us();
+		GrMoveWindow(files, 51 + 8 * k, 62 + 3 * k);
+		SxPaintSync();
+		a = us() - a;
+		if (a < r[1]) r[1] = a;
+		if (a > r[2]) r[2] = a;
+	}
+	r[0] = (us() - t0) / n / 1000;
+	r[1] /= 1000;
+	r[2] /= 1000;
+	r[3] = show_hide(desk);		/* one colour */
+	GrLowerWindow(desk);
+	r[4] = show_hide(tdesk);	/* lines of text */
+	GrLowerWindow(tdesk);
+	SxPaintSync();
+	for (i = 0; i < 5; i++) {
+		a = us();
+		GrMapWindow(menu);
+		GrRaiseWindow(menu);
+		SxPaintSync();
+		mo += us() - a;
+		a = us();
+		GrUnmapWindow(menu);
+		SxPaintSync();
+		mc += us() - a;
+	}
+	r[5] = mo / 5000;
+	r[6] = mc / 5000;
+}
+
+/*
+ * The same measurements as sxdemo bench, through the server, twice:
+ * with plain-coloured runs written in one VGA write a byte (sxwin's
+ * way) and with every byte written plane by plane, to compare.
+ */
 static int bench(void)
 {
-	GR_WINDOW_ID desk, files, menu;
+	GR_WINDOW_ID desk, tdesk, files, menu;
 	GR_EVENT ev;
-	double t0, a, tmin = 1e9, tmax = 0, total;
-	int i, n = 48;
-	long full, mo = 0, mc = 0;
+	double r[2][7];
+	int i;
 
 	desk = GrNewWindowEx(GR_WM_PROPS_NODECORATE, "desktop", GR_ROOT_WINDOW_ID,
 		0, 0, 640, 480 - 28, GR_RGB(0, 128, 128));
+	tdesk = GrNewWindowEx(GR_WM_PROPS_NODECORATE, "text", GR_ROOT_WINDOW_ID,
+		0, 0, 640, 480 - 28, GR_RGB(255, 255, 255));
+	GrMapWindow(tdesk);
 	GrMapWindow(desk);
 	files = GrNewWindowEx(GR_WM_PROPS_APPWINDOW, "Files", GR_ROOT_WINDOW_ID,
 		48 + 3, 40 + 22, 320 - 6, 224 - 25, GR_RGB(255, 255, 255));
 	GrSelectEvents(files, GR_EVENT_MASK_EXPOSURE);
 	GrMapWindow(files);
-	GrSync();
+	menu = GrNewWindowEx(GR_WM_PROPS_NODECORATE, "menu", GR_ROOT_WINDOW_ID,
+		0, 480 - 28 - 220, 184, 220, GR_RGB(192, 192, 192));
+	SxPaintSync();
 	while (GrQueueLength())
 		GrGetNextEvent(&ev);
 	for (i = 0; i < 9; i++) {
@@ -174,56 +246,31 @@ static int bench(void)
 		GrText(files, gc, 8 + (i % 3) * 100, 44 + (i / 3) * 60,
 		       i < 3 ? "Folder" : "File.txt", -1, GR_TFTOP);
 	}
-	GrSync();
-	t0 = us();
-	for (i = 0; i < n; i++) {
-		int k = i % 24 < 12 ? i % 12 : 12 - i % 12;
-		a = us();
-		GrMoveWindow(files, 51 + 8 * k, 62 + 3 * k);
-		GrSync();
-		a = us() - a;
-		if (a < tmin) tmin = a;
-		if (a > tmax) tmax = a;
+	/* a screen of text, as a terminal or an editor has */
+	GrSetGCForeground(gc, GR_RGB(0, 0, 0));
+	GrSetGCBackground(gc, GR_RGB(255, 255, 255));
+	for (i = 0; i < 34; i++)
+		GrText(tdesk, gc, 4, i * 13, "drwxr-xr-x  2 root root  4096 Dec 19 "
+		       "01:44 sxwin benchmark text line", -1, GR_TFTOP);
+	for (i = 0; i < 2; i++) {
+		SxSolid(!i);
+		bench_pass(desk, tdesk, files, menu, r[i]);
 	}
-	total = us() - t0;
-	/* whole screen: a full-screen window shown and hidden */
-	t0 = us();
-	for (i = 0; i < 5; i++) {
-		GrUnmapWindow(desk);
-		GrSync();
-		GrMapWindow(desk);
-		GrRaiseWindow(desk);
-		GrSync();
-	}
-	full = (long)((us() - t0) / 10);
-	GrLowerWindow(desk);
-	menu = GrNewWindowEx(GR_WM_PROPS_NODECORATE, "menu", GR_ROOT_WINDOW_ID,
-		0, 480 - 28 - 220, 184, 220, GR_RGB(192, 192, 192));
-	GrMapWindow(menu);
-	GrSync();
-	GrUnmapWindow(menu);
-	GrSync();
-	for (i = 0; i < 5; i++) {
-		a = us();
-		GrMapWindow(menu);
-		GrRaiseWindow(menu);
-		GrSync();
-		mo += (long)(us() - a);
-		a = us();
-		GrUnmapWindow(menu);
-		GrSync();
-		mc += (long)(us() - a);
-	}
+	SxSolid(-1);		/* back to the server's own setting */
 	printf("sxwin benchmark (640x480, 16 colours, through the server)\n");
-	printf("  Drag (clear): %.1f ms a step\n", total / n / 1000);
-	printf("    fastest %.1f, slowest %.1f ms\n", tmin / 1000, tmax / 1000);
-	printf("  Whole screen: %.1f ms\n", full / 1000.0);
-	printf("  Menu open %.1f, close %.1f ms\n", mo / 5000.0, mc / 5000.0);
-	printf("  Steps/second: %.0f\n", total > 0 ? n * 1e6 / total : 0);
+	printf("                     sxwin  plane by plane\n");
+	printf("  Drag (clear):   %6.1f  %6.1f  ms a step\n", r[0][0], r[1][0]);
+	printf("    fastest       %6.1f  %6.1f\n", r[0][1], r[1][1]);
+	printf("    slowest       %6.1f  %6.1f\n", r[0][2], r[1][2]);
+	printf("  Whole screen:   %6.1f  %6.1f  ms\n", r[0][3], r[1][3]);
+	printf("  Screen of text: %6.1f  %6.1f\n", r[0][4], r[1][4]);
+	printf("  Menu open:      %6.1f  %6.1f\n", r[0][5], r[1][5]);
+	printf("  Menu close:     %6.1f  %6.1f\n", r[0][6], r[1][6]);
 	GrDestroyWindow(menu);
 	GrDestroyWindow(files);
+	GrDestroyWindow(tdesk);
 	GrDestroyWindow(desk);
-	GrSync();
+	SxPaintSync();
 	return 0;
 }
 

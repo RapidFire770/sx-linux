@@ -206,6 +206,9 @@ typedef struct {
 
 static int WIN_W, WIN_H;
 static int CHAR_WIDTH, LINE_HEIGHT;
+#if SXLINUX
+static int text_ascent;         /* pixels above a row's baseline */
+#endif
 
 static LineRef line_table[MAX_LINES];
 static LineCache cache[CACHE_LINES];
@@ -1459,9 +1462,97 @@ static void redraw(void)
     GrFlush();
 }
 
+#if SXLINUX
+/*
+ * SX-Linux: the text has moved from line old_first to the current first
+ * line. The rows that stay are copied (GrCopyArea copies the window's
+ * own pixels in the server) and only the new rows are drawn, instead of
+ * clearing the window and drawing every line, which is most of the work
+ * of a scroll on a 386SX. Returns 0 if the whole window must be drawn.
+ */
+static int scroll_copy(int old_first)
+{
+    int first = first_visible_line(), rows = visible_rows_count();
+    /* a row's text, descenders included: from its baseline less the
+     * ascent, LINE_HEIGHT high (clear_text_row_y's band is a pixel
+     * higher and leaves the descenders out) */
+    int d = 0, l, r, n, a, b, y0 = TOP_MARGIN - text_ascent;
+    unsigned short l1, c1, l2, c2;
+
+    /* a selection's blue reaches a pixel into the row above: draw all */
+    if (scroll_x != drawn_x || sel_range(&l1, &c1, &l2, &c2)) {
+        return 0;
+    }
+    /* how many rows the text moved up (down if < 0) */
+    for (l = old_first; l < first && d < rows; l++) {
+        d += line_rows((unsigned short)l);
+    }
+    for (l = first; l < old_first && -d < rows; l++) {
+        d -= line_rows((unsigned short)l);
+    }
+    if (d >= rows || -d >= rows) {
+        return 0;
+    }
+    if (d == 0) {
+        return 1;
+    }
+    if (d > 0) {
+        GrCopyArea(win, gc, 0, y0, WIN_W, (rows - d) * LINE_HEIGHT,
+                   win, 0, y0 + d * LINE_HEIGHT, MWROP_COPY);
+        a = rows - d;
+        b = rows;
+    } else {
+        GrCopyArea(win, gc, 0, y0 - d * LINE_HEIGHT, WIN_W,
+                   (rows + d) * LINE_HEIGHT, win, 0, y0, MWROP_COPY);
+        a = 0;
+        b = -d;
+    }
+    /* the new rows a..b-1: every line that has a row there */
+    clear_rect(0, y0 + a * LINE_HEIGHT, WIN_W, (b - a) * LINE_HEIGHT);
+    for (l = first, r = 0; l < (int)line_count && r < b; l++, r += n) {
+        n = line_rows((unsigned short)l);
+        if (r + n > a) {
+            draw_text_from((unsigned short)l, 0, TOP_MARGIN + r * LINE_HEIGHT);
+        }
+    }
+    /* the bottom scroll bar goes by the longest line in the window, as
+     * after redraw() */
+    if (!wrap_on) {
+        long_len = 0;
+        for (l = first; l < (int)line_count && l < first + rows; l++) {
+            n = c_strlen_u(cache_get_line((unsigned short)l));
+            if (n > long_len) {
+                long_len = n;
+            }
+        }
+    }
+    return 1;
+}
+#endif
+
 static void repaint_after_key(unsigned short old_cx, unsigned short old_cy,
                               int old_scroll_y)
 {
+#if SXLINUX
+    /* the cursor moved and the text scrolled: copy what stays */
+    if (scroll_y != old_scroll_y && scroll_x == drawn_x &&
+        (paint_action.mode == PAINT_CURSOR || paint_action.mode == PAINT_NONE)) {
+        int now = scroll_y;
+
+        scroll_y = old_scroll_y;    /* the old cursor, where it is now */
+        retype_cursor_char_no_rect(old_cy, old_cx);
+        scroll_y = now;
+        if (!scroll_copy(old_scroll_y / LINE_HEIGHT)) {
+            redraw();
+            return;
+        }
+        draw_cursor();
+        sb_draw(0);
+        hb_draw(0);
+        GrFlush();
+        return;
+    }
+#endif
     if (scroll_y != old_scroll_y || scroll_x != drawn_x ||
         paint_action.mode == PAINT_FULL) {
         redraw();
@@ -2039,12 +2130,20 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
         if (scroll_y < 0) {
             scroll_y = 0;
         }
+#if SXLINUX
+        paint_set(PAINT_CURSOR, cy, cx);    /* scrolls by scroll_copy */
+#else
         paint_set(PAINT_FULL, cy, cx);
+#endif
         break;
 
     case K_PGDN:
         scroll_y += LINE_HEIGHT * 8;
+#if SXLINUX
+        paint_set(PAINT_CURSOR, cy, cx);    /* scrolls by scroll_copy */
+#else
         paint_set(PAINT_FULL, cy, cx);
+#endif
         break;
 
     case K_BS:
@@ -3267,6 +3366,19 @@ static void scroll_to(int first)
         first = 0;
     if (first == first_visible_line())
         return;
+#if SXLINUX
+    {
+        int old = first_visible_line();
+
+        scroll_y = first * LINE_HEIGHT;
+        if (scroll_copy(old)) {
+            draw_cursor();
+            sb_draw(0);
+            GrFlush();
+            return;
+        }
+    }
+#endif
     scroll_y = first * LINE_HEIGHT;
     redraw();
 }
@@ -3457,6 +3569,9 @@ static int nx_init(void)
     GrGetFontInfo(regFont, &fi);
     CHAR_WIDTH = fi.maxwidth;
     LINE_HEIGHT = fi.height;
+#if SXLINUX
+    text_ascent = fi.baseline;
+#endif
     WIN_W = COLS * CHAR_WIDTH;
     WIN_H = LINES * LINE_HEIGHT;
 

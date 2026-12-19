@@ -19,6 +19,7 @@
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -515,6 +516,129 @@ void scr_outline(int x, int y, int w, int h)
 /* ---- copying pictures to the screen ---- */
 
 /* screen rectangle [x0,x1) x [y0,y1) from picture p, which covers it */
+/*
+ * Plain-coloured runs. Each byte of a picture written plane by plane
+ * costs four VGA writes, and on the laptop's ISA bus those writes are
+ * most of the time a paint takes (a whole screen is about 90 ms). Where
+ * 32 or more pixels in a row are all one colour (a window's background,
+ * the desktop, the empty part of a line of text), the VGA's set/reset
+ * writes that colour to all four planes with one write per byte. Those
+ * runs are written that way, row by row, then
+ * the mixed bytes in between plane by plane, so the registers change a
+ * few times per paint rather than at every run. SXWIN_SOLID=0 turns it
+ * off, to compare.
+ */
+static int solid_on = -1;
+static struct mrun {
+	short y, b0, b1;
+} mruns[SH * (BPR / 4 + 2)];
+
+static inline uint32_t ld32(const u8 *s)
+{
+	uint32_t v;
+
+	memcpy(&v, s, 4);
+	return v;
+}
+
+/* one solid run: colour c on bytes [i,j) of screen row y */
+static void put_solid(int y, int i, int j, int c, int *sr, int *cur)
+{
+	int pl;
+
+	if (headless) {
+		for (pl = 0; pl < 4; pl++)
+			memset(mem[pl] + y * BPR + i, (c >> pl) & 1 ? 0xFF : 0,
+			       j - i);
+		return;
+	}
+	if (!*sr) {
+		mapmask(0xF);
+		gc(1, 0xF);	/* set/reset on all planes */
+		*sr = 1;
+	}
+	if (c != *cur) {
+		gc(0, c);
+		*cur = c;
+	}
+	/* the data doesn't matter: set/reset gives the colour */
+	memset((void *)(vga + y * BPR + i), 0xFF, j - i);
+}
+
+/*
+ * The whole bytes [b0,b1) of rows [y0,y1) from picture p. A 386SX runs
+ * this loop for every byte painted, so it looks at four bytes (32
+ * pixels) of each plane at a time: a run starts where all four planes
+ * are all 0 or all 1 there, and goes on while the next four bytes of
+ * each plane are the same.
+ */
+static void blit_mid(struct pic *p, int y0, int y1, int b0, int b1)
+{
+	int y, i, j, n = 0, k, pl, sr = 0, cur = -1;
+
+	for (y = y0; y < y1; y++) {
+		const u8 *s0, *s1, *s2, *s3;
+		int m = -1;		/* start of the mixed run, if any */
+		int off = (y - p->y) * p->bpr - p->bx;
+
+		s0 = p->pl[0] + off;
+		s1 = p->pl[1] + off;
+		s2 = p->pl[2] + off;
+		s3 = p->pl[3] + off;
+		for (i = b0; i + 4 <= b1; ) {
+			uint32_t a = ld32(s0 + i), b = ld32(s1 + i),
+				 c = ld32(s2 + i), d = ld32(s3 + i);
+
+			/* each plane all 0 (x + 1 = 1) or all 1 (x + 1 = 0) */
+			if (((a + 1) | (b + 1) | (c + 1) | (d + 1)) > 1) {
+				if (m < 0)
+					m = i;
+				i += 4;
+				continue;
+			}
+			for (j = i + 4; j + 4 <= b1 && ld32(s0 + j) == a &&
+			     ld32(s1 + j) == b && ld32(s2 + j) == c &&
+			     ld32(s3 + j) == d; j += 4)
+				;
+			if (j + 4 > b1)	/* the last bytes of the row */
+				while (j < b1 && s0[j] == (u8)a && s1[j] == (u8)b &&
+				       s2[j] == (u8)c && s3[j] == (u8)d)
+					j++;
+			if (m >= 0) {
+				mruns[n++] = (struct mrun){ y, m, i };
+				m = -1;
+			}
+			put_solid(y, i, j, (a & 1) | (b & 1) << 1 |
+				  (c & 1) << 2 | (d & 1) << 3, &sr, &cur);
+			i = j;
+		}
+		if (i < b1 && m < 0)
+			m = i;
+		if (m >= 0)
+			mruns[n++] = (struct mrun){ y, m, b1 };
+	}
+	if (sr)
+		gc(1, 0);
+	for (pl = 0; pl < 4; pl++) {
+		const u8 *src = p->pl[pl] - p->y * p->bpr - p->bx;
+		if (!headless)
+			mapmask(1 << pl);
+		for (k = 0; k < n; k++) {
+			struct mrun *r = &mruns[k];
+			u8 *d = headless ? mem[pl] + r->y * BPR :
+				(u8 *)(vga + r->y * BPR);
+			memcpy(d + r->b0, src + r->y * p->bpr + r->b0,
+			       r->b1 - r->b0);
+		}
+	}
+}
+
+/* on, off, or (-1) as SXWIN_SOLID says */
+void screen_set_solid(int on)
+{
+	solid_on = on < 0 ? -1 : on != 0;
+}
+
 static void blit(struct pic *p, int x0, int y0, int x1, int y1)
 {
 	int b0 = x0 >> 3, b1 = (x1 - 1) >> 3, pl, r;
@@ -533,6 +657,12 @@ static void blit(struct pic *p, int x0, int y0, int x1, int y1)
 			mid1 = b0 + 1;
 			lm = 0;
 		}
+	}
+	if (solid_on < 0)
+		solid_on = !getenv("SXWIN_SOLID") || *getenv("SXWIN_SOLID") != '0';
+	if (solid_on && mid1 > mid0) {
+		blit_mid(p, y0, y1, mid0, mid1);
+		mid1 = mid0;	/* done: only the partial bytes are left */
 	}
 	for (pl = 0; pl < 4; pl++) {
 		const u8 *src = p->pl[pl] + (y0 - p->y) * p->bpr - p->bx;

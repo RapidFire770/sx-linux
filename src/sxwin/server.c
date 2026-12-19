@@ -574,6 +574,10 @@ static void handle(struct client *c, struct sx_hdr *h)
 		}
 		break;
 	case SX_SYNC:
+		if (r->a[0] == 2)	/* SxSolid (sxwtest bench) */
+			screen_set_solid(r->a[1]);
+		else if (r->a[0])	/* SxPaintSync: paint first */
+			screen_update();
 		reply(c, NULL, 0);
 		break;
 	case SX_BELL:
