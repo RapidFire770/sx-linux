@@ -47,6 +47,10 @@ error:
 	return -1;
 }
 #else
+#include <sys/time.h>
+
+#define NET_CONNECT_SECS	10
+
 static int net_connect(const char *host, int port)
 {
 	struct addrinfo hints, *res;
@@ -60,9 +64,24 @@ static int net_connect(const char *host, int port)
 	if (getaddrinfo(host, ps, &hints, &res))
 		return -1;
 	fd = socket(AF_INET, SOCK_STREAM, 0);
-	if (fd >= 0 && connect(fd, res->ai_addr, res->ai_addrlen) < 0) {
-		close(fd);
-		fd = -1;
+	/*
+	 * Linux keeps trying a PC that doesn't answer for two minutes; the
+	 * program can't do anything else meanwhile. SO_SNDTIMEO limits the
+	 * connect, then goes back to no limit for the writes.
+	 */
+	if (fd >= 0) {
+		struct timeval tv;
+
+		tv.tv_sec = NET_CONNECT_SECS;
+		tv.tv_usec = 0;
+		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+		if (connect(fd, res->ai_addr, res->ai_addrlen) < 0) {
+			close(fd);
+			fd = -1;
+		} else {
+			tv.tv_sec = 0;
+			setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+		}
 	}
 	freeaddrinfo(res);
 	return fd;

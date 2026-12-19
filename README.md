@@ -35,7 +35,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   clock (click it for a calendar).
 - The Start menu (Start button, or Ctrl+Esc; arrows and Enter work),
   Help, Run... and Shut Down (shut down, restart, or leave the desktop for
-  the `#` prompt).
+  the `#` prompt). Right-click a program in it to open it or add it to
+  the desktop; the Start menu stays open under that small menu.
 - Windows you can drag, resize, maximize, minimize and close, with the
   touchpad, the PS/2 mouse (and its wheel) and the keyboard. Dragging a
   window by its title bar moves an outline; the window follows when you
@@ -129,7 +130,9 @@ moved over to SX-Linux's own display server, `sxwin`:
   shows it in Files, and Print there prints it. Pages from the feeder
   go into one PDF, or one JPEG each. The PC keeps a copy in its
   `scans` folder. The grey preview needs Pillow on the PC (`pip install
-  pillow`, or `apk add py3-pillow` on Alpine). `sxscan -l` lists the
+  pillow`, or `apk add py3-pillow` on Alpine). If the PC stops
+  answering, Scan says so after a while; Close works all along.
+  `sxscan -l` lists the
   scanners and their choices, `sxscan -t [-o res=150 ...]` scans
   without the window.
 

@@ -1072,6 +1072,10 @@ static void dlg_done(int ok)
 {
 	GrDestroyWindow(dlg);
 	dlg = 0;
+	if (ok) {		/* paint where it was now: a restore takes a while */
+		draw_all();
+		GrFlush();
+	}
 	if (ok && dlg_del)
 		delete_backup();
 	else if (ok)

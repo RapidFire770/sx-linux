@@ -679,6 +679,23 @@ def scan16():
     return i
 
 
+def print16():
+    """a printer with a page in it (Print, on the taskbar)"""
+    i = Icon(16)
+    i.fill('w', 4, 0, 11, 6)               # the page going in
+    i.box('k', 4, 0, 11, 6)
+    i.line('d', 6, 2, 9, 2)
+    i.line('d', 6, 4, 9, 4)
+    i.fill('l', 0, 6, 15, 12)              # the body
+    i.box('k', 0, 6, 15, 12)
+    i.line('w', 1, 7, 14, 7)
+    i.px('G', 12, 9)                       # its light
+    i.fill('w', 3, 12, 12, 15)             # the printed page
+    i.box('k', 3, 12, 12, 15)
+    i.line('k', 5, 14, 10, 14)
+    return i
+
+
 def clock32():
     i = Icon(32)
     i.oval('l', 1, 1, 30, 30, outline='k')
@@ -781,7 +798,7 @@ ICONS = [
     ('store32', store32), ('store16', store16),
     ('trash32', trash32), ('trash16', trash16), ('trashfull32', trashfull32),
     ('backup32', backup32), ('backup16', backup16),
-    ('scan32', scan32), ('scan16', scan16),
+    ('scan32', scan32), ('scan16', scan16), ('print16', print16),
     ('usb32', usb32), ('usb16', usb16),
     ('clock32', clock32), ('world32', world32), ('tetris32', tetris32),
     ('app32', app32),

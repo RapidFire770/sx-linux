@@ -851,6 +851,24 @@ static const char ic_scan16[] =
 	"kddddddddddddddk"
 	"kkkkkkkkkkkkkkkk";
 
+static const char ic_print16[] =
+	"....kkkkkkkk...."
+	"....kwwwwwwk...."
+	"....kwddddwk...."
+	"....kwwwwwwk...."
+	"....kwddddwk...."
+	"....kwwwwwwk...."
+	"kkkkkkkkkkkkkkkk"
+	"kwwwwwwwwwwwwwwk"
+	"kllllllllllllllk"
+	"klllllllllllGllk"
+	"kllllllllllllllk"
+	"kllllllllllllllk"
+	"kkkkkkkkkkkkkkkk"
+	"...kwwwwwwwwk..."
+	"...kwkkkkkkwk..."
+	"...kkkkkkkkkk...";
+
 static const char ic_usb32[] =
 	"................................"
 	"................................"
