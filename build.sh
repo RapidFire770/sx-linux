@@ -220,6 +220,12 @@ image() {
 	# its own in /etc/sxsys.ver, which the Store compares.
 	sysver=$(TZ=UTC git -C "$TOP" log -1 --format=%cd --date=format-local:%y%m%d.%H%M 2>/dev/null ||
 		date -u +%y%m%d.%H%M)
+	# The System Update brings plain files only, so a card it updates
+	# would miss commands (BusyBox links) added since it was written: rcS
+	# makes the links in this list that are missing.
+	mkdir -p "$STAGE/usr/share/sxsys"
+	(cd "$STAGE" && find . -path ./etc -prune -o -type l -printf '%P %l\n' |
+		LC_ALL=C sort) > "$STAGE/usr/share/sxsys/links.txt"
 	SX_SYSVER=$sysver \
 	SX_VERSION=$(git -C "$TOP" describe --always --dirty 2>/dev/null || echo unknown) \
 		"$TOP/tools/mkimage.sh" "$STAGE" "$OUT/LINUX" "$OUT/sx-linux.img"

@@ -9,6 +9,20 @@ mount -t devpts devpts /dev/pts
 mount -t tmpfs -o size=2m,mode=1777 tmpfs /tmp
 mount -t tmpfs -o size=512k tmpfs /run
 mount -o remount,rw /
+# Commands added since the card was written: a System Update brings only
+# plain files, so make the links it lists that are missing, once for each
+# system version (the clock isn't set yet, so no file times).
+# Shell built-ins and busybox itself only: cat, ln or mkdir may be among
+# the missing links.
+v=; done_v=
+read -r v 2>/dev/null < /etc/sxsys.ver
+read -r done_v 2>/dev/null < /var/lib/sxlinks
+if [ -f /usr/share/sxsys/links.txt ] && [ "$v" != "$done_v" ]; then
+	while read -r lp lt; do
+		[ -e "/$lp" ] || [ -L "/$lp" ] || /bin/busybox ln -s "$lt" "/$lp" 2>/dev/null
+	done < /usr/share/sxsys/links.txt
+	/bin/busybox mkdir -p /var/lib && echo "$v" > /var/lib/sxlinks
+fi
 # /boot (the kernel, FAT16) and /data (FAT32, added by flash-card.sh).
 mount -a
 # /data's files (FAT has no owners) belong to the first user, uid 1000,
