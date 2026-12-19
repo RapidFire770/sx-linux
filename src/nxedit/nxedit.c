@@ -55,6 +55,13 @@
  * the cursor in jumps of HSTEP columns, and the scroll bar at the bottom
  * moves it with the mouse.
  *
+ * SX-Linux: Edit > Word Wrap shows long lines on several rows instead,
+ * broken after a space where there is one (wrap_split). The file is not
+ * changed. The top of the window is still always the start of a line, so
+ * scroll_y and the scroll bar keep counting lines; only the drawing, the
+ * cursor's place, Up/Down/Home/End and the mouse work in rows. The choice
+ * is kept in /etc/sxedit.wrap ("on" or "off").
+ *
  */
 
 #include <stdio.h>
@@ -219,6 +226,7 @@ static int scroll_y = 0;
    sideways), the one the text was last drawn with, and the longest line
    seen on screen (for the bottom scroll bar) */
 static int scroll_x = 0;
+static int wrap_on;             /* SX-Linux: Edit > Word Wrap */
 static int drawn_x = 0;
 static int long_len = 0;
 #define COL_X(c)    (LEFT_MARGIN + ((int)(c) - scroll_x) * CHAR_WIDTH)
@@ -839,10 +847,16 @@ static void move_right(void)
     }
 }
 
+static void wrap_move(int down);
+
 static void move_up(void)
 {
     unsigned short oldx;
 
+    if (wrap_on) {
+        wrap_move(0);
+        return;
+    }
     if (cy == 0) {
         return;
     }
@@ -861,6 +875,10 @@ static void move_down(void)
 {
     unsigned short oldx;
 
+    if (wrap_on) {
+        wrap_move(1);
+        return;
+    }
     if (cy + 1 >= line_count) {
         return;
     }
@@ -876,6 +894,124 @@ static void move_down(void)
 }
 
 /* ---------- Nano-X drawing ---------- */
+
+static int visible_rows_count(void);
+static int visible_cols_count(void);
+
+/* ---------- SX-Linux: word wrap ---------- */
+
+#define WRAP_FILE   "/etc/sxedit.wrap"
+#define WRAP_MAXR   (MAX_LINE_LEN / 8 + 2)  /* rows a line can take */
+static int key_old_rows;        /* the cursor line's rows before a key */
+
+/* columns a row holds: one is left for the cursor after a full row */
+static int wrap_cols(void)
+{
+    int w = visible_cols_count() - 1;
+
+    return w < 8 ? 8 : w;
+}
+
+/*
+ * Where each row of the text s (len characters) starts; returns the
+ * number of rows. A row that is too long ends after its last space, or,
+ * with no space in it, where the window ends. Without word wrap a line
+ * is one row.
+ */
+static int wrap_split(const char *s, int len, unsigned short *st)
+{
+    int n = 0, start = 0, w = wrap_cols(), j;
+
+    if (wrap_on) {
+        while (len - start > w && n < WRAP_MAXR - 1) {
+            st[n++] = (unsigned short)start;
+            for (j = start + w; j > start && s[j] != ' '; j--)
+                ;
+            start = j > start ? j + 1 : start + w;
+        }
+    }
+    st[n++] = (unsigned short)start;
+    return n;
+}
+
+/* the row (of a line split by wrap_split) that column col is on */
+static int wrap_row_of(const unsigned short *st, int n, int col)
+{
+    int r = n - 1;
+
+    while (r > 0 && (int)st[r] > col) {
+        r--;
+    }
+    return r;
+}
+
+/* the last column the cursor can have on row r */
+static int wrap_row_end(const unsigned short *st, int n, int r, int len)
+{
+    return r + 1 < n ? st[r + 1] - 1 : len;
+}
+
+static char *cache_get_line(unsigned short n);
+
+static int line_rows(unsigned short line_no)
+{
+    unsigned short st[WRAP_MAXR];
+    char *s;
+
+    if (!wrap_on) {
+        return 1;
+    }
+    s = cache_get_line(line_no);
+    return wrap_split(s, c_strlen_u(s), st);
+}
+
+/* split line_no; its length in *len */
+static int line_split(unsigned short line_no, unsigned short *st, int *len)
+{
+    char *s = cache_get_line(line_no);
+
+    *len = c_strlen_u(s);
+    return wrap_split(s, *len, st);
+}
+
+/* Up and Down by one row of a wrapped line */
+static void wrap_move(int down)
+{
+    unsigned short st[WRAP_MAXR];
+    int len, n, r, vcol;
+
+    ensure_edit_current();
+    n = line_split(cy, st, &len);
+    r = wrap_row_of(st, n, cx);
+    vcol = cx - st[r];
+    if (down ? r + 1 < n : r > 0) {
+        r += down ? 1 : -1;
+    } else {
+        if (down ? cy + 1 >= line_count : cy == 0) {
+            return;
+        }
+        cy += down ? 1 : -1;
+        load_edit_line(cy);
+        n = line_split(cy, st, &len);
+        r = down ? 0 : n - 1;
+    }
+    cx = st[r] + vcol;
+    if ((int)cx > wrap_row_end(st, n, r, len)) {
+        cx = wrap_row_end(st, n, r, len);
+    }
+}
+
+/* Home and End: the start or the end of the cursor's row */
+static void wrap_home_end(int end)
+{
+    unsigned short st[WRAP_MAXR];
+    int len, n, r;
+
+    ensure_edit_current();
+    n = line_split(cy, st, &len);
+    r = wrap_row_of(st, n, cx);
+    cx = end ? wrap_row_end(st, n, r, len) : st[r];
+}
 
 static int visible_rows_count(void)
 {
@@ -910,24 +1046,60 @@ static int first_visible_line(void)
     return first_line;
 }
 
+/*
+ * The window row line_no starts on (0 = the top): -1 above the window,
+ * the number of rows or more below it.
+ */
+static int line_row(unsigned short line_no)
+{
+    int first = first_visible_line(), rows = visible_rows_count(), r = 0, l;
+
+    if ((int)line_no < first) {
+        return -1;
+    }
+    if (!wrap_on || (int)line_no - first >= rows) {
+        return (int)line_no - first;
+    }
+    for (l = first; l < (int)line_no && r < rows; l++) {
+        r += line_rows((unsigned short)l);
+    }
+    return r;
+}
+
 static int line_is_visible(unsigned short line_no)
 {
-    int first_line;
-    int visible_rows;
+    int r = line_row(line_no);
 
-    first_line = first_visible_line();
-    visible_rows = visible_rows_count();
-
-    return ((int)line_no >= first_line &&
-            (int)line_no < first_line + visible_rows);
+    return r >= 0 && r < visible_rows_count();
 }
 
 static int line_baseline_y(unsigned short line_no)
 {
-    int first_line;
+    return TOP_MARGIN + line_row(line_no) * LINE_HEIGHT;
+}
 
-    first_line = first_visible_line();
-    return TOP_MARGIN + ((int)line_no - first_line) * LINE_HEIGHT;
+/* where the cursor at (line_no, col) goes: 0 if it isn't in the window */
+static int text_xy(unsigned short line_no, unsigned short col, int *x, int *y)
+{
+    unsigned short st[WRAP_MAXR];
+    int r0 = line_row(line_no), r = 0, n, len;
+
+    if (r0 < 0 || r0 >= visible_rows_count()) {
+        return 0;
+    }
+    if (wrap_on) {
+        n = line_split(line_no, st, &len);
+        r = wrap_row_of(st, n, col);
+        col -= st[r];
+        if (r0 + r >= visible_rows_count()) {
+            return 0;
+        }
+    } else if ((int)col < scroll_x) {
+        return 0;
+    }
+    *x = COL_X(col);
+    *y = TOP_MARGIN + (r0 + r) * LINE_HEIGHT;
+    return 1;
 }
 
 static void set_fg(MWCOLORVAL color)
@@ -988,23 +1160,21 @@ static int sel_range(unsigned short *l1, unsigned short *c1,
  * Draw a line's text from column col at baseline y, the selected part
  * white on blue. A selected line break shows as one blue cell.
  */
-static void draw_text_from(unsigned short line_no, unsigned short col, int y)
+/*
+ * Draw columns col..end of a line (s, len characters) at baseline y; the
+ * row starts at column base (0 without word wrap). The selected part is
+ * white on blue; on the line's last row (last), a selected line break
+ * shows as one blue cell.
+ */
+static void draw_seg(unsigned short line_no, const char *s, unsigned short len,
+                     unsigned short col, unsigned short end, unsigned short base,
+                     int y, int last)
 {
-    char *s;
-    unsigned short len, l1, c1, l2, c2, a, b;
+    unsigned short l1, c1, l2, c2, a, b;
 
-    s = cache_get_line(line_no);
-    len = c_strlen_u(s);
-    if (len > long_len) {
-        long_len = len;
-    }
-    if (col < scroll_x) {
-        col = scroll_x;         /* SX-ELKS: scrolled sideways */
-    }
-
-    if (col < len) {
-        GrText(win, gc, COL_X(col), y,
-               s + col, len - col, GR_TFASCII);
+    if (col < end) {
+        GrText(win, gc, COL_X(col - base), y,
+               (void *)(s + col), end - col, GR_TFASCII);
     }
     if (!sel_range(&l1, &c1, &l2, &c2) || line_no < l1 || line_no > l2) {
         return;
@@ -1014,26 +1184,74 @@ static void draw_text_from(unsigned short line_no, unsigned short col, int y)
     if (a < col) {
         a = col;
     }
-    if (b > len + 1) {
-        b = len + 1;
+    if (b > (last ? len + 1 : end)) {
+        b = last ? len + 1 : end;
     }
     if (a >= b) {
         return;
     }
     set_fg(C_SEL);
-    GrFillRect(win, gc, COL_X(a), y - LINE_HEIGHT + 1,
+    GrFillRect(win, gc, COL_X(a - base), y - LINE_HEIGHT + 1,
                (int)(b - a) * CHAR_WIDTH, LINE_HEIGHT);
-    if (b > len) {
-        b = len;
+    if (b > end) {
+        b = end;
     }
     if (a < b) {
         GrSetGCForeground(gc, GR_RGB(255, 255, 255));
         GrSetGCBackground(gc, C_SEL);
-        GrText(win, gc, COL_X(a), y,
-               s + a, b - a, GR_TFASCII);
+        GrText(win, gc, COL_X(a - base), y,
+               (void *)(s + a), b - a, GR_TFASCII);
         GrSetGCBackground(gc, BGCOLOR);
     }
     set_fg(FGCOLOR);
+}
+
+/*
+ * Draw a line's text from column col; y is the baseline of the line's
+ * first row. With word wrap, each row goes on its own baseline, as far
+ * as the window goes.
+ */
+static void draw_text_from(unsigned short line_no, unsigned short col, int y)
+{
+    unsigned short st[WRAP_MAXR], end;
+    char *s;
+    unsigned short len;
+    int n, r, maxr;
+
+    s = cache_get_line(line_no);
+    len = c_strlen_u(s);
+    if (len > long_len) {
+        long_len = len;
+    }
+    if (!wrap_on) {
+        if (col < scroll_x) {
+            col = scroll_x;     /* SX-ELKS: scrolled sideways */
+        }
+        draw_seg(line_no, s, len, col, len, 0, y, 1);
+        return;
+    }
+    n = wrap_split(s, len, st);
+    maxr = (TOP_MARGIN + (visible_rows_count() - 1) * LINE_HEIGHT - y) / LINE_HEIGHT + 1;
+    for (r = wrap_row_of(st, n, col); r < n && r < maxr; r++) {
+        end = r + 1 < n ? st[r + 1] : len;
+        draw_seg(line_no, s, len, col > st[r] ? col : st[r], end, st[r],
+                 y + r * LINE_HEIGHT, r == n - 1);
+    }
+}
+
+/* clear the window rows of a line (all of them, as far as the window goes) */
+static void clear_line_rows(unsigned short line_no)
+{
+    int r = line_row(line_no), n = line_rows(line_no), rows = visible_rows_count();
+
+    if (r < 0 || r >= rows) {
+        return;
+    }
+    if (r + n > rows) {
+        n = rows - r;
+    }
+    clear_rect(0, TOP_MARGIN + r * LINE_HEIGHT - LINE_HEIGHT + 1, WIN_W,
+               n * LINE_HEIGHT);
 }
 
 static void draw_text_line_no_clear(unsigned short line_no)
@@ -1050,6 +1268,11 @@ static void draw_line_tail(unsigned short line_no, unsigned short col)
     int y;
 
     if (!line_is_visible(line_no)) {
+        return;
+    }
+    if (wrap_on) {              /* a change can move words between rows */
+        clear_line_rows(line_no);
+        draw_text_from(line_no, 0, line_baseline_y(line_no));
         return;
     }
 
@@ -1078,6 +1301,20 @@ static void draw_from_line(unsigned short start_line)
     if ((int)start_line < first_line) {
         start_line = (unsigned short)first_line;
     }
+    if (wrap_on) {
+        int r = line_row(start_line);
+
+        if (r >= visible_rows) {
+            return;
+        }
+        clear_rect(0, TOP_MARGIN + r * LINE_HEIGHT - LINE_HEIGHT + 1, WIN_W,
+                   (visible_rows - r) * LINE_HEIGHT);
+        for (i = (int)start_line; i < (int)line_count && r < visible_rows; i++) {
+            draw_text_from((unsigned short)i, 0, TOP_MARGIN + r * LINE_HEIGHT);
+            r += line_rows((unsigned short)i);
+        }
+        return;
+    }
 
     for (i = (int)start_line; i < end_line; i++) {
         y = TOP_MARGIN + (i - first_line) * LINE_HEIGHT;
@@ -1093,12 +1330,9 @@ static void draw_cursor_at(unsigned short line_no, unsigned short col, MWCOLORVA
     int cursor_x;
     int cursor_y;
 
-    if (!line_is_visible(line_no) || (int)col < scroll_x) {
+    if (!text_xy(line_no, col, &cursor_x, &cursor_y)) {
         return;
     }
-
-    cursor_x = COL_X(col);
-    cursor_y = line_baseline_y(line_no);
 
     set_fg(color);
     GrLine(win, gc,
@@ -1133,9 +1367,7 @@ static void retype_cursor_char_no_rect(unsigned short line_no, unsigned short co
     s = cache_get_line(line_no);
     len = c_strlen_u(s);
 
-    if (col < len && (int)col >= scroll_x) {
-        x = COL_X(col);
-        y = line_baseline_y(line_no);
+    if (col < len && text_xy(line_no, col, &x, &y)) {
         GrText(win, gc, x, y, s + col, 1, GR_TFASCII);
     }
 }
@@ -1205,19 +1437,15 @@ static void redraw(void)
     y = TOP_MARGIN;
 
     for (line_no = (unsigned short)first_line;
-         line_no < line_count && line_no < first_line + visible_rows;
+         line_no < line_count && y < TOP_MARGIN + visible_rows * LINE_HEIGHT;
          line_no++) {
         draw_text_from(line_no, 0, y);
-        y += LINE_HEIGHT;
+        y += line_rows(line_no) * LINE_HEIGHT;
     }
 
     ensure_edit_current();
 
-    if (cy >= (unsigned short)first_line &&
-        cy < (unsigned short)(first_line + visible_rows) &&
-        (int)cx >= scroll_x) {
-        cursor_x = COL_X(cx);
-        cursor_y = TOP_MARGIN + ((int)cy - first_line) * LINE_HEIGHT;
+    if (text_xy(cy, cx, &cursor_x, &cursor_y)) {
 
         /* SX-ELKS: as tall as draw_cursor_at's, or moving it leaves a dot */
         GrLine(win, gc,
@@ -1238,6 +1466,11 @@ static void repaint_after_key(unsigned short old_cx, unsigned short old_cy,
         paint_action.mode == PAINT_FULL) {
         redraw();
         return;
+    }
+    /* SX-Linux: a line that got more or fewer rows moves those below */
+    if (wrap_on && paint_action.mode == PAINT_LINE_TAIL &&
+        paint_action.line == old_cy && line_rows(old_cy) != key_old_rows) {
+        paint_action.mode = PAINT_FROM_LINE;
     }
 
     switch (paint_action.mode) {
@@ -1284,6 +1517,31 @@ static void keep_cursor_visible(void)
     int visible_rows;
 
     visible_rows = visible_rows_count();
+
+    if (wrap_on) {              /* SX-Linux: rows, and never sideways */
+        unsigned short st[WRAP_MAXR];
+        int first = first_visible_line(), r = 0, l, len, n;
+
+        scroll_x = 0;
+        if ((int)cy < first) {
+            first = cy;
+        } else {
+            if ((int)cy - first > visible_rows) {
+                first = (int)cy - visible_rows;     /* every line is a row or more */
+            }
+            for (l = first; l < (int)cy; l++) {
+                r += line_rows((unsigned short)l);
+            }
+            n = line_split(cy, st, &len);
+            r += wrap_row_of(st, n, cx);
+            while (r >= visible_rows && first < (int)cy) {
+                r -= line_rows((unsigned short)first);
+                first++;
+            }
+        }
+        scroll_y = first * LINE_HEIGHT;
+        return;
+    }
 
     /* SX-ELKS: and sideways, in jumps, as each move redraws the window */
     if ((int)cx < scroll_x) {
@@ -1417,7 +1675,7 @@ static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
 
 static void file_command(int cmd);
 enum { M_NEW, M_OPEN, M_SAVE, M_SAVEAS, M_SEP, M_PRINT, M_SEP2, M_EXIT, M_COUNT };
-enum { E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_COUNT };
+enum { E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_SEP2, E_WRAP, E_COUNT };
 static void edit_command(int cmd);
 
 /* ---------- SX-ELKS: selection, clipboard ---------- */
@@ -1543,6 +1801,37 @@ static void select_all(void)
 }
 
 /* Edit menu, right-click menu and Ctrl+X/C/V; the caller repaints */
+/* word wrap on or off; save: remember it for next time */
+static void wrap_set(int on, int save)
+{
+    int fd;
+
+    wrap_on = on;
+    scroll_x = 0;
+    if (!save) {
+        return;
+    }
+    fd = open(WRAP_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        write(fd, on ? "on\n" : "off\n", on ? 3 : 4);
+        close(fd);
+    }
+}
+
+static void wrap_load(void)
+{
+    char buf[4] = "";
+    int fd = open(WRAP_FILE, O_RDONLY);
+
+    if (fd >= 0) {
+        if (read(fd, buf, 3) < 0) {
+            buf[0] = '\0';
+        }
+        close(fd);
+    }
+    wrap_set(buf[0] == 'o' && buf[1] == 'n', 0);
+}
+
 static void edit_command(int cmd)
 {
     unsigned short l1, c1, l2, c2;
@@ -1569,6 +1858,9 @@ static void edit_command(int cmd)
     case E_SELALL:
         select_all();
         break;
+    case E_WRAP:
+        wrap_set(!wrap_on, 1);
+        break;
     }
     keep_cursor_visible();
 }
@@ -1588,6 +1880,7 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
     old_line_count = line_count;
 
     paint_set(PAINT_NONE, cy, cx);
+    key_old_rows = line_rows(cy);
 
     k = translate_key(ks);
 
@@ -1608,8 +1901,21 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
         case K_RIGHT: move_right(); break;
         case K_UP:    move_up(); break;
         case K_DOWN:  move_down(); break;
-        case K_HOME:  cx = 0; break;
-        default:      ensure_edit_current(); cx = edit_len; break;
+        case K_HOME:
+            if (wrap_on) {
+                wrap_home_end(0);
+            } else {
+                cx = 0;
+            }
+            break;
+        default:
+            ensure_edit_current();
+            if (wrap_on) {
+                wrap_home_end(1);
+            } else {
+                cx = edit_len;
+            }
+            break;
         }
         if (cy == old_cy) {
             if (cx != old_cx) {
@@ -1706,7 +2012,11 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
         break;
 
     case K_HOME:
-        cx = 0;
+        if (wrap_on) {
+            wrap_home_end(0);
+        } else {
+            cx = 0;
+        }
         if (cx != old_cx) {
             paint_set(PAINT_CURSOR, cy, cx);
         }
@@ -1714,7 +2024,11 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
 
     case K_END:
         ensure_edit_current();
-        cx = edit_len;
+        if (wrap_on) {
+            wrap_home_end(1);
+        } else {
+            cx = edit_len;
+        }
         if (cx != old_cx) {
             paint_set(PAINT_CURSOR, cy, cx);
         }
@@ -1829,10 +2143,10 @@ static const char *const file_accel[M_COUNT] = {
 };
 /* Edit menu, also the right-click menu */
 static const char *const edit_label[E_COUNT] = {
-    "Cut", "Copy", "Paste", NULL, "Select All"
+    "Cut", "Copy", "Paste", NULL, "Select All", NULL, "Word Wrap"
 };
 static const char *const edit_accel[E_COUNT] = {
-    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, NULL
+    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, NULL, NULL, NULL
 };
 enum { MN_FILE, MN_EDIT, MN_POPUP };
 static int fm_which;            /* the open menu */
@@ -1998,6 +2312,15 @@ static void fm_draw_item(int i)
     if (fm_accel[i])
         ui_text(fmenu, i == fm_sel ? C_WHITE : C_BLACK, 88,
                 y + (FM_ITEM_H - ufont_h) / 2, fm_accel[i]);
+    if (fm_which != MN_FILE && i == E_WRAP && wrap_on) {
+        int k, cy0 = y + FM_ITEM_H / 2;     /* a check mark */
+
+        GrSetGCForeground(ugc, i == fm_sel ? C_WHITE : C_BLACK);
+        for (k = 0; k < 2; k++) {
+            GrLine(fmenu, ugc, 7, cy0 - 1 + k, 9, cy0 + 1 + k);
+            GrLine(fmenu, ugc, 9, cy0 + 1 + k, 14, cy0 - 4 + k);
+        }
+    }
 }
 
 static void fm_draw(void)
@@ -2690,6 +3013,47 @@ static void text_pos(int x, int y, unsigned short *pl, unsigned short *pc)
     int top = TOP_MARGIN - LINE_HEIGHT + 2;
     int line, col, len;
 
+    if (wrap_on) {              /* SX-Linux: find the row's line */
+        unsigned short st[WRAP_MAXR];
+        int row, r = 0, n, rows = visible_rows_count();
+
+        line = first_visible_line();
+        row = y < top ? -1 : (y - top) / LINE_HEIGHT;
+        if (row >= rows) {
+            row = rows;         /* dragged below: the next row */
+        }
+        if (row < 0) {
+            line--;
+        }
+        if (line < 0) {
+            line = 0;
+            row = 0;
+        }
+        for (;;) {
+            n = line_split((unsigned short)line, st, &len);
+            if (row < 0) {
+                r = n - 1;
+                break;
+            }
+            if (row < n || line + 1 >= (int)line_count) {
+                r = row < n ? row : n - 1;
+                break;
+            }
+            row -= n;
+            line++;
+        }
+        col = st[r] + (x - LEFT_MARGIN + CHAR_WIDTH / 2) / CHAR_WIDTH;
+        if (col < st[r]) {
+            col = st[r];
+        }
+        if (col > wrap_row_end(st, n, r, len)) {
+            col = wrap_row_end(st, n, r, len);
+        }
+        *pl = (unsigned short)line;
+        *pc = (unsigned short)col;
+        return;
+    }
+
     if (y < top) {
         line = first_visible_line() - 1;
     } else {
@@ -2736,7 +3100,11 @@ static void repaint_lines(unsigned short a, unsigned short b)
     }
     for (l = a; l <= b && l < line_count; l++) {
         if (line_is_visible(l)) {
-            clear_text_row_y(line_baseline_y(l));
+            if (wrap_on) {
+                clear_line_rows(l);
+            } else {
+                clear_text_row_y(line_baseline_y(l));
+            }
             draw_text_line_no_clear(l);
         }
     }
@@ -2951,6 +3319,9 @@ static int hb_total(void)
 {
     int n = long_len + 1;       /* +1: room for the cursor after the end */
 
+    if (wrap_on) {
+        return visible_cols_count();    /* nothing to scroll sideways */
+    }
     if (n < scroll_x + visible_cols_count())
         n = scroll_x + visible_cols_count();
     return n;
@@ -3166,6 +3537,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "nxedit: cannot open unique swap file\n");
         return 1;
     }
+    wrap_load();
 
     if (current_file[0] != '\0') {
         load_file(current_file);

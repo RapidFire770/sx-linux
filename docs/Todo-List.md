@@ -15,7 +15,8 @@ zoom level.
     - Done 2026-12-19 (PR 34): each wheel step (and +, -, Zoom in/out) shows the new percentage at once; the picture is drawn for the last one when the wheel has stopped for a third of a second. Checked in the PC preview.
 - [x] Text editor highlighting with the keyboard using shift plus arrow keys.
     - Done 2026-12-19 (PR 34): Shift with the arrows, Home and End selects; Cut, Copy and typing over it work as with a mouse selection. Checked in the PC preview.
-- [ ] Text editor word wrap with and on and off toggle.
+- [x] Text editor word wrap with and on and off toggle.
+    - Done 2026-12-19 (PR 34): Edit > Word Wrap (with a check mark; also in the right-click menu) wraps long lines after a space, and is remembered in /etc/sxedit.wrap. Arrows, Home/End, the mouse and selections follow the rows. Checked in the PC preview.
 - [ ] Flesh out the text editor to make sure the it can edit the laptops config files and mark down files with a preview mode.
 - [ ] Click and drag for files into folders or other panes. Should as the user if they want to move the file or if they want to make a copy.
 - [ ] System update in the software store should provide notes for the user to see is new / changed since their installed version.

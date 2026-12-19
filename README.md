@@ -68,7 +68,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   or open a text file in Files): File > New, Open, Save, Save As, Edit >
   Cut, Copy, Paste and Select All (also Ctrl+X/C/V, and right-click),
   selecting with the mouse or with Shift and the arrows, Home and End,
-  the scroll bars and the wheel, and long lines
+  the scroll bars and the wheel, and long lines that wrap onto the next
+  rows (Edit > Word Wrap, remembered for next time) or
   that scroll sideways. Files of up to 16,000 lines. It shares its
   clipboard with the Terminal. File > Print... saves the file and opens
   the Print window.
