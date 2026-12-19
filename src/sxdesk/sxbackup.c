@@ -31,8 +31,9 @@
  * Keys: Up/Down choose a backup, Enter restores it and Delete deletes it
  * (both ask first), Ctrl+R (or F5) reads the list again.
  *
- * SX-Linux (#ifdef SXLINUX): there is no /bootopts, so Settings is /etc
- * and /root, and the USB stick choice is only there with the USB chip
+ * SX-Linux (#ifdef SXLINUX): there is no /bootopts, so Settings is /etc,
+ * /root and the users' homes in /home (with each file's owner, and the
+ * links to homes on /data), and the USB stick choice is only there with the USB chip
  * (usb_present()). /etc
  * also holds the start-up scripts, which come with the system (a System
  * Update replaces them): they are not backed up or restored, so an older
@@ -228,7 +229,7 @@ static void draw_top(void)
 	text(win, C_BLACK, 8, TOP_H + 10, to_usb ? "Back up to the USB stick:" :
 	     "Back up to the server:");
 #ifdef SXLINUX
-	checkbox(16, CHK_Y, want_set, "Settings (/etc) and the home folder (/root)");
+	checkbox(16, CHK_Y, want_set, "Settings (/etc) and the home folders (/root, /home)");
 #else
 	checkbox(16, CHK_Y, want_set, "Settings (/etc, /bootopts) and the home folder (/root)");
 #endif
@@ -539,6 +540,10 @@ static void octal(char *p, int width, unsigned long v)
 	}
 }
 
+#ifdef SXLINUX
+static const char *tar_link;	/* tar_header: a link to this */
+#endif
+
 /* a ustar header for path (without the leading /) */
 static int tar_header(const char *path, struct stat *st, int dir)
 {
@@ -560,11 +565,23 @@ static int tar_header(const char *path, struct stat *st, int dir)
 	} else
 		strcpy(h, path);
 	octal(h + 100, 8, st->st_mode & 07777);
+#ifdef SXLINUX			/* a user's files stay theirs */
+	octal(h + 108, 8, st->st_uid);
+	octal(h + 116, 8, st->st_gid);
+#else
 	octal(h + 108, 8, 0);
 	octal(h + 116, 8, 0);
+#endif
 	octal(h + 124, 12, dir ? 0L : (unsigned long)st->st_size);
 	octal(h + 136, 12, (unsigned long)st->st_mtime);
 	h[156] = dir ? '5' : '0';
+#ifdef SXLINUX
+	if (tar_link) {
+		h[156] = '2';
+		octal(h + 124, 12, 0L);
+		strncpy(h + 157, tar_link, 100);
+	}
+#endif
 	memcpy(h + 257, "ustar", 6);
 	memcpy(h + 263, "00", 2);
 	strcpy(h + 265, "root");
@@ -638,8 +655,24 @@ static void walk(char *path)
 		add_file(path, &st);
 		return;
 	}
+#ifdef SXLINUX
+	/* a link: /home/NAME to a home on /data */
+	if (S_ISLNK(st.st_mode) && !strncmp(path, "/home/", 6)) {
+		char to[100];
+		int n = readlink(path, to, sizeof(to) - 1);
+
+		if (n > 0) {
+			to[n] = '\0';
+			tar_link = to;
+			if (tar_header(path + 1, &st, 0) == 0)
+				nfiles++;
+			tar_link = NULL;
+		}
+		return;
+	}
+#endif
 	if (!S_ISDIR(st.st_mode))
-		return;			/* devices, links: not needed */
+		return;			/* devices, other links: not needed */
 	len = strlen(path);
 	if (len + 2 < PATHLEN) {
 		path[len] = '/';
@@ -729,6 +762,10 @@ static void back_up(void)
 		walk(path);
 		strcpy(path, "/root");
 		walk(path);
+#ifdef SXLINUX
+		strcpy(path, "/home");
+		walk(path);
+#endif
 	}
 	if (want_data && has_data()) {
 		strcpy(path, "/data");
@@ -837,6 +874,10 @@ static int allowed(const char *path)
 	if (system_file(path))
 		return 0;
 #endif
+#ifdef SXLINUX
+	if (!strncmp(path, "/home/", 6) || !strcmp(path, "/home"))
+		return 1;
+#endif
 	return !strncmp(path, "/etc/", 5) || !strcmp(path, "/bootopts") ||
 	       !strncmp(path, "/root/", 6) || !strcmp(path, "/root") ||
 	       !strncmp(path, "/data/", 6) || !strcmp(path, "/data") ||
@@ -931,8 +972,25 @@ static void restore(void)
 		if (h[156] == '5') {
 			make_parents(path);
 			mkdir(path, mode ? mode : 0755);
+#ifdef SXLINUX
+			if (chown(path, unoctal(h + 108, 8), unoctal(h + 116, 8)) < 0)
+				;	/* FAT: every file is the mount's */
+#endif
 			continue;
 		}
+#ifdef SXLINUX
+		if (h[156] == '2') {	/* a home's link to /data */
+			char to[101];
+
+			memcpy(to, h + 157, 100);
+			to[100] = '\0';
+			make_parents(path);
+			unlink(path);
+			if (symlink(to, path) < 0)
+				bad++;
+			continue;
+		}
+#endif
 		if (h[156] != '0' && h[156] != '\0') {
 			get(NULL, (size + 511) & ~511L);
 			continue;
@@ -955,6 +1013,10 @@ static void restore(void)
 			size -= 512;
 		}
 		if (fd >= 0) {
+#ifdef SXLINUX
+			if (fchown(fd, unoctal(h + 108, 8), unoctal(h + 116, 8)) < 0)
+				;	/* FAT: every file is the mount's */
+#endif
 			close(fd);
 			/* keep the date the file had when it was backed up */
 			ut.actime = ut.modtime = (time_t)unoctal(h + 136, 12);

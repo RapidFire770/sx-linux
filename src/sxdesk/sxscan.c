@@ -80,7 +80,7 @@ static int text_mode;
 static int scan_fd = -1;		/* the scan the server is doing */
 static unsigned char pv[PV_W * PV_H];	/* the preview: 0 black .. 3 white */
 static int pv_w, pv_h;
-static char dir[16];			/* where scans are kept */
+static char dir[200];			/* where scans are kept */
 static char last[48];			/* the last file saved */
 static const char *cmd_opts[8];		/* -o in text mode */
 static int ncmd_opts;
@@ -452,8 +452,10 @@ static void pick_dir(void)
 
 	if (stat("/data", &d) == 0 && stat("/", &r) == 0 && d.st_dev != r.st_dev)
 		strcpy(dir, "/data/scans");
-	else
-		strcpy(dir, "/root/scans");
+	else {			/* the home folder of whoever signed in */
+		const char *h = getenv("HOME");
+		snprintf(dir, sizeof(dir), "%s/scans", h && h[0] == '/' ? h : "/root");
+	}
 	mkdir(dir, 0755);
 }
 

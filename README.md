@@ -21,7 +21,8 @@ The plan, the design and the milestones are in the
   serial ports and the VGA.
 - Gets an address from the router (DHCP) and sets the clock from the
   internet (NTP).
-- ssh, telnet and FTP into the laptop. Root has no password.
+- ssh, telnet and FTP into the laptop, with the passwords set on the
+  first start (see "User accounts").
 - A FAT32 `/data` partition that a PC can read, with long file names.
 - Restart goes back through the BIOS the way DOS's Ctrl+Alt+Del does.
 - `sxdemo`: the window-drag test that decided the move to Linux.
@@ -121,7 +122,7 @@ moved over to SX-Linux's own display server, `sxwin`:
   server on a PC, and the System Update (see "Updating a card" below).
   Server... sets the PC's address, kept in `/etc/sxstore.conf`.
 - Backup (Start > System > Backup): Back Up Now sends the settings
-  (`/etc`), the home folder (`/root`) and the files on `/data` to the
+  (`/etc`), the home folders (`/root` and `/home`) and the files on `/data` to the
   store server as one tar file; Restore puts a chosen one back. The
   start-up scripts in `/etc` are left out, so an older backup can't undo
   a System Update. The USB stick choice puts the backups in
@@ -154,8 +155,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   `--scan http://PRINTER/eSCL`. Choose the glass or the document feeder,
   grey or colour, the resolution, the paper size on the glass (the
   feeder scans each page whole) and PDF or JPEG, then
-  Scan (or Enter). The page is saved in `/data/scans` (or `/root/scans`
-  without a data partition) and shown in grey on the right; Open Folder
+  Scan (or Enter). The page is saved in `/data/scans` (or `scans` in
+  your home folder without a data partition) and shown in grey on the right; Open Folder
   shows it in Files, and Print there prints it. Pages from the feeder
   go into one PDF, or one JPEG each. The PC keeps a copy in its
   `scans` folder. The grey preview needs Pillow on the PC (`pip install
@@ -270,6 +271,40 @@ When it does replace the kernel, the one that was there stays as
 A program that BusyBox gained since the card was written needs the card
 written again: the update only replaces files that are there.
 
+## User accounts
+
+The first time a new card starts, a Set Up window asks for a password for
+root (the administrator) and for your own account: your full name, a
+user name (small letters and digits) and a password. Your account may
+use `sudo`. When `/data` is there your home folder is `/data/home/NAME`
+(`/home/NAME` points to it), so your files don't fill the small system
+part and a PC can read them.
+
+After that, every start shows the Sign In window. Type your password and
+press Enter; checking it takes about 3 seconds on the laptop. Shut
+Down... there turns the laptop off or restarts it. On the desktop, Start
+> Shut Down offers Sign out as its third choice, which brings the Sign In
+window back.
+
+The desktop runs as you, not as root:
+
+- Settings, the Store, Backup, Format USB Stick and the USB stick work
+  as before: they do what needs root by themselves, for the members of
+  the group `wheel` (your account).
+- In the Terminal, put `sudo` in front of a command to run it as root,
+  for example `sudo poweroff`. It asks for your own password, which is
+  then good for 5 minutes in that window. `sudo -s` gives a root shell.
+- Your desktop icons, Files' panes and home folder, and the Text
+  Editor's word wrap are your own settings, in your home folder. Colours,
+  wallpaper, the time zone and the mouse are the computer's, set in
+  Settings.
+- ssh, telnet and FTP ask for a user name and password: yours, or root's.
+- To add another account: `sudo adduser NAME`, then `sudo addgroup NAME
+  wheel` if it may use sudo. `sudo passwd NAME` changes a password.
+
+A card updated from an older version (no passwords yet) shows the Set Up
+window at its next start, and keeps its desktop icons and Files settings.
+
 ## Using it
 
 At the `boot:` prompt press Enter, or wait two seconds. You can also type:
@@ -282,9 +317,9 @@ At the `boot:` prompt press Enter, or wait two seconds. You can also type:
 | `shell` | A bare shell with nothing started, to repair the system. |
 | `old` | The kernel from before the last System Update. |
 
-Once it is up you are on the desktop. Without it (`boot: text`, or after
-leaving it) you are root at a `#` prompt, and Ctrl+Alt+F2 gives a spare
-shell.
+Once it is up you see the Sign In window. Without it (`boot: text`, or
+after stopping the desktop with Ctrl+Alt+Backspace) there is a text
+login, and Ctrl+Alt+F2 gives a spare one.
 
 The clock runs in UTC. To show local time, put your time zone in
 `/etc/TZ`, for example `echo CST6CDT,M3.2.0,M11.1.0 > /etc/TZ` for US
@@ -294,7 +329,7 @@ Central time, then restart.
 | --- | --- |
 | `sxdemo` | Drag windows and open a Start menu (q quits). |
 | `sxdemo bench` | Times drags, a full redraw and the menu. |
-| `desktop` | Starts the desktop again after leaving it. |
+| `desktop` | Starts the Sign In window again from a text login (as root, or `sudo desktop`). |
 | `sxwin -p sxwtest` | Starts the display server with its test window. Click New for more windows. Alt+F4 closes a window; Ctrl+Alt+Backspace leaves. |
 | `sxwin -p sxwtest bench` | Times window drags, a full redraw and a menu through the server, then prints the results. |
 | `book386check` | Lists what Linux found on the laptop. |
@@ -305,8 +340,9 @@ Kernel messages also go out of COM1 at 115200 baud. With a null-modem
 cable, `tools/serial-log.sh /dev/ttyUSB0` on a Linux PC shows and saves
 them with the time.
 
-From a PC on the same network: `ssh root@ADDRESS`, `telnet ADDRESS` or an
-FTP client. The address is in `ifconfig eth0`.
+From a PC on the same network: `ssh NAME@ADDRESS`, `telnet ADDRESS` or an
+FTP client, with your password (or root's). The address is in
+`ifconfig eth0`.
 
 ## Building
 

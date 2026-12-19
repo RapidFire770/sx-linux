@@ -1,17 +1,13 @@
 # SX-Linux login shell settings.
 # /data/bin: programs installed from the Store (sxpkg)
 export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/data/bin
-export HOME=/root TERM=${TERM:-linux}
-PS1='root@book386:\w# '
+export HOME=${HOME:-/root} TERM=${TERM:-linux}
+if [ "$(id -u)" = 0 ]; then
+	PS1='\u@book386:\w# '
+else
+	PS1='\u@book386:\w$ '
+fi
 # The clock runs in UTC; /etc/TZ holds the local time zone as a POSIX TZ
 # string, e.g. CST6CDT,M3.2.0,M11.1.0 (US Central with summer time).
 [ -s /etc/TZ ] && export TZ="$(cat /etc/TZ)"
 cd
-
-# Start the desktop on the first console login after boot. Leaving it
-# (Start > Shut Down > Close the desktop, or Ctrl+Alt+Backspace) gives
-# this prompt; type desktop to go back.
-if [ -f /tmp/.autodesk ] && [ "$(tty)" = /dev/tty1 ]; then
-	rm -f /tmp/.autodesk
-	exec desktop
-fi

@@ -11,7 +11,24 @@ mount -t tmpfs -o size=512k tmpfs /run
 mount -o remount,rw /
 # /boot (the kernel, FAT16) and /data (FAT32, added by flash-card.sh).
 mount -a
-[ -b /dev/sda3 ] && mount -t vfat -o utf8,shortname=mixed /dev/sda3 /data
+# /data's files (FAT has no owners) belong to the first user, uid 1000,
+# whose home is /data/home/NAME (sxlogin); root may write anywhere.
+[ -b /dev/sda3 ] &&
+	mount -t vfat -o utf8,shortname=mixed,uid=1000,gid=100,umask=022 /dev/sda3 /data
+
+# User accounts: only root reads the passwords. sudo, and the programs a
+# user's desktop needs root for (Settings, Store and its installer, Backup,
+# Format USB Stick, the USB stick's mount), are setuid root, the latter for
+# the group wheel only. Set at every start, since a System Update or a
+# restore writes them as plain files.
+chmod 600 /etc/shadow
+mkdir -p /home /trash /run/sudo
+chmod 1777 /trash
+chmod 700 /run/sudo
+chown root:0 /usr/bin/sudo && chmod 4755 /usr/bin/sudo
+for f in sxmount sxset sxstore sxpkg sxbackup sxformat; do
+	[ -f /usr/bin/$f ] && chown root:10 /usr/bin/$f && chmod 4750 /usr/bin/$f
+done
 hostname -F /etc/hostname
 ifconfig lo 127.0.0.1 up
 
@@ -43,8 +60,8 @@ tcpsvd -E 0.0.0.0 21 ftpd -w / 2> /dev/null &
 mkdir -p /etc/dropbear
 dropbear -R -B 2>> /tmp/dropbear.log
 
-# The desktop: the first login on the console starts it once (profile),
-# unless the boot line says desktop=off (boot: text).
+# The desktop: the first console (sxstart) starts the sign-in window
+# once, unless the boot line says desktop=off (boot: text).
 case " $(cat /proc/cmdline) " in
 *" desktop=off "*) ;;
 *) [ -x /usr/bin/sxdesk ] && touch /tmp/.autodesk ;;
@@ -52,5 +69,5 @@ esac
 
 read up rest < /proc/uptime
 echo
-echo "SX-Linux started in $up seconds. Ctrl+Alt+F2 gives a spare shell."
+echo "SX-Linux started in $up seconds. Ctrl+Alt+F2 gives a spare login."
 echo
