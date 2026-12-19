@@ -1120,13 +1120,17 @@ static void open_list(void)
 		else
 			strcpy(ldir, "/");
 	} else if (!ldir[0]) {
-		static const char *const start[] = {
-			"/data/scans", "/data", "/root/scans", "/root"
-		};
+		static char hs[200], hh[200];
+		const char *start[] = { "/data/scans", "/data", hs, hh };
+		const char *h = getenv("HOME");	/* whoever signed in */
 		unsigned i;
 		struct stat root;
+		if (!h || h[0] != '/')
+			h = "/root";
+		snprintf(hs, sizeof(hs), "%s/scans", h);
+		snprintf(hh, sizeof(hh), "%s", h);
 		stat("/", &root);
-		strcpy(ldir, "/root");
+		snprintf(ldir, sizeof(ldir), "%s", h);
 		for (i = 0; i < sizeof(start) / sizeof(start[0]); i++)
 			if (stat(start[i], &st) == 0 && S_ISDIR(st.st_mode) &&
 			    (strncmp(start[i], "/data", 5) || st.st_dev != root.st_dev)) {

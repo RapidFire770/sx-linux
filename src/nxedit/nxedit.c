@@ -1051,7 +1051,19 @@ static int visible_cols_count(void);
 
 /* ---------- SX-Linux: word wrap ---------- */
 
-#define WRAP_FILE   "/etc/sxedit.wrap"
+/* root's is /etc/sxedit.wrap, a user's ~/.sxedit.wrap (sxdesk/sxuser.h) */
+#define WRAP_FILE   wrap_file()
+static const char *wrap_file(void)
+{
+    static char path[200];
+    const char *h = getenv("HOME");
+
+    if (getuid() != 0 && h && h[0] == '/')
+        snprintf(path, sizeof(path), "%s/.sxedit.wrap", h);
+    else
+        strcpy(path, "/etc/sxedit.wrap");
+    return path;
+}
 #define WRAP_MAXR   (MAX_LINE_LEN / 8 + 2)  /* rows a line can take */
 static int key_old_rows;        /* the cursor line's rows before a key */
 
@@ -2926,7 +2938,11 @@ static void fd_show(int kind)
     } else if (!fd_dir[0]) {
         struct stat st;
 
-        strcpy(fd_dir, stat("/root", &st) == 0 ? "/root" : "/");
+        const char *h = getenv("HOME");     /* whoever signed in */
+
+        if (!h || h[0] != '/' || strlen(h) >= sizeof(fd_dir))
+            h = "/root";
+        strcpy(fd_dir, stat(h, &st) == 0 ? h : "/");
     }
     if (kind == D_SAVEAS && current_file[0])
         strncpy(fd_name, base_name(current_file), sizeof(fd_name) - 1);

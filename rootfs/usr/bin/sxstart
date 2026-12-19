@@ -1,0 +1,12 @@
+#!/bin/sh
+# sxstart: what the first console runs (inittab). Once after each start,
+# unless the boot line says desktop=off (boot: text), the display server
+# with the sign-in window (sxlogin), which also sets up the accounts on a
+# new card. When that ends (Ctrl+Alt+Backspace), and every time after, a
+# text login.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+if [ -f /tmp/.autodesk ]; then
+	rm -f /tmp/.autodesk
+	sxwin -p sxlogin
+fi
+exec getty 38400 tty1

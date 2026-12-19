@@ -59,6 +59,7 @@
 #include "sxopl.h"
 #include "sxconf.h"
 #include "sxcpu.h"
+#include "sxuser.h"
 
 #ifndef BINDIR
 #ifdef SXLINUX
@@ -280,7 +281,7 @@ static const struct dicon known_icons[NKNOWN] = {
 	{ "USB Stick",    ic_usb32,      ic_usb16,      A_USB,   NULL },
 };
 #define NDEFAULT	8
-#define ICONS_FILE	"/etc/sxdesk.icons"	/* see sxconf.h */
+#define ICONS_FILE	user_file("sxdesk.icons")	/* see sxuser.h */
 #define MAXICONS	(NKNOWN + MAXAPPS)
 
 struct dslot {
@@ -386,6 +387,18 @@ static const GR_COLOR art_cols[16] = {
 
 /* ---------- processes ---------- */
 
+#ifdef SXLINUX
+/*
+ * A user's desktop (started by sxlogin) can't turn the computer off: it
+ * ends with one of these and sxlogin, which is root, does it.
+ */
+#define SXDESK_POWEROFF	10
+#define SXDESK_REBOOT	11
+static int exit_code;
+#else
+#define exit_code	0
+#endif
+
 static void exitwait(void)
 {
 	signal(SIGCHLD, SIG_IGN);
@@ -393,7 +406,7 @@ static void exitwait(void)
 	/* let the programs we started finish before the shell gets the tty */
 	while (waitpid(-1, NULL, 0) != -1)
 		continue;
-	exit(0);
+	exit(exit_code);
 }
 
 /* SIGTERM: stop our whole process group (programs and Nano-X), then exit */
@@ -2798,7 +2811,7 @@ static void menu_key(GR_KEY key)
 #define OPT_Y		38
 #define OPT_H		20
 
-static const char *const dlg_opts[] = {
+static const char *dlg_opts[] = {
 	"Shut down the computer?",
 	"Restart the computer?",
 	"Close the desktop and go to the # prompt?",
@@ -2894,10 +2907,12 @@ static void dlg_yes(void)
 	switch (choice) {
 #ifdef SXLINUX
 	case 0:		/* init stops every program (sxwin too), then halts */
-		run_sh("poweroff");
-		break;
 	case 1:
-		run_sh("reboot");
+		if (getuid() != 0) {	/* sxlogin does it */
+			exit_code = choice ? SXDESK_REBOOT : SXDESK_POWEROFF;
+			sigterm(SIGTERM);
+		}
+		run_sh(choice ? "reboot" : "poweroff");
 		break;
 #else
 	case 0:		/* the scripts close Nano-X, remove its socket, halt/reboot */
@@ -3788,6 +3803,10 @@ int main(int argc, char **argv)
 	signal(SIGUSR1, sigusr1);
 	signal(SIGHUP, SIG_IGN);
 	setsid();
+#ifdef SXLINUX
+	if (getuid() != 0)		/* sxlogin's sign-in window comes back */
+		dlg_opts[2] = "Sign out, so someone else can sign in?";
+#endif
 	start_server();
 
 	if (GrOpen() < 0) {

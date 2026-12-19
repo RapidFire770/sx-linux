@@ -1,4 +1,10 @@
 #!/bin/sh
-# desktop: start the SX-Linux desktop (the sxwin display server running
-# sxdesk). It ends when you leave the desktop, back at this prompt.
-exec sxwin -p sxdesk
+# desktop: start the SX-Linux desktop by hand, at a text login. root gets
+# the sign-in window (sxlogin) as at start-up; it ends when the display
+# server is stopped (Ctrl+Alt+Backspace), back at this prompt. The display
+# server needs root for the screen and the keyboard.
+if [ "$(id -u)" != 0 ]; then
+	echo "desktop: only root can start the display: type  sudo desktop" >&2
+	exit 1
+fi
+exec sxwin -p sxlogin

@@ -69,8 +69,8 @@
 #define C_WHITE		GR_RGB(255, 255, 255)
 #define C_NAVY		GR_RGB(0, 0, 128)
 
-#define PANES_FILE	"/etc/sxfiles.panes"	/* "on": two panes at start */
-#define HOME_FILE	"/etc/sxfiles.home"	/* the folder Files opens in */
+#define PANES_FILE	user_file("sxfiles.panes")	/* "on": two panes at start */
+#define HOME_FILE	user_file("sxfiles.home")	/* the folder Files opens in */
 #define MUSIC_PLAYER	"/data/bin/sxmusic"	/* the Store's Music Player */
 
 /* layout */
@@ -134,6 +134,7 @@ static GR_GC_ID gc, gcb;
 #include "sxpaint.h"
 #include "sxopl.h"
 #include "sxusb.h"
+#include "sxuser.h"
 static int font_h = 13;
 
 /* tar_is_pkg's last answer (reading the file again for every menu

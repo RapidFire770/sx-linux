@@ -30,6 +30,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define OPL_PORT	0x388
 #define SOUND_FILE	"/etc/sxdesk.sound"
@@ -49,13 +50,18 @@ static void opl_outb(unsigned char v, unsigned port)
 }
 #elif defined(SXLINUX)
 #include <sys/io.h>
-/* Linux: root may use the ports once ioperm allows them */
+/*
+ * Linux: root may use the ports once ioperm allows them. A user's
+ * desktop can't ask for them, but sxlogin (root) did before it started
+ * the desktop, and ioperm is kept across fork and exec: SXOPL_PORTS says
+ * so.
+ */
 static int opl_ports(void)
 {
 	static int ok;
 
 	if (!ok)
-		ok = ioperm(OPL_PORT, 2, 1) == 0 ? 1 : -1;
+		ok = ioperm(OPL_PORT, 2, 1) == 0 || getenv("SXOPL_PORTS") ? 1 : -1;
 	return ok > 0;
 }
 

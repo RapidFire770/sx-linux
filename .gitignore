@@ -26,3 +26,6 @@
 /src/sxsound/sxsound
 __pycache__/
 /src/sxview/sxview
+/src/sxdesk/sxlogin
+/src/sxdesk/sxmount
+/src/sudo/sudo

@@ -1,9 +1,10 @@
 # SX-Linux start-up (BusyBox init).
 ::sysinit:/etc/init.d/rcS
-# Root logs in on the first console with no password (as on SX-ELKS).
-tty1::respawn:-/bin/sh
-# A spare shell on Ctrl+Alt+F2, for when the desktop hangs.
-tty2::askfirst:-/bin/sh
+# The first console: the sign-in window (sxstart), or a text login with
+# boot: text or after the desktop was stopped.
+tty1::respawn:/usr/bin/sxstart
+# A spare login on Ctrl+Alt+F2, for when the desktop hangs.
+tty2::respawn:/sbin/getty 38400 tty2
 tty3::respawn:/sbin/getty 38400 tty3
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/etc/init.d/rcK

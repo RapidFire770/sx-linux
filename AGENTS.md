@@ -34,12 +34,12 @@ The repo is meant to be public. Our files are GPL v2.
 | `config/busybox.fragment` | Our BusyBox applets, merged the same way (`mke2fs` is there for Format USB Stick). |
 | `config/dropbear-localoptions.h` | Dropbear options (password logins on). |
 | `patches/linux/NNNN-*.patch` | Our kernel changes, `patch -p1` in `linux-3.7.10`. Preamble first, then `diff --git a/... b/...`. |
-| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`desktop` starts the desktop). |
+| `rootfs/` | Files copied over the root file system: `etc/inittab`, `etc/init.d/rcS` (start-up), `rcK` (shut down), `fstab`, `passwd`, `profile`, helper scripts in `usr/bin` (`sxstart`, what tty1 runs: the sign-in window once, then text logins; `desktop` starts the sign-in window again, as root). |
 | `boot/syslinux.cfg` | The `boot:` menu and the kernel command lines. |
 | `src/<program>/` | Our programs, each with a `Makefile` that `build.sh` runs with `CC` (musl-gcc), `CFLAGS` and `DESTDIR`, target `install`. |
 | `src/sxdemo/` | The window-drag test: vga16fb + VGA registers via `ioperm`, planar window pictures, latch copies, menu save-under. Base for the desktop work. |
 | `src/sxwin/` | The display server and its library (see "The display server" below): `sxwin` (server: `server.c` requests and clients, `win.c` the window tree and events, `wm.c` the Win95 frames, `pic.c` drawing into pictures, `screen.c` the VGA, `input.c` mouse and keyboard), `libnano-X.a` + `nano-X.h` (`lib.c`, Nano-X names), `proto.h` (the protocol), `common.h` (palette, fonts), `fonts.h` (generated), `sxwtest` (test app and benchmark). Built before the other programs. |
-| `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down; the tray's CPU and memory meters (`/proc/stat` every 2 s, `/proc/meminfo`) open the System panel, which shares the calendar's pop-up window (`cal_sys`); desktop icons have a `sel` flag each, so several can be selected with a box or Ctrl+click, dragged together and removed with Delete; `menus[]` has three levels: the Start menu or another pop-up, a submenu, and a program's right-click menu, which opens over the other two and leaves them as they are), `sxmsg` (message box, used for Help), `sxfract` (Fractal: the 387 against 32-bit fixed point, since gcc makes x87 code of C doubles and libgcc has no soft float for the 386; x87 asm must list `st`...`st(7)` as clobbered, or gcc keeps its own numbers on the 8-register 387 stack across the asm and it overflows into NaNs; the status line shows the sums' time apart from the drawing; on the laptop the sums are most of it, about 6 s for the default view, and the 387SX is no faster than 32-bit integer sums (Josh, 2026-12-18); each run fills the picture grey first), `sxstore` (Store; downloads go to `/var/store.tar` on the root, so the System Update needs no `/data`; the System Update's warning lists the server's `sxsys.txt` lines newer than `/etc/sxsys.ver`, wrapped, with a heading for each day), `sxbackup` (Backup; to the server, or to the USB stick when `/dev/usba` is there; leaves out the start-up scripts and version files in `/etc`), `sxprint` (Print: a file to a printer on the store server's PC, `store-server.py --print`; SX-ELKS's window plus Pages and the printer's own choices from `GET /options.txt`, each a drop-down list, a child window that selects `BUTTON_UP` too; only choices that differ from the printer's default are sent, as `&o=KEY=VALUE`), `sxscan` (Scan: through `store-server.py --scan`; the server's answer comes as a `GrRegisterInput` event so the window keeps working during a scan, and every other wait for the PC goes through `wait_fd()`, which repaints, keeps Close and Esc working and gives up after 90 s (30 s between pieces of a file): a blocking read on a PC that stopped answering left a window that couldn't be closed; files to `/data/scans` when `/data` is another device than `/`, else `/root/scans`; the preview is the server's PGM, ordered-dithered to the four greys the 16 colours have and drawn with one `GrBitmap` per grey per 16 rows, so each pixel is drawn once), `sxformat` (Format USB Stick, from Files > View: one partition at sector 2048 in a new MBR or GPT; FAT32 written by itself through `/dev/usba` with clusters up to 32 KB, so a 4 GB stick needs about 2 MB of FAT instead of mkfs.vfat's 8 MB, since the CH375 moves one sector per command; ext2 by BusyBox `mke2fs -I 128 -i 262144` on `/dev/usba1` after `BLKRRPART`, to keep the inode tables small; `sxformat -t [-g] [-e] [-n NAME] [IMAGE]` formats without the window, and an image file stands in for the stick on a PC, FAT32 only), `sxset` (Settings; on SX-Linux its files are `/etc/TZ`, `/etc/sxdesk.mouse` and `/etc/sxwin.drag` instead of `/bootopts`, see `sxconf.h`) and `sxfiles` (Files; its Trash is `/trash` and `/data/trash`; a drag from a name is drag and drop (XOR frames for the pointer and the target folder or pane, then Move / Copy / Cancel, which runs the same job as Copy/Move to the other pane), a drag from beside the names marks rows; menu items whose program isn't on the card are greyed out with `have_prog()`, and the USB stick items without `/dev/usba`). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`, `sxradio.h` radio button, `sxnet.h` HTTP to the store server (a connect gives up after 10 s: `SO_SNDTIMEO`, set back to none for the writes), `sxchoice.h` drop-down lists filled from the server's `KEY|Label|default|value=Name|...` lines (Print and Scan), `sxscroll.h` scroll bar, `sxusb.h` mounts the USB stick on `/usb` and ejects it: each partition is tried as vfat, then ext4 (which also reads ext2 and ext3), then ext4 read-only, `usb_readonly`, since a modern `mkfs.ext4` sets features 3.7 can only read, such as `huge_file` without `CONFIG_LBDAF`); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
+| `src/sxdesk/` | The desktop, ported from SX-ELKS's `src/sxdesk`: `sxdesk` (desktop, taskbar, Start menu, Run box, calendar, Shut Down; the tray's CPU and memory meters (`/proc/stat` every 2 s, `/proc/meminfo`) open the System panel, which shares the calendar's pop-up window (`cal_sys`); desktop icons have a `sel` flag each, so several can be selected with a box or Ctrl+click, dragged together and removed with Delete; `menus[]` has three levels: the Start menu or another pop-up, a submenu, and a program's right-click menu, which opens over the other two and leaves them as they are), `sxmsg` (message box, used for Help), `sxfract` (Fractal: the 387 against 32-bit fixed point, since gcc makes x87 code of C doubles and libgcc has no soft float for the 386; x87 asm must list `st`...`st(7)` as clobbered, or gcc keeps its own numbers on the 8-register 387 stack across the asm and it overflows into NaNs; the status line shows the sums' time apart from the drawing; on the laptop the sums are most of it, about 6 s for the default view, and the 387SX is no faster than 32-bit integer sums (Josh, 2026-12-18); each run fills the picture grey first), `sxstore` (Store; downloads go to `/var/store.tar` on the root, so the System Update needs no `/data`; the System Update's warning lists the server's `sxsys.txt` lines newer than `/etc/sxsys.ver`, wrapped, with a heading for each day), `sxbackup` (Backup; to the server, or to the USB stick when `/dev/usba` is there; leaves out the start-up scripts and version files in `/etc`), `sxprint` (Print: a file to a printer on the store server's PC, `store-server.py --print`; SX-ELKS's window plus Pages and the printer's own choices from `GET /options.txt`, each a drop-down list, a child window that selects `BUTTON_UP` too; only choices that differ from the printer's default are sent, as `&o=KEY=VALUE`), `sxscan` (Scan: through `store-server.py --scan`; the server's answer comes as a `GrRegisterInput` event so the window keeps working during a scan, and every other wait for the PC goes through `wait_fd()`, which repaints, keeps Close and Esc working and gives up after 90 s (30 s between pieces of a file): a blocking read on a PC that stopped answering left a window that couldn't be closed; files to `/data/scans` when `/data` is another device than `/`, else `$HOME/scans`; the preview is the server's PGM, ordered-dithered to the four greys the 16 colours have and drawn with one `GrBitmap` per grey per 16 rows, so each pixel is drawn once), `sxformat` (Format USB Stick, from Files > View: one partition at sector 2048 in a new MBR or GPT; FAT32 written by itself through `/dev/usba` with clusters up to 32 KB, so a 4 GB stick needs about 2 MB of FAT instead of mkfs.vfat's 8 MB, since the CH375 moves one sector per command; ext2 by BusyBox `mke2fs -I 128 -i 262144` on `/dev/usba1` after `BLKRRPART`, to keep the inode tables small; `sxformat -t [-g] [-e] [-n NAME] [IMAGE]` formats without the window, and an image file stands in for the stick on a PC, FAT32 only), `sxlogin` (the sign-in window and the first start's Set Up, see "User accounts"), `sxmount` (setuid helper: mounts or ejects the USB stick for a user, through `sxusb.h`), `sxset` (Settings; on SX-Linux its files are `/etc/TZ`, `/etc/sxdesk.mouse` and `/etc/sxwin.drag` instead of `/bootopts`, see `sxconf.h`) and `sxfiles` (Files; its Trash is `/trash` and `/data/trash`; a drag from a name is drag and drop (XOR frames for the pointer and the target folder or pane, then Move / Copy / Cancel, which runs the same job as Copy/Move to the other pane), a drag from beside the names marks rows; menu items whose program isn't on the card are greyed out with `have_prog()`, and the USB stick items without `/dev/usba`). Shared headers as on SX-ELKS (`sxconf.h` settings files, `sxcat.h` categories, `sxopl.h` FM sounds, `sxfield.h` text box, `sxpaint.h`, `sxradio.h` radio button, `sxnet.h` HTTP to the store server (a connect gives up after 10 s: `SO_SNDTIMEO`, set back to none for the writes), `sxchoice.h` drop-down lists filled from the server's `KEY|Label|default|value=Name|...` lines (Print and Scan), `sxscroll.h` scroll bar, `sxuser.h` `user_file()`: a user's own settings are `$HOME/.NAME`, root's `/etc/NAME`, `sxusb.h` mounts the USB stick on `/usb` and ejects it: each partition is tried as vfat, then ext4 (which also reads ext2 and ext3), then ext4 read-only, `usb_readonly`, since a modern `mkfs.ext4` sets features 3.7 can only read, such as `huge_file` without `CONFIG_LBDAF`); `icons.h`/`fileicons.h` from `gen_icons.py`, wallpapers `*.sxw` from `mkwall.py`/`mkart.py`, all kept in git. SX-Linux differences are under `#ifdef SXLINUX`, so the files can be compared with SX-ELKS's. Links `../sxwin/libnano-X.a`. |
 | `src/nxterm/` | The Terminal: SX-ELKS's (Microwindows' `nxterm` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0016, 0019, 0022), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX`. The name stays `nxterm` because sxdesk starts it by that name. |
 | `src/nxedit/` | The Text Editor: SX-ELKS's (Microwindows' `nxedit` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0018, 0024, 0025), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX` (16,000 lines, 64 cached lines, Print only when `sxprint` is there; Shift with the arrows, Home and End selects, through the same `sel_on`/`sel_line`/`sel_col` as a mouse drag; sxwin sends the Shift state in `modifiers`; Edit > Word Wrap, kept in `/etc/sxedit.wrap`: `wrap_split` breaks a line into rows after its last space, and the window's top is still always a line's start, so `scroll_y` and the scroll bar count lines while drawing, the cursor (`text_xy`), Up/Down/Home/End and the mouse (`text_pos`) work in rows; a key that changes the cursor line's number of rows redraws from that line down; a scroll (wheel, scroll bar, PgUp/PgDn, the cursor leaving the window) copies the rows that stay with `GrCopyArea` and draws only the new ones, `scroll_copy`, whose row bands start at the baseline less the font's ascent so descenders go along; with a selection it still redraws everything; lines up to 1,000 characters; tabs become spaces to the next 8th column on opening and each line that had one keeps a `tabs` flag in its `LineRef`, which Enter, joins and Tab (in a file with tabs) carry along, and Save writes spaces ending at a tab stop back as tabs on those lines (`put_tabbed`; two or more spaces only, so a one-space tab comes back as a space); CR LF files are saved CR LF; a line cut on opening (`doc_cut`) makes Save refuse with a message, Save As to another name is allowed; Open lists dot files; Edit > Markdown Preview is `mdview.c`, included by `nxedit.c`: `md_layout` turns the whole document into rows of styled pieces (headings, emphasis, code, links, lists, quotes, fenced code, rules, `|` table rows as they are) wrapped with the fonts' width tables, `md_draw` draws only the rows in the window, and the scroll bar goes through `sb_vis`/`sb_first`/`sb_total`). It keeps edited lines in a swap file `/tmp/NX<pid>.SWP`, so `/tmp` (2 MB) limits the size of a file it can open. |
 | `src/nxcalc/`, `src/nxmine/`, `src/nxtetris/` | Calculator, Minesweeper (Landmine) and Tetris: SX-ELKS's (Microwindows' demos at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0008 and, for the Calculator, 0023), built against `libnano-X.a` like the Terminal; SX-Linux changes under `#if SXLINUX` (no `GrReqShmCmds`; Tetris gets the seven colours it uses from `nxcolors.h` and loses the handheld keys `MWKEY_CANCEL`/`MWKEY_APP1`). Tetris starts stopped: New Game (N) starts it. sxdesk already lists them. |
@@ -47,6 +47,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/sxsound/` | `sxsound` (SX-ELKS's): finds the FM chip, plays a chord or a desktop sound, `sxsound off` keys every note off (`rcK` runs it). |
 | `src/sxmusic/` | The Music Player (`sxmusic`), SX-ELKS's, a Store package (`music`) only: its `install` puts `app.txt`, `bin/` and `lib/` (the songs from `mksongs.py`, kept in git, and `icon32.txt`/`icon16.txt`) in `$(PKGDIR)/music`, not on the card. Plays through `sxopl.h` (`ioperm`, so as root). Song names up to 63 characters on SX-Linux (`/data` has long names). Files plays a `.mid` with `/data/bin/sxmusic`. |
 | `src/sxpkg/` | `sxpkg`, the package installer (from SX-ELKS): Store packages go to `/data/bin`, `/data/lib/<id>`, `/data/apps/<id>.app` (8.3 lower-case names, as on SX-ELKS); a `system=yes` package is the System Update, whose `sys/<path>` files replace `/<path>` (written beside, then renamed; names keep their case on SX-Linux) and whose `sys/boot/LINUX.NEW` becomes `/boot/LINUX` last, after the old kernel is copied to `/boot/LINUX.OLD` (FAT has no links; `boot: old` starts it). Files the same as the card's (the kernel against `/boot/LINUX`) are compared first and left alone (`same_body`), so only changed files are written. Version in `/etc/sxsys.ver`. Plain files only, so new BusyBox links need a written card. |
+| `src/sudo/` | `sudo` (our own; BusyBox has none): the group `wheel` may run anything as root with its own password, good for 5 minutes per terminal session (`/run/sudo`); clean environment; logs to syslog. `-s`, `-i`, `-k`, `-n`. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
 | `tools/mkfonts.py` | Writes `src/sxwin/fonts.h` from Microwindows' compiled fonts (`tools/mkfonts.py MICROWINDOWS_SRC > src/sxwin/fonts.h`). The output is kept in git. |
 | `tools/mkimage.sh` | Makes the 256 MB card image from the staged root and the kernel. Writes `/etc/sx-version` (git describe) and `/etc/sxsys.ver` (the System Update version: commit time, UTC, `yymmdd.HHMM`). |
@@ -134,16 +135,18 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   `off`), `syslogd` (to
   `/tmp/messages`, so the card isn't written), `telnetd -l /bin/login`,
   FTP through `tcpsvd`, `dropbear -R -B`.
-- Root logs in on tty1 with no password (Josh's choice, as on SX-ELKS);
-  tty2 is a spare shell (Ctrl+Alt+F2, from the desktop too: sxwin
-  switches consoles itself, see "The display server").
-- The desktop: `rcS` writes `/tmp/.autodesk` unless the kernel line has
-  `desktop=off` (`boot: text`); the first login shell on tty1 removes it
-  and runs `desktop` (`sxwin -p sxdesk`). Leaving the desktop ends that
-  shell, init starts a new one, and it gives a `#` prompt. The profile
-  needs BusyBox's `tty` applet for this.
-- Shut Down in the desktop runs `poweroff` / `reboot`; init's TERM ends
-  sxwin, which puts the text console back before `rcK` prints.
+- tty1 runs `sxstart`: `rcS` writes `/tmp/.autodesk` unless the kernel
+  line has `desktop=off` (`boot: text`); `sxstart` removes it and runs
+  `sxwin -p sxlogin` (the sign-in window, as root), then, when the
+  display server is stopped and every time after, `getty` (a text
+  login). tty2 and tty3 are `getty` logins too (Ctrl+Alt+F2 from the
+  desktop: sxwin switches consoles itself, see "The display server").
+- Shut Down in the desktop: root's desktop runs `poweroff` / `reboot`; a
+  user's can't, and ends with status 10 or 11 instead, and `sxlogin`
+  (root) runs them. init's TERM ends sxwin, which puts the text console
+  back before `rcK` prints. (In QEMU the screen after "System halted"
+  reads all black in a screendump, before and after accounts.)
+
 - The clock is UTC. `/etc/TZ` (a POSIX TZ string, read by `profile`) sets
   the local time for the shell and the desktop. Settings writes it (e.g.
   `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
@@ -181,6 +184,48 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
   `console=` wins). The BIOS prints nothing to the serial port.
+
+## User accounts
+
+Josh chose (2026-12-19) a sign-in window at every start, with root's
+password and the first user made on the first start.
+
+- `sxlogin` (src/sxdesk) runs as root under sxwin. With root's shadow
+  password empty, or no account with uid 1000-59999, it shows Set Up:
+  root's password (only when empty), full name, user name, password. It
+  writes `/etc/passwd`, `/etc/shadow` (0600) and `/etc/group` itself
+  (written beside, then renamed): uid 1000 up, primary group `users`
+  (100), member of `wheel` (10), home `/home/NAME`, which is a link to
+  `/data/home/NAME` when `/data` is mounted. It copies root's per-user
+  settings (`/etc/sxdesk.icons`, `sxfiles.panes`, `sxedit.wrap`) into the
+  home, so an updated card keeps its desktop. `/etc/sxlogin.last` holds
+  the last user name.
+- Passwords are `$5$rounds=1000$` (SHA-256 crypt). musl's default 5000
+  rounds are about 55 million instructions (~9 s on the 386SX, callgrind
+  on the i386 build); 1000 rounds about 21 million (~3 s: musl also
+  hashes a test key on each call). BusyBox `passwd` uses sha256 with
+  5000 (`CONFIG_FEATURE_DEFAULT_PASSWD_ALGO`); both are read by
+  `crypt()`.
+- The session: `sxlogin` forks, `initgroups`/`setgid`/`setuid`, a clean
+  environment (HOME, USER, SHELL, PATH, TZ from `/etc/TZ`, the socket),
+  and runs `sxdesk`, then waits; the window comes back when it ends.
+  Before that it calls `ioperm` for the FM chip: the I/O permission
+  bitmap is kept across fork, exec and setuid, so the user's desktop and
+  Music Player can play sounds. Only root may ask, so `SXOPL_PORTS=1`
+  tells `sxopl.h` the ports are open.
+- What a user's desktop needs root for goes through setuid programs,
+  mode 4750 root:wheel, set by `rcS` at every start (a System Update or
+  a restore writes them as plain files, and `strip` drops the bits):
+  `sxset`, `sxstore`, `sxpkg`, `sxbackup`, `sxformat` and `sxmount` (the
+  USB stick's mount and eject for `sxusb.h`, which mounts FAT with the
+  caller's uid and gid, and prints `OK`, `RO` or the reason: not the exit
+  status, which a program's SIGCHLD handler may take). `sudo` is 4755.
+  Setuid programs see the user's `getuid()`: code that asks "am I root"
+  must ask `geteuid()`.
+- `/data` is mounted `uid=1000,gid=100,umask=022` (FAT has no owners):
+  the first user owns it, root writes anyway. `/trash` is 1777.
+- Backup (as root) keeps each file's owner in the tar and the `/home`
+  links, and puts both back.
 
 ## The display server (sxwin)
 
@@ -278,18 +323,16 @@ SX-ELKS programs port with small changes; the server underneath is new.
   one picture with several clip rectangles goes through a temporary
   picture that starts at the source's bit of a byte, so it stays a
   memmove (bit by bit it was most of an editor scroll).
-- Painting (`blit` in `screen.c`): on the laptop a VGA bus cycle takes
-  about 1.4 us (sxdemo's numbers), so writing a byte plane by plane
-  (two 16-bit cycles for 4 bytes of each plane) makes a whole screen
-  about 100 ms. Where 32 or more pixels of a row are one colour, the
-  VGA's set/reset writes all four planes at once, one write a byte
-  (`blit_mid`): about a third of the bus cycles for a typical desktop,
-  under half for a screen of text. Finding the runs costs about 20-35
-  ms of CPU a whole screen at 386SX speed (QEMU `-icount shift=7`), so
-  check any change there with `sxwtest bench`, which prints both ways.
-  `SXWIN_SOLID=0` turns it off. By the same numbers a VGA latch copy
-  (`move_top`) costs about 2.8 us a byte (a read and a write), probably
-  more than painting from the picture now; not measured on the laptop.
+- Painting (`blit` in `screen.c`): plane by plane, a whole screen is
+  about 120 ms on the laptop (`sxwtest bench`, 2026-12-19). `blit_mid`
+  can instead write runs of 32 or more pixels of one colour with the
+  VGA's set/reset, one write a byte for all four planes, but it is off
+  unless `SXWIN_SOLID=1`: on the laptop it was slower (whole screen 138
+  ms, a screen of text 173 against 119), because finding the runs costs
+  more CPU (20-35 ms a screen at 386SX speed) than the saved VGA writes
+  give back. So the VGA bus is faster than sxdemo's numbers suggested,
+  and CPU time is what to cut. `sxwtest bench` prints both ways; check
+  any change there with it on the laptop, not in QEMU.
 - A second `sxwin` refuses to start while one answers on the socket; a
   socket left by a killed server is replaced.
 - `SXWIN_HEADLESS=1` keeps the screen in memory (no VGA, no input) so the
@@ -362,7 +405,8 @@ Nothing is done until it has been seen working.
    (see SX-ELKS's AGENTS.md). `tests/qemu-run.py` boots `out/sx-linux.img`
    and runs steps (`keys:`, `mouse:`, `btn:`, `shot:`, `raw:`/`print:`
    HMP commands).
-   - Desktop: type `sxwin -p sxwtest` at the prompt. QEMU's mouse
+   - Desktop: log in as root at a text prompt (`boot: text`, or
+     Ctrl+Alt+F2) and type `sxwin -p sxwtest`. QEMU's mouse
      accelerates; take a `shot:` to see where the pointer is before a
      `btn:1`. `sxwtest bench` gives the drag, full-screen, text-screen
      and menu timings to compare with the laptop, twice: sxwin's way and
@@ -372,7 +416,8 @@ Nothing is done until it has been seen working.
      before 2026-12-19 left the paint out after the pacing came in.
      In QEMU VGA writes cost nothing, so there it shows only the CPU
      side.
-   - The image boots to the desktop. Ctrl+Esc opens the Start menu,
+   - The image boots to Set Up (a new card) or Sign In, then the
+     desktop. Ctrl+Esc opens the Start menu,
      arrows and Enter work in it; Start > Run... starts `sxwtest`.
      `boot: text` (type it at the `boot:` prompt) gives a plain prompt.
    - Most server logic can be tried faster on the host:
@@ -482,8 +527,10 @@ Confirmed on the laptop on 2026-12-15 (test card, `savelog`) and
   laptop). Wait for CI before calling a PR ready.
 - Design decisions Josh has made (don't reverse without asking): Linux
   3.7 from gray386linux instead of ELKS; boot from the card with SYSLINUX,
-  not DOS; our own display server with Nano-X style calls, not Nano-X; root has no password; SX-ELKS is archived once SX-Linux covers
-  daily use.
+  not DOS; our own display server with Nano-X style calls, not Nano-X; a
+  sign-in window at every start, with root's password and a sudo user
+  made on the first start (this replaced "root has no password",
+  2026-12-19); SX-ELKS is archived once SX-Linux covers daily use.
 - Don't put private details (home network addresses, router setup,
   accounts) in the repo.
 
@@ -492,6 +539,14 @@ Confirmed on the laptop on 2026-12-15 (test card, `savelog`) and
 - `nix` may be installed (`/nix/var/nix/profiles/default/bin`); the
   binary cache works, GitHub archive downloads don't.
 - `apt-get install qemu-system-x86` for QEMU. ssh isn't installed; talk to
-  the guest over the forwarded telnet port with a few lines of Python.
+  the guest over the forwarded telnet port with a few lines of Python,
+  which now has to answer `login:` and `Password:`. A new test image
+  stops at Set Up: type the fields with HMP `sendkey` (`tab` between
+  them, `ret` at the end).
+- The sign-in window on a PC: build `src/sxdesk` with
+  `CFLAGS='-O2 -DHOSTTEST -DSYSROOT=\"/tmp/sxl\" -DBINDIR=\"DIR/\"' CRYPT=-lcrypt`,
+  put copies of `rootfs/etc/{passwd,shadow,group}` in `/tmp/sxl/etc`,
+  and run `sxwin -p sxlogin` headless; the "desktop" it starts is
+  `sxmsg`.
 - A cloud session can't create GitHub repos or launch 86Box.
 - Leave this file better than you found it.

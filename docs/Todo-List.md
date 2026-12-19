@@ -8,6 +8,7 @@
 
 ## Performance:
 - [ ] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
+    - 2026-12-19: Josh's `sxwtest bench` on the laptop showed the one-write method slower (whole screen 138 ms against 120, a screen of text 173 against 119): finding the plain areas costs the 386 more than the screen writes it saves. It is off from PR 37; the Text Editor's scrolling change stays. Next speed work cuts the processor's own work.
     - In progress 2026-12-19 (PR 35): plain-coloured areas (window backgrounds, the desktop, the empty part of each line) now go to the screen in one write instead of four, which should cut the time a whole-screen paint takes from about 100 ms to about half (estimated from earlier laptop timings; same pixels in QEMU). The Text Editor scrolls by moving the lines that stay and drawing only the new ones. `sxwtest bench` in the Terminal now prints the timings both ways; to be confirmed on the laptop.
 
 ## Features:
@@ -36,8 +37,9 @@ zoom level.
     - Done 2026-12-19 (PR 34): dragging a maximized window's title bar gives it its own size back under the pointer and goes on moving it. Double-clicking the title bar maximizes or restores (this already worked). Checked in the PC preview.
 - [ ] More user customizable theming for things like the Window colors, fonts, etc...
 - [ ] Print preview the user can turn on to see what the printed document should look like based on their chosen settings.
-- [ ] Proper user accounts. At a fresh card flash have the user create root password then create a user account with sudo privledges.
+- [x] Proper user accounts. At a fresh card flash have the user create root password then create a user account with sudo privledges.
      - Create a home section in the /data partition and symlink users home folder there so the small root partition does not get filled up with user files.
+    - Done 2026-12-19 (PR 37): on the first start a Set Up window asks for root's password and your name, user name and password; then every start shows a Sign In window, and Start > Shut Down can sign out. Your home folder is /data/home/NAME with /home/NAME pointing to it. `sudo` works with your own password; Settings, the Store, Backup, Format USB Stick and the USB stick work from your account. Your desktop icons and Files settings are your own. ssh, telnet and FTP now ask for a password. Checked in QEMU (set up, sign in, wrong password, sign out, sudo, Settings, a USB stick written as the user, shut down, clean e2fsck); the laptop check is still to do.
 
 ## New Software:
 -- Built Into the OS --

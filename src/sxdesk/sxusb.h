@@ -18,6 +18,9 @@
  * ext3). An ext4 made by a newer Linux can have features this kernel
  * only knows how to read: then it is mounted read-only and usb_readonly
  * is set. Format USB Stick (sxformat) makes FAT32 or ext2 sticks.
+ * Only root may mount: a user's programs run the setuid helper sxmount
+ * (sxmount.c, for the group wheel), which mounts a FAT stick as the user's
+ * own, so the user can write to it.
  */
 #ifndef SXUSB_H
 #define SXUSB_H
@@ -52,6 +55,8 @@ static int umount(const char *m) { (void)m; return 0; }
 #endif
 #ifdef SXLINUX
 #include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
 #endif
 
 #define USB_DIR		"/usb"
@@ -102,12 +107,66 @@ static void usb_nodes(void)
 }
 
 #ifdef SXLINUX
+#ifndef SXUSB_DIRECT
+#include <sys/wait.h>
+/*
+ * sxmount does it for a user: it prints OK, RO (mounted read-only) or why
+ * not. Its exit status isn't used, since a program's SIGCHLD handler may
+ * collect it first.
+ */
+static const char *usb_helper(const char *arg)
+{
+	static char msg[200];
+	int fd[2], n = 0, r, pid;
+
+	if (pipe(fd) < 0)
+		return "The USB stick can't be used now.";
+	pid = fork();
+	if (pid == 0) {
+		close(fd[0]);
+		dup2(fd[1], 1);
+		execl("/usr/bin/sxmount", "sxmount", arg, (char *)NULL);
+		_exit(127);
+	}
+	close(fd[1]);
+	while (pid > 0 && n < (int)sizeof(msg) - 1 &&
+	       (r = read(fd[0], msg + n, sizeof(msg) - 1 - n)) != 0) {
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			break;
+		n += r;
+	}
+	close(fd[0]);
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+	msg[n] = '\0';
+	msg[strcspn(msg, "\n")] = '\0';
+	if (!strcmp(msg, "OK"))
+		return NULL;
+	if (!strcmp(msg, "RO")) {
+		usb_readonly = 1;
+		return NULL;
+	}
+	return msg[0] ? msg : "Only an administrator (the group wheel) can use the USB stick.";
+}
+#endif
+
 static const char *usb_mount(void)
 {
+	char opts[40];
 	int i, fd;
 
 	if (usb_mounted())
 		return NULL;
+#ifndef SXUSB_DIRECT
+	if (geteuid() != 0)
+		return usb_helper(NULL);
+#endif
+	/* a FAT stick belongs to the user who asked for it (sxmount) */
+	opts[0] = '\0';
+	if (getuid() != 0)
+		snprintf(opts, sizeof(opts), "uid=%d,gid=%d", (int)getuid(), (int)getgid());
 	mkdir(USB_DIR, 0755);
 	fd = open("/dev/usba", O_RDONLY);	/* starts the stick */
 	if (fd < 0) {
@@ -121,7 +180,7 @@ static const char *usb_mount(void)
 	}
 	usb_readonly = 0;
 	for (i = 0; usb_dev[i]; i++)
-		if (mount(usb_dev[i], USB_DIR, "vfat", 0, NULL) == 0 ||
+		if (mount(usb_dev[i], USB_DIR, "vfat", 0, opts[0] ? opts : NULL) == 0 ||
 		    mount(usb_dev[i], USB_DIR, "ext4", 0, NULL) == 0 ||
 		    (mount(usb_dev[i], USB_DIR, "ext4", MS_RDONLY, NULL) == 0 &&
 		     (usb_readonly = 1))) {
@@ -163,6 +222,10 @@ static const char *usb_eject(void)
 	sync();
 	if (!usb_mounted())
 		return NULL;
+#if defined(SXLINUX) && !defined(SXUSB_DIRECT)
+	if (geteuid() != 0)
+		return usb_helper("-u");
+#endif
 	if (umount(USB_DIR) < 0)
 		return errno == EBUSY ?
 			"A program is still using the USB stick. Close it, then eject again." :

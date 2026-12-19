@@ -525,8 +525,13 @@ void scr_outline(int x, int y, int w, int h)
  * writes that colour to all four planes with one write per byte. Those
  * runs are written that way, row by row, then
  * the mixed bytes in between plane by plane, so the registers change a
- * few times per paint rather than at every run. SXWIN_SOLID=0 turns it
- * off, to compare.
+ * few times per paint rather than at every run.
+ *
+ * It is OFF unless SXWIN_SOLID=1: on the laptop (sxwtest bench, Josh,
+ * 2026-12-19) it was slower, a whole screen 138 ms against 120 plane by
+ * plane and a screen of text 173 against 119. Finding the runs costs
+ * more CPU there than the saved bus cycles give back; the VGA writes are
+ * cheaper than the 1.4 us a cycle sxdemo's numbers suggested.
  */
 static int solid_on = -1;
 static struct mrun {
@@ -659,7 +664,7 @@ static void blit(struct pic *p, int x0, int y0, int x1, int y1)
 		}
 	}
 	if (solid_on < 0)
-		solid_on = !getenv("SXWIN_SOLID") || *getenv("SXWIN_SOLID") != '0';
+		solid_on = getenv("SXWIN_SOLID") && *getenv("SXWIN_SOLID") == '1';
 	if (solid_on && mid1 > mid0) {
 		blit_mid(p, y0, y1, mid0, mid1);
 		mid1 = mid0;	/* done: only the partial bytes are left */

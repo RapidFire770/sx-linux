@@ -258,7 +258,7 @@ static int bench(void)
 	}
 	SxSolid(-1);		/* back to the server's own setting */
 	printf("sxwin benchmark (640x480, 16 colours, through the server)\n");
-	printf("                     sxwin  plane by plane\n");
+	printf("                 set/reset  plane by plane\n");
 	printf("  Drag (clear):   %6.1f  %6.1f  ms a step\n", r[0][0], r[1][0]);
 	printf("    fastest       %6.1f  %6.1f\n", r[0][1], r[1][1]);
 	printf("    slowest       %6.1f  %6.1f\n", r[0][2], r[1][2]);
