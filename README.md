@@ -86,9 +86,20 @@ moved over to SX-Linux's own display server, `sxwin`:
   selecting with the mouse or with Shift and the arrows, Home and End,
   the scroll bars and the wheel, and long lines that wrap onto the next
   rows (Edit > Word Wrap, remembered for next time) or
-  that scroll sideways. Files of up to 16,000 lines. It shares its
-  clipboard with the Terminal. File > Print... saves the file and opens
-  the Print window.
+  that scroll sideways. Files of up to 16,000 lines of up to 1,000
+  characters. It shares its clipboard with the Terminal. File >
+  Print... saves the file and opens the Print window.
+  - Config files: Open lists hidden files (such as `.profile`) too.
+    Tabs show as spaces to the next 8th column, and Save puts them back
+    as tabs on the lines that had them, so Makefiles and `/etc/fstab`
+    keep theirs; Tab in such a file makes a tab too. Files with Windows
+    line ends (CR LF) are saved with them. If a line was longer than
+    1,000 characters, the editor says so and won't save over the file:
+    use Save As.
+  - Edit > Markdown Preview shows a Markdown file laid out: headings,
+    **bold**, *italic*, `code`, links, lists, quotes, code blocks, rules
+    and table rows. The wheel, the scroll bar, the arrows and PgUp/PgDn
+    scroll it; Esc (or the menu item again) goes back to editing.
 - Settings (Start > Settings, or right-click the desktop > Properties):
   the wallpaper and desktop colour, desktop sounds, the colour scheme of
   title bars, the Terminal's colours, the mouse, and the date, time and

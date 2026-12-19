@@ -92,8 +92,14 @@
 #define MAX_LINES       512
 #define CACHE_LINES     8
 #endif
+#if SXLINUX
+/* config files: long lines, and tabs at every 8th column as everywhere */
+#define MAX_LINE_LEN    1000
+#define TAB_WIDTH       8
+#else
 #define MAX_LINE_LEN    240
 #define TAB_WIDTH       5
+#endif
 
 #define TITLE           "Text Editor"
 #define COLS            80
@@ -193,6 +199,9 @@ typedef struct {
     unsigned short len;
     unsigned short gen;
     unsigned char valid;
+#if SXLINUX
+    unsigned char tabs;     /* the line had tabs: Save puts them back */
+#endif
 } LineRef;
 
 typedef struct {
@@ -254,6 +263,23 @@ static unsigned char sel_on;
 static unsigned short sel_line, sel_col;
 static unsigned char dragging;
 static unsigned char doc_dirty;
+#if SXLINUX
+/*
+ * SX-Linux, for config files: the editor works in spaces, so a file's
+ * tabs become spaces at the next 8th column when it opens, and each
+ * line that had one is marked; Save turns the spaces that end at a tab
+ * stop on those lines back into tabs (Makefiles and fstab keep theirs).
+ * Tab typed in a file that has tabs marks its line too. A file whose
+ * lines end in CR LF is saved that way. A line longer than MAX_LINE_LEN
+ * is cut when it opens, so Save then refuses to write over the file.
+ */
+static unsigned char doc_tabs, doc_crlf, doc_cut;
+/* Edit > Markdown Preview (mdview.c) */
+static int md_on, md_first;
+static void md_draw(void);
+static void md_set(int on);
+static void md_layout(void);
+#endif
 
 /* ---------- small utilities ---------- */
 
@@ -283,6 +309,9 @@ static void line_set_empty(unsigned short n)
     line_table[n].len = 0;
     line_table[n].gen = 0;
     line_table[n].valid = 1;
+#if SXLINUX
+    line_table[n].tabs = 0;
+#endif
 }
 
 static void paint_set(int mode, unsigned short line, unsigned short col)
@@ -568,6 +597,9 @@ static void load_file(const char *name)
 
     /* SX-ELKS: forget the previous document (File > Open) */
     sel_on = 0;
+#if SXLINUX
+    md_on = 0;
+#endif
     edit_dirty = 0;
     cache_invalidate_all();
     cx = 0;
@@ -580,15 +612,26 @@ static void load_file(const char *name)
     }
 
     line_count = 0;
+#if SXLINUX
+    doc_tabs = doc_crlf = doc_cut = 0;
+#endif
 
     while (line_count < MAX_LINES && fgets(inbuf, sizeof(inbuf), f) != NULL) {
+#if SXLINUX
+        int had_tab = 0;
+#endif
         p = inbuf;
         len = 0;
 
         while (*p != '\0' && *p != '\n' && *p != '\r' && len < MAX_LINE_LEN) {
             if (*p == '\t') {
                 unsigned short k;
+#if SXLINUX
+                had_tab = 1;    /* to the next tab stop */
+                for (k = len % TAB_WIDTH; k < TAB_WIDTH && len < MAX_LINE_LEN; k++) {
+#else
                 for (k = 0; k < TAB_WIDTH && len < MAX_LINE_LEN; k++) {
+#endif
                     scratch[len++] = ' ';
                 }
             } else {
@@ -596,10 +639,28 @@ static void load_file(const char *name)
             }
             p++;
         }
+#if SXLINUX
+        if (*p == '\r') {
+            doc_crlf = 1;
+        } else if (*p != '\n' && *p != '\0') {
+            doc_cut = 1;        /* too long: */
+        }
+        if (!strchr(p, '\n') && !feof(f)) {
+            int ch;             /* skip the rest of it, it isn't a new line */
+
+            doc_cut = 1;
+            while ((ch = fgetc(f)) != EOF && ch != '\n')
+                ;
+        }
+#endif
 
         scratch[len] = '\0';
         line_set_empty(line_count);
         line_write_new(line_count, scratch, len);
+#if SXLINUX
+        line_table[line_count].tabs = had_tab;
+        doc_tabs |= had_tab;
+#endif
         line_count++;
     }
 
@@ -616,6 +677,36 @@ static void load_file(const char *name)
     }
 }
 
+#if SXLINUX
+/* write s with the spaces that end at a tab stop (two or more) as tabs */
+static void put_tabbed(const char *s, FILE *f)
+{
+    int col = 0, sp = 0;
+
+    for (; *s; s++, col++) {
+        if (*s == ' ') {
+            sp++;
+            if ((col + 1) % TAB_WIDTH == 0) {
+                if (sp > 1) {
+                    fputc('\t', f);
+                } else {
+                    fputc(' ', f);
+                }
+                sp = 0;
+            }
+            continue;
+        }
+        for (; sp; sp--) {
+            fputc(' ', f);
+        }
+        fputc(*s, f);
+    }
+    for (; sp; sp--) {
+        fputc(' ', f);
+    }
+}
+#endif
+
 static int save_file(void)
 {
     FILE *f;
@@ -625,6 +716,11 @@ static int save_file(void)
     if (current_file[0] == '\0') {
         return -1;
     }
+#if SXLINUX
+    if (doc_cut) {
+        return -2;      /* the caller says why */
+    }
+#endif
 
     if (flush_edit_line() < 0) {
         return -1;
@@ -645,12 +741,47 @@ static int save_file(void)
             s = scratch;
         }
 
+#if SXLINUX
+        if (line_table[i].tabs) {
+            put_tabbed(s, f);
+        } else {
+            fputs(s, f);
+        }
+        if (doc_crlf) {
+            fputc('\r', f);
+        }
+#else
         fputs(s, f);
+#endif
         fputc('\n', f);
     }
 
+#if SXLINUX
+    /* a full disk must not pass for a saved file */
+    if (ferror(f) | fclose(f)) {
+        return -1;
+    }
+#else
     fclose(f);
+#endif
     return 0;
+}
+
+static void message_box(const char *msg);
+static int save_rc;
+
+/* why a Save didn't work */
+static void save_failed(void)
+{
+#if SXLINUX
+    if (save_rc == -2) {
+        message_box("Lines over 1000 characters were cut when\n"
+                    "this file opened, so it isn't saved over.\n"
+                    "Use Save As to save it under another name.");
+        return;
+    }
+#endif
+    message_box("Could not save the file.");
 }
 
 /* ---------- editing operations ---------- */
@@ -684,7 +815,15 @@ static void insert_tab(void)
 {
     unsigned short i;
 
+#if SXLINUX
+    ensure_edit_current();
+    if (doc_tabs) {
+        line_table[cy].tabs = 1;
+    }
+    for (i = cx % TAB_WIDTH; i < TAB_WIDTH; i++) {
+#else
     for (i = 0; i < TAB_WIDTH; i++) {
+#endif
         insert_char(' ');
     }
 }
@@ -730,6 +869,9 @@ static void backspace_key(void)
 
     line_write_new((unsigned short)(cy - 1), scratch,
                    (unsigned short)(prev_len + cur_len));
+#if SXLINUX
+    line_table[cy - 1].tabs |= line_table[cy].tabs;
+#endif
 
     for (i = cy; i + 1 < line_count; i++) {
         line_table[i] = line_table[i + 1];
@@ -776,6 +918,9 @@ static void delete_key(void)
     edit_len += next_len;
     editbuf[edit_len] = '\0';
     edit_dirty = 1;
+#if SXLINUX
+    line_table[cy].tabs |= line_table[cy + 1].tabs;
+#endif
 
     for (i = cy + 1; i + 1 < line_count; i++) {
         line_table[i] = line_table[i + 1];
@@ -818,6 +963,9 @@ static void enter_key(void)
 
     line_set_empty((unsigned short)(cy + 1));
     line_write_new((unsigned short)(cy + 1), scratch, tail_len);
+#if SXLINUX
+    line_table[cy + 1].tabs = line_table[cy].tabs;
+#endif
     line_count++;
 
     cy++;
@@ -1411,6 +1559,11 @@ static void draw_status(void)
     if (doc_dirty) {
         strncat(status, "  (modified)", sizeof(status) - strlen(status) - 1);
     }
+#if SXLINUX
+    if (md_on) {
+        strncat(status, "  - Preview, Esc to edit", sizeof(status) - strlen(status) - 1);
+    }
+#endif
 
     GrSetGCBackground(gc, GR_RGB(192, 192, 192));
     GrText(win, gc, LEFT_MARGIN, WIN_H - 3, status, strlen(status), GR_TFASCII);
@@ -1426,6 +1579,15 @@ static void redraw(void)
     int cursor_y;
     int first_line;
 
+#if SXLINUX
+    if (md_on) {
+        md_draw();
+        draw_status();
+        sb_draw(0);
+        GrFlush();
+        return;
+    }
+#endif
     GrClearWindow(win, GR_FALSE);
 
     visible_rows = visible_rows_count();
@@ -1766,7 +1928,11 @@ static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
 
 static void file_command(int cmd);
 enum { M_NEW, M_OPEN, M_SAVE, M_SAVEAS, M_SEP, M_PRINT, M_SEP2, M_EXIT, M_COUNT };
+#if SXLINUX
+enum { E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_SEP2, E_WRAP, E_PREVIEW, E_COUNT };
+#else
 enum { E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_SEP2, E_WRAP, E_COUNT };
+#endif
 static void edit_command(int cmd);
 
 /* ---------- SX-ELKS: selection, clipboard ---------- */
@@ -1928,6 +2094,18 @@ static void edit_command(int cmd)
     unsigned short l1, c1, l2, c2;
     int have = sel_range(&l1, &c1, &l2, &c2);
 
+#if SXLINUX
+    /* the preview on or off; anything else goes back to editing first */
+    if (cmd == E_PREVIEW) {
+        md_on = !md_on;
+        if (md_on) {
+            md_first = 0;
+            md_layout();
+        }
+        return;         /* the caller redraws */
+    }
+    md_on = 0;
+#endif
     switch (cmd) {
     case E_CUT:
         if (have && copy_selection() == 0) {
@@ -2242,10 +2420,16 @@ static const char *const file_accel[M_COUNT] = {
 };
 /* Edit menu, also the right-click menu */
 static const char *const edit_label[E_COUNT] = {
-    "Cut", "Copy", "Paste", NULL, "Select All", NULL, "Word Wrap"
+    "Cut", "Copy", "Paste", NULL, "Select All", NULL, "Word Wrap",
+#if SXLINUX
+    "Markdown Preview"
+#endif
 };
 static const char *const edit_accel[E_COUNT] = {
-    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, NULL, NULL, NULL
+    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, NULL, NULL, NULL,
+#if SXLINUX
+    NULL
+#endif
 };
 enum { MN_FILE, MN_EDIT, MN_POPUP };
 static int fm_which;            /* the open menu */
@@ -2263,7 +2447,8 @@ enum { AFTER_NONE, AFTER_NEW, AFTER_OPEN, AFTER_EXIT };
 static int dlg_kind = D_NONE;
 static int after_ask;           /* what Yes/No in "Save changes?" go on to */
 static int quit_now;
-static char msg_text[80];
+static char msg_text[160];
+static int msg_h = 80;          /* taller for each line after the first */
 
 #define FD_W        300
 #define FD_H        244
@@ -2411,7 +2596,11 @@ static void fm_draw_item(int i)
     if (fm_accel[i])
         ui_text(fmenu, i == fm_sel ? C_WHITE : C_BLACK, 88,
                 y + (FM_ITEM_H - ufont_h) / 2, fm_accel[i]);
+#if SXLINUX
+    if (fm_which != MN_FILE && ((i == E_WRAP && wrap_on) || (i == E_PREVIEW && md_on))) {
+#else
     if (fm_which != MN_FILE && i == E_WRAP && wrap_on) {
+#endif
         int k, cy0 = y + FM_ITEM_H / 2;     /* a check mark */
 
         GrSetGCForeground(ugc, i == fm_sel ? C_WHITE : C_BLACK);
@@ -2568,7 +2757,10 @@ static void message_box(const char *text)
 {
     strncpy(msg_text, text, sizeof(msg_text) - 1);
     msg_text[sizeof(msg_text) - 1] = '\0';
-    dlg_open(D_MSG, 260, 80, "Text Editor");
+    msg_h = 80;
+    for (text = msg_text; (text = strchr(text, '\n')) != NULL; text++)
+        msg_h += ufont_h + 2;
+    dlg_open(D_MSG, 260, msg_h, "Text Editor");
 }
 
 /* "Save changes?" box size and buttons */
@@ -2622,7 +2814,12 @@ static void fd_scan(void)
         fd_n = 1;
     }
     while ((e = readdir(d)) != NULL && fd_n < FD_MAXF) {
+#if SXLINUX
+        /* config files such as .profile are listed too */
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+#else
         if (e->d_name[0] == '.')
+#endif
             continue;
         strncpy(fd_names[fd_n], e->d_name, FD_NAMELEN - 1);
         fd_names[fd_n][FD_NAMELEN - 1] = '\0';
@@ -2799,9 +2996,14 @@ static void fd_ok(void)
         strncpy(current_file, path, sizeof(current_file) - 1);
         current_file[sizeof(current_file) - 1] = '\0';
         dlg_close();
-        if (save_file() < 0) {
+#if SXLINUX
+        if (strcmp(current_file, old)) {
+            doc_cut = 0;        /* another file: the cut lines are lost knowingly */
+        }
+#endif
+        if ((save_rc = save_file()) < 0) {
             strcpy(current_file, old);
-            message_box("Could not save the file.");
+            save_failed();
             return;
         }
         doc_dirty = 0;
@@ -2906,9 +3108,23 @@ static void ask_draw(void)
 
 static void msg_draw(void)
 {
-    draw_dlg_frame(260, 80, "Text Editor");
-    ui_text(dlg, C_BLACK, 12, 30, msg_text);
-    ui_button(dlg, (260 - BTN_W) / 2, 80 - BTN_H - 8, "OK", 1);
+    char line[sizeof(msg_text)], *p = msg_text, *e;
+    int y = 30;
+
+    draw_dlg_frame(260, msg_h, "Text Editor");
+    for (;;) {          /* one line of text for each \n */
+        e = strchr(p, '\n');
+        if (!e)
+            e = p + strlen(p);
+        memcpy(line, p, e - p);
+        line[e - p] = '\0';
+        ui_text(dlg, C_BLACK, 12, y, line);
+        if (!*e)
+            break;
+        p = e + 1;
+        y += ufont_h + 2;
+    }
+    ui_button(dlg, (260 - BTN_W) / 2, msg_h - BTN_H - 8, "OK", 1);
 }
 
 static void ask_choose(int i)
@@ -2923,9 +3139,9 @@ static void ask_choose(int i)
             fd_show(D_SAVEAS);      /* goes on in after_done() */
             return;
         }
-        if (save_file() < 0) {
+        if ((save_rc = save_file()) < 0) {
             after_ask = AFTER_NONE;
-            message_box("Could not save the file.");
+            save_failed();
             return;
         }
     }
@@ -2978,8 +3194,8 @@ static void file_command(int cmd)
             fd_show(D_SAVEAS);
             break;
         }
-        if (save_file() < 0)
-            message_box("Could not save the file.");
+        if ((save_rc = save_file()) < 0)
+            save_failed();
         else {
             doc_dirty = 0;
             draw_status();
@@ -2994,8 +3210,8 @@ static void file_command(int cmd)
             break;
         }
         if (doc_dirty) {
-            if (save_file() < 0) {
-                message_box("Could not save the file.");
+            if ((save_rc = save_file()) < 0) {
+                save_failed();
                 break;
             }
             doc_dirty = 0;
@@ -3042,7 +3258,7 @@ static void dlg_button(int x, int y, GR_TIMEOUT t)
             if (in_box(x, y, 12 + i * (BTN_W + 5), ASK_H - BTN_H - 10, BTN_W, BTN_H))
                 ask_choose(i);
     } else if (dlg_kind == D_MSG) {
-        if (in_box(x, y, (260 - BTN_W) / 2, 80 - BTN_H - 8, BTN_W, BTN_H)) {
+        if (in_box(x, y, (260 - BTN_W) / 2, msg_h - BTN_H - 8, BTN_W, BTN_H)) {
             dlg_close();
             after_ask = AFTER_NONE;
         }
@@ -3299,16 +3515,48 @@ static int sb_rep_count;
 #define SB_EVENTS   (GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN | \
                      GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_WHEEL)
 
+#if SXLINUX
+#include "mdview.c"
+#endif
+
+/* the scroll bar's numbers: the editor's lines or the preview's rows */
+static int sb_vis(void)
+{
+#if SXLINUX
+    if (md_on)
+        return md_vis();
+#endif
+    return visible_rows_count();
+}
+
+static int sb_first(void)
+{
+#if SXLINUX
+    if (md_on)
+        return md_first;
+#endif
+    return first_visible_line();
+}
+
+static int sb_total(void)
+{
+#if SXLINUX
+    if (md_on)
+        return md_nrows;
+#endif
+    return line_count;
+}
+
 static void sb_thumb(int *ty, int *th)
 {
-    int vis = visible_rows_count(), track = sb_h - 2 * SB_W;
-    int first = first_visible_line(), max = (int)line_count - vis;
+    int vis = sb_vis(), track = sb_h - 2 * SB_W;
+    int first = sb_first(), max = sb_total() - vis;
 
     *th = 0;
     *ty = SB_W;
     if (max <= 0 || track < 8)
         return;
-    *th = (long)track * vis / line_count;
+    *th = (long)track * vis / sb_total();
     if (*th < 8)
         *th = 8;
     if (first > max)
@@ -3360,6 +3608,12 @@ static void scroll_to(int first)
 {
     int max = (int)line_count - visible_rows_count();
 
+#if SXLINUX
+    if (md_on) {
+        md_scroll_to(first);
+        return;
+    }
+#endif
     if (first > max)
         first = max;
     if (first < 0)
@@ -3385,7 +3639,7 @@ static void scroll_to(int first)
 
 static void sb_button_down(int y)
 {
-    int ty, th, vis = visible_rows_count();
+    int ty, th, vis = sb_vis();
 
     sb_rep_count = 0;
     sb_thumb(&ty, &th);
@@ -3403,13 +3657,13 @@ static void sb_button_down(int y)
         return;
     } else
         return;
-    scroll_to(first_visible_line() + sb_rep);
+    scroll_to(sb_first() + sb_rep);
 }
 
 static void sb_motion(int y)
 {
     int ty, th, track = sb_h - 2 * SB_W;
-    int max = (int)line_count - visible_rows_count();
+    int max = sb_total() - sb_vis();
 
     sb_thumb(&ty, &th);
     if (max <= 0 || track - th <= 0)
@@ -3681,7 +3935,7 @@ int main(int argc, char **argv)
                 if (sb_horiz)
                     hscroll_to(scroll_x + sb_rep);
                 else
-                    scroll_to(first_visible_line() + sb_rep);
+                    scroll_to(sb_first() + sb_rep);
             }
             break;
 
@@ -3705,7 +3959,7 @@ int main(int argc, char **argv)
                 (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
                 /* the wheel: three lines at a time */
                 if (dlg_kind == D_NONE && !fmenu)
-                    scroll_to(first_visible_line() +
+                    scroll_to(sb_first() +
                         ((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3));
                 break;
             }
@@ -3728,6 +3982,12 @@ int main(int argc, char **argv)
             } else if (ev.button.wid == win) {
                 if (fmenu)
                     fm_close();
+#if SXLINUX
+                else if (md_on) {       /* only the menu, to leave it */
+                    if (ev.button.changebuttons & GR_BUTTON_R)
+                        fm_open_at(MN_POPUP, ev.button.x, ev.button.y + MBAR_H);
+                }
+#endif
                 else
                     text_button_down(&ev.button);
             } else if (ev.button.wid == sbar) {
@@ -3779,6 +4039,12 @@ int main(int argc, char **argv)
                 fm_step(1);
                 break;
             }
+#if SXLINUX
+            if (md_on) {
+                md_key(ev.keystroke.ch);
+                break;
+            }
+#endif
             old_cx = cx;
             old_cy = cy;
             old_scroll_y = scroll_y;
@@ -3803,6 +4069,10 @@ int main(int argc, char **argv)
                 GrResizeWindow(win, WIN_W, WIN_H);
                 sb_place();
                 keep_cursor_visible();
+#if SXLINUX
+                if (md_on)
+                    md_layout();        /* rows as wide as the window now */
+#endif
                 GrClearWindow(win, GR_TRUE);
                 draw_mbar();
             }
