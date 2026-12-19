@@ -11,13 +11,19 @@ AR ?= ar
 LDSTATIC ?= -static
 
 WARN = -Wall -Wno-unused-function
+# memcpy and memset as calls to musl's, which move 4 bytes an
+# instruction (rep movsl / stosl). Under -Os gcc puts rep movsb inline
+# instead: a byte at a time, which made painting (a memcpy to video
+# memory per row and plane) take 0.78 us a byte on the laptop's bus
+# against 0.30 for musl's memcpy.
+STROPS = -mstringop-strategy=libcall
 SRV = server.o win.o wm.o pic.o screen.o input.o
 HDRS = sxwin.h nano-X.h proto.h common.h fonts.h
 
 all: sxwin libnano-X.a sxwtest
 
 %.o: %.c $(HDRS)
-	$(CC) $(CFLAGS) $(WARN) -c -o $@ $<
+	$(CC) $(CFLAGS) $(STROPS) $(WARN) -c -o $@ $<
 
 sxwin: $(SRV)
 	$(CC) $(LDSTATIC) $(CFLAGS) -o $@ $(SRV)
