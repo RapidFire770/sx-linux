@@ -622,6 +622,26 @@ static void init_lut(void)
 		lut[(int)art_keys[i]] = i;
 }
 
+#ifdef SXLINUX
+/*
+ * Each art's bitmaps, one for each colour it has, made once: building
+ * them looked at every pixel once for each colour, every time an icon
+ * was drawn, which was a third of the desktop's work in opening the
+ * Start menu (callgrind). Kept by the art's text, size and a hash of it
+ * (an icon read from a Store package may be freed and its memory used
+ * for another).
+ */
+#define ART_CACHE 64
+static struct art_cache {
+	const char *art;
+	unsigned long hash;
+	short size, n;
+	unsigned char col[16];
+	GR_BITMAP *bits;	/* n bitmaps of size rows of (size+15)/16 words */
+} art_cache[ART_CACHE];
+static int art_cached;
+#endif
+
 /* draw size x size art (size <= 32) at x,y; '.' stays transparent */
 static void draw_art(GR_DRAW_ID id, int x, int y, int size, const char *art)
 {
@@ -630,12 +650,69 @@ static void draw_art(GR_DRAW_ID id, int x, int y, int size, const char *art)
 	int npix = size * size;
 	unsigned int seen = 0;
 	int c, i, px, py;
+#ifdef SXLINUX
+	unsigned long h = 5381;
+	struct art_cache *ac = NULL;
+	int k;
 
+	for (i = 0; i < npix; i++) {
+		c = lut[art[i] & 0x7f];
+		h = h * 33 + (unsigned char)art[i];
+		if (c >= 0)
+			seen |= 1U << c;
+	}
+	for (k = 0; k < art_cached; k++)
+		if (art_cache[k].art == art && art_cache[k].size == size &&
+		    art_cache[k].hash == h)
+			break;
+	if (k < art_cached) {
+		ac = &art_cache[k];
+	} else if (art_cached < ART_CACHE) {
+		int n = 0, b = size * words;
+		GR_BITMAP *all;
+		for (c = 0; c < 16; c++)
+			if (seen & (1U << c))
+				n++;
+		all = calloc(n ? n * b : 1, sizeof(GR_BITMAP));
+		if (all) {
+			ac = &art_cache[art_cached++];
+			ac->art = art;
+			ac->hash = h;
+			ac->size = size;
+			ac->n = n;
+			ac->bits = all;
+			for (c = 0, n = 0; c < 16; c++)
+				if (seen & (1U << c))
+					ac->col[n++] = c;
+			/* one pass: each pixel's bit in its colour's bitmap */
+			for (py = 0, i = 0; py < size; py++)
+				for (px = 0; px < size; px++, i++) {
+					c = lut[art[i] & 0x7f];
+					if (c < 0)
+						continue;
+					for (k = 0; ac->col[k] != c; k++)
+						;
+					all[k * b + py * words + (px >> 4)] |=
+						0x8000 >> (px & 15);
+				}
+		}
+	}
+	if (ac) {
+		for (k = 0; k < ac->n; k++) {
+			GrSetGCForeground(gcb, art_cols[ac->col[k]]);
+			GrBitmap(id, gcb, x, y, size, size,
+				 ac->bits + k * size * words);
+		}
+		return;
+	}
+	/* the cache is full: build them as before */
+#else
 	for (i = 0; i < npix; i++) {
 		c = lut[art[i] & 0x7f];
 		if (c >= 0)
 			seen |= 1U << c;
 	}
+#endif
 	for (c = 0; c < 16; c++) {
 		if (!(seen & (1U << c)))
 			continue;

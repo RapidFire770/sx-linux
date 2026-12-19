@@ -100,6 +100,7 @@ struct client {
 	int busy;		/* whole requests left over from a time slice */
 	int drew;		/* sent requests since the last paint */
 	int idle;		/* and then said it waits for events (SX_IDLE) */
+	uint32_t nev;		/* events sent to it, which SX_IDLE counts too */
 	struct client *next;
 };
 
