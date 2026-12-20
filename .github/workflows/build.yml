@@ -2,6 +2,12 @@ name: build
 
 on:
   push:
+    # A push that only changes documentation (README, AGENTS.md, the
+    # Todo-List) doesn't build: the image would be the same. A push with
+    # any other file builds as before; Run workflow builds by hand.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
