@@ -478,17 +478,113 @@ static void put16(struct pic *p, int x, int y, unsigned bits, int valid,
 	}
 }
 
+/* the bits m of a byte column, from the text's rows XORed with x */
+static void edge_col(u8 *d, int dstep, const u8 *s, int sstep, int rows,
+	u8 m, u8 x)
+{
+	do {
+		*d ^= (*d ^ *s ^ x) & m;
+		d += dstep;
+		s += sstep;
+	} while (--rows);
+}
+
+/* set (on) or clear the text's bits, the rest of the pixels stay */
+static void ink_cols(u8 *d, int dstep, const u8 *s, int sstep, int n,
+	int rows, u8 m, int on)
+{
+	while (n > 0) {
+		u8 *q = d;
+		const u8 *p = s;
+		int r = rows, k = 1;
+
+		if (n >= 4) {
+			k = 4;
+			if (on)
+				do {
+					*(uint32_u *)q |= *(const uint32_u *)p;
+					q += dstep;
+					p += sstep;
+				} while (--r);
+			else
+				do {
+					*(uint32_u *)q &= ~*(const uint32_u *)p;
+					q += dstep;
+					p += sstep;
+				} while (--r);
+		} else if (on)
+			do {
+				*q |= *p & m;
+				q += dstep;
+				p += sstep;
+			} while (--r);
+		else
+			do {
+				*q &= ~(*p & m);
+				q += dstep;
+				p += sstep;
+			} while (--r);
+		d += k;
+		s += k;
+		n -= k;
+	}
+}
+
+/*
+ * One plane of a string's rows (s) into the picture (d): byte column e0
+ * through mask lm, the whole bytes [b0, b1), and column e1 through rm
+ * (a mask of 0xFF: the column is one of the whole ones). The plane shows
+ * the text (its bits set where the text is), the text inverted, or, when
+ * on and bon are the same, just one value.
+ *
+ * Column by column: most of a terminal's text is runs of a few
+ * characters, and row by row with the edges in the row's loop was three
+ * quarters of drawing them (callgrind with the train, 2026-12-21).
+ */
+static void text_plane(u8 *d, int dstep, const u8 *s, int sstep, int rows,
+	int e0, u8 lm, int b0, int b1, int e1, u8 rm, int on, int bon,
+	int usebg)
+{
+	int n = b1 - b0, r;
+	uint32_t x = bon ? 0xFFFFFFFFu : 0;
+	static const u8 none[4];
+
+	if (!usebg) {
+		if (lm != 0xFF)
+			ink_cols(d + e0, dstep, s + e0, sstep, 1, rows, lm, on);
+		if (rm != 0xFF && e1 != e0)
+			ink_cols(d + e1, dstep, s + e1, sstep, 1, rows, rm, on);
+		ink_cols(d + b0, dstep, s + b0, sstep, n, rows, 0xFF, on);
+		return;
+	}
+	if (on == bon) {	/* one value: no text to read */
+		if (lm != 0xFF)
+			edge_col(d + e0, dstep, none, 0, rows, lm, x);
+		if (rm != 0xFF && e1 != e0)
+			edge_col(d + e1, dstep, none, 0, rows, rm, x);
+		if (n > 0)
+			for (r = 0; r < rows; r++)
+				fill8(d + r * dstep + b0, x, n);
+		return;
+	}
+	if (lm != 0xFF)
+		edge_col(d + e0, dstep, s + e0, sstep, rows, lm, x);
+	if (rm != 0xFF && e1 != e0)
+		edge_col(d + e1, dstep, s + e1, sstep, rows, rm, x);
+	copy_cols(d + b0, dstep, s + b0, sstep, n, rows, x);
+}
+
 /*
  * Text, the fast way: each row of the whole string is first put together
  * as bits (glyphs side by side, in the picture's byte alignment), then
- * written to the four planes a byte at a time. Drawing glyph by glyph
+ * written to the four planes (text_plane). Drawing glyph by glyph
  * cost about 4000 instructions a character, most of a terminal's time.
  */
 static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 	int x, int y, const char *s, int n, const struct sxfont *f, int fg,
 	int bg, int usebg, int mode)
 {
-	int i, k, r, w = 0, nb, pl;
+	int i, k, r, w = 0, nb, pl, h = f->height;
 	u8 stackbuf[2048], *buf;
 
 	for (i = 0; i < n; i++)
@@ -514,11 +610,13 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 				/* the usual case: the glyph's row lands in two
 				 * bytes, so no 32-bit shift and one byte less */
 				int rs = pos & 7;
-				for (r = 0; r < f->height; r++, b += nb) {
+				r = h;
+				do {
 					unsigned v = (*gb++ & vm) >> rs;
 					b[0] |= v >> 8;
 					b[1] |= v;
-				}
+					b += nb;
+				} while (--r);
 			} else
 				for (r = 0; r < f->height; r++, b += nb) {
 					uint32_t v = (uint32_t)(*gb++ & vm) << sh;
@@ -552,66 +650,20 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 			}
 			continue;
 		}
-		/* plane by plane: each plane's bits are 0, the text, the
-		 * text inverted or 1, so the middle bytes are a memset, a
-		 * memcpy or a short loop */
-		for (pl = 0; pl < 4; pl++) {
-			int on = (fg >> pl) & 1, bon = (bg >> pl) & 1;
-			for (r = y0; r < y1; r++) {
-				const u8 *row = buf + (r - y) * nb - (x >> 3);
-				u8 *d = p->pl[pl] + r * p->bpr;
-				for (b = b0; b <= b1; b++) {
-					u8 m, bits, v;
-					if (b == b0 + 1 && b1 - b0 > 1) {
-						/* the whole bytes in the middle */
-						int len = b1 - b0 - 1, i;
-						u8 *dd = d + b;
-						const u8 *ss = row + b;
-						if (usebg && on == bon) {
-							fill8(dd, on ? 0xFF : 0, len);
-						} else if (usebg && on) {
-							copy8(dd, ss, len);
-						} else {
-							/* four bytes at a time */
-							uint32_t a, t;
-							i = 0;
-							if (usebg)
-								for (; i + 4 <= len; i += 4) {
-									__builtin_memcpy(&t, ss + i, 4);
-									t = ~t;
-									__builtin_memcpy(dd + i, &t, 4);
-								}
-							else if (on)
-								for (; i + 4 <= len; i += 4) {
-									__builtin_memcpy(&t, ss + i, 4);
-									__builtin_memcpy(&a, dd + i, 4);
-									a |= t;
-									__builtin_memcpy(dd + i, &a, 4);
-								}
-							else
-								for (; i + 4 <= len; i += 4) {
-									__builtin_memcpy(&t, ss + i, 4);
-									__builtin_memcpy(&a, dd + i, 4);
-									a &= ~t;
-									__builtin_memcpy(dd + i, &a, 4);
-								}
-							for (; i < len; i++)
-								dd[i] = usebg ? ~ss[i] :
-									on ? dd[i] | ss[i] :
-									dd[i] & ~ss[i];
-						}
-						b = b1 - 1;
-						continue;
-					}
-					m = b == b0 ? lm : rm;
-					bits = row[b];
-					if (!usebg)
-						m &= bits;
-					v = (on ? bits : 0) | (bon ? ~bits : 0);
-					d[b] = (d[b] & ~m) | (v & m);
-				}
-			}
+		/* the bytes the text covers whole: [b0, b1) */
+		if (b0 == b1 && lm == 0xFF)
+			b1++;
+		else {
+			if (b0 != b1 && rm == 0xFF)
+				b1++;
+			if (lm != 0xFF)
+				b0++;
 		}
+		for (pl = 0; pl < 4; pl++)
+			text_plane(p->pl[pl] + y0 * p->bpr, p->bpr,
+				buf + (y0 - y) * nb - (x >> 3), nb, y1 - y0,
+				x0 >> 3, lm, b0, b1, (x1 - 1) >> 3, rm,
+				(fg >> pl) & 1, (bg >> pl) & 1, usebg);
 	}
 	if (buf != stackbuf)
 		free(buf);
