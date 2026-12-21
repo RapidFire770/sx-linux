@@ -68,7 +68,9 @@ moved over to SX-Linux's own display server, `sxwin`:
   steps a second the Terminal kept up with; `sl -h` lists more).
 
 - Files (Start > System > Files, or the desktop icon), the SX-ELKS file
-  manager: tabs, two panes (View > Two Panes), copy, cut and paste,
+  manager: an Up and a Home button (Home is your home folder, or the
+  one you picked with View > Set as Home Folder), tabs, two panes
+  (View > Two Panes), copy, cut and paste,
   several files at once, Rename, New Folder, Properties, tar files (Make
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
@@ -168,6 +170,14 @@ moved over to SX-Linux's own display server, `sxwin`:
   poppler-utils`); the store server says so when they are missing. It
   shows the first 30 pages, in four greys. `sxprint -v FILE` asks for a
   preview and lists its pages.
+  The last entry in the list of printers, "PDF file (on this laptop)",
+  needs no printer and no PC: Save PDF makes a PDF of a text file or a
+  picture on the laptop itself. Save as says where it goes (beside the
+  file, unless you type another name); choose the paper (Letter, A4,
+  Legal, or a page as big as the picture), portrait or landscape, and
+  the text size. In the Terminal: `sxpdf letter.txt` makes `letter.pdf`
+  (`sxpdf -s a4 -l FILE OUT.pdf` for A4 and landscape). JPEG and most
+  PNG pictures go into the PDF as they are, so that is quick.
 - Scan (Start > Accessories > Scan): scans a page on a scanner on the
   network, such as a printer that scans, through the PC that runs the
   store server, started with `--scan` (`python3 tools/store-server.py
@@ -197,7 +207,10 @@ moved over to SX-Linux's own display server, `sxwin`:
   and on the keys +, -, F and 1. The mouse wheel zooms where the
   pointer is (the tool bar shows the new percentage at once, and the
   picture follows once the wheel stops), a double-click zooms in there and the right button zooms
-  out. Drag the picture, or use the arrows, Page Up/Down, Home and End,
+  out. When the picture is bigger than the window, a small overview in
+  the bottom right corner shows the whole picture in white and the part
+  you see as a blue box: click in it to go there, or hold the button
+  and drag. Drag the picture, or use the arrows, Page Up/Down, Home and End,
   to move around in it. Maximize the window for a bigger view. Print
   sends the picture to the Print window, so the PC's printer prints it
   at its own resolution. The screen shows 16 colours, so pictures are
