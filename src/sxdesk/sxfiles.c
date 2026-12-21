@@ -23,7 +23,8 @@
  *
  * View > Two Panes is saved in /etc/sxfiles.panes. View > Set as Home
  * Folder makes the folder shown the one Files opens in (kept in
- * /etc/sxfiles.home); View > Home Folder goes back to it.
+ * /etc/sxfiles.home); the Home button and View > Home Folder go back to
+ * it, or to the user's own home folder when none was set.
  *
  * Drag and drop: drag a name onto a folder or into the other pane, and
  * a question offers Move, Copy or Cancel (dnd_motion, dnd_end). A drag
@@ -87,6 +88,8 @@
 #define SB_W		16		/* scroll bar */
 #define UP_X		4
 #define UP_W		24
+#define HOME_X		(UP_X + UP_W + 2)	/* the Home button, as wide */
+#define PATH_X		(HOME_X + UP_W + 6)	/* the path box */
 #define SIZE_W		70		/* size column */
 
 #define PATHLEN		96
@@ -662,10 +665,12 @@ static void draw_tool(void)
 	fill(win, C_FACE, 0, TOOL_Y, win_w, TOOL_H);
 	raised(win, UP_X, y, UP_W, 22);
 	draw_art(UP_X + 4, y + 3, ic_upfolder16);
-	sunken(win, UP_X + UP_W + 6, y, win_w - UP_X - UP_W - 10, 22);
-	fill(win, C_WHITE, UP_X + UP_W + 8, y + 2, win_w - UP_X - UP_W - 14, 18);
-	text_fit(win, C_BLACK, UP_X + UP_W + 12, y + 2 + (18 - font_h) / 2, pp->path,
-	         win_w - UP_X - UP_W - 24);
+	raised(win, HOME_X, y, UP_W, 22);
+	draw_art(HOME_X + 4, y + 3, ic_home16);
+	sunken(win, PATH_X, y, win_w - PATH_X - 4, 22);
+	fill(win, C_WHITE, PATH_X + 2, y + 2, win_w - PATH_X - 8, 18);
+	text_fit(win, C_BLACK, PATH_X + 6, y + 2 + (18 - font_h) / 2, pp->path,
+	         win_w - PATH_X - 18);
 }
 
 static void tab_label(int t, char *buf)
@@ -2390,6 +2395,26 @@ static void load_home(void)
 		home[0] = '\0';
 }
 
+/*
+ * Where Home goes: the folder set in Files, else the user's home folder
+ * (/home/NAME, a link into /data), else /.
+ */
+static const char *home_dir(void)
+{
+	static char buf[PATHLEN];
+	const char *h = getenv("HOME");
+	struct stat st;
+
+	load_home();
+	if (home[0])
+		return home;
+	if (!h || h[0] != '/' || strlen(h) >= PATHLEN || stat(h, &st) < 0 ||
+	    !S_ISDIR(st.st_mode))
+		return "/";
+	strcpy(buf, h);
+	return buf;
+}
+
 static void set_home(const char *path)
 {
 	int fd;
@@ -2434,8 +2459,9 @@ static void leave_usb(void)
 	const char *to;
 	int i, k;
 
-	load_home();			/* go to the home folder, else / */
-	to = home[0] && !on_usb(home) ? home : "/";
+	to = home_dir();
+	if (on_usb(to))
+		to = "/";
 	for (i = 0; i < ntabs; i++)
 		for (k = 0; k < 2; k++)
 			if (on_usb(tabs[i].path[k]))
@@ -2564,8 +2590,7 @@ static void command(int c)
 		go(act, TRASH_VIEW);
 		break;
 	case C_HOME:
-		load_home();
-		go(act, home[0] ? home : "/");
+		go(act, home_dir());
 		break;
 	case C_SETHOME:
 		set_home(pp->path);
@@ -3315,10 +3340,12 @@ static void button_down(GR_EVENT_BUTTON *e)
 			open_bar_menu(i);
 		return;
 	}
-	if (y < TAB_Y) {				/* Up button */
+	if (y < TAB_Y) {				/* Up, Home, the path */
 		if (in_rect(x, y, UP_X, TOOL_Y + 2, UP_W, 22))
 			go_up(act);
-		else if (x >= UP_X + UP_W + 6)
+		else if (in_rect(x, y, HOME_X, TOOL_Y + 2, UP_W, 22))
+			command(C_HOME);
+		else if (x >= PATH_X)
 			command(C_GOTO);	/* the path box */
 		return;
 	}

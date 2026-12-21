@@ -476,6 +476,21 @@ def upfolder16():
     return folder16(arrow)
 
 
+def home16():
+    """a house: Files' Home button"""
+    i = Icon(16)
+    i.fill('k', 2, 7, 13, 14)                  # walls
+    i.fill('w', 3, 7, 12, 13)
+    i.fill('R', 11, 2, 12, 4)                  # chimney
+    for r in range(7):                         # roof
+        i.line('R', 7 - r, 1 + r, 8 + r, 1 + r)
+    i.line('k', 7, 0, 0, 7)
+    i.line('k', 8, 0, 15, 7)
+    i.fill('o', 8, 10, 10, 13)                 # door
+    i.fill('C', 4, 9, 5, 10)                   # window
+    return i
+
+
 def doc16():
     """a page with a folded corner"""
     i = Icon(16)
@@ -778,7 +793,8 @@ def app32():
 
 # file manager icons go to fileicons.h, not icons.h
 FILE_ICONS = [
-    ('folder16', folder16), ('upfolder16', upfolder16), ('doc16', doc16),
+    ('folder16', folder16), ('upfolder16', upfolder16), ('home16', home16),
+    ('doc16', doc16),
     ('text16', text16), ('exe16', lambda: app16()), ('pic16', lambda: image16()),
 ]
 
