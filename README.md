@@ -64,6 +64,8 @@ moved over to SX-Linux's own display server, `sxwin`:
   lines. Drag over text to select it; right-click for Copy and Paste.
   Its colours come from `/etc/nxterm.look` (`white`, `black` or `green`).
   Text programs typed in the Run box open in a Terminal.
+  Type `sl` to send a steam train across it (`sl -t` also says how many
+  steps a second the Terminal kept up with; `sl -h` lists more).
 
 - Files (Start > System > Files, or the desktop icon), the SX-ELKS file
   manager: tabs, two panes (View > Two Panes), copy, cut and paste,
@@ -233,6 +235,7 @@ moved over to SX-Linux's own display server, `sxwin`:
   by itself. Click the bar under the list or drag its slider to jump;
   Left and Right jump 10 seconds. Opening a `.mid` in Files plays it.
   `sxmusic -t FILE.mid` plays a song in the Terminal, without the window.
+  If it says it finds no FM chip, get the newest one: Store > Update All.
 
 A desktop that was set up before a program came keeps its icons: add the
 new one with right-click on the desktop > Add Icon.
