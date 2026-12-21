@@ -31,3 +31,15 @@ CONFIG_PRINTK_TIME=y
 # Sticks have a GPT more often than an MBR.
 CONFIG_BLK_DEV_CH375=y
 CONFIG_EFI_PARTITION=y
+# The FM chip at 0x388 through ALSA's AdLib driver (patches/linux/0006):
+# /dev/snd/hwC0D0. No PCM, mixer or sequencer: the laptop has nothing else.
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_ISA=y
+CONFIG_SND_ADLIB=y
+# CONFIG_SND_SUPPORT_OLD_API is not set
+# CONFIG_SND_VERBOSE_PROCFS is not set
+# CONFIG_SND_DRIVERS is not set
+# CONFIG_SND_SEQUENCER is not set
+# CONFIG_SND_MIXER_OSS is not set
+# CONFIG_SND_PCM_OSS is not set

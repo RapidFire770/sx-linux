@@ -63,6 +63,15 @@ input_time() {
 	echo "${t:-0}"
 }
 
+# A Store package's version: the time of the last commit that changed its
+# sources, the library it is linked with or the shared headers. The Store
+# offers an update when it differs from the installed one, so it must
+# change with the program: a fixed "1.2" left a player on the card that
+# couldn't reach the sound chip any more, with no update to click.
+pkg_version() {
+	TZ=UTC date -d "@$(input_time "src/$1" src/sxwin 'src/sxdesk/*.h')" +%y%m%d.%H%M
+}
+
 fetch() {
 	log "Fetching gray386linux $GRAY386_COMMIT"
 	if [ ! -d "$W/gray386linux/.git" ]; then
@@ -190,7 +199,8 @@ userland() {
 		# clean first: objects left by a host test build are 64-bit
 		make -C "$(dirname "$mk")" -s clean
 		make -C "$(dirname "$mk")" -s CC="$SYSROOT/bin/musl-gcc" CFLAGS="$I386_CFLAGS" \
-			SYSROOT="$SYSROOT" DESTDIR="$STAGE" PKGDIR="$W/pkg" install
+			SYSROOT="$SYSROOT" DESTDIR="$STAGE" PKGDIR="$W/pkg" \
+			PKGVERSION="$(pkg_version "$(basename "$(dirname "$mk")")")" install
 	done
 }
 

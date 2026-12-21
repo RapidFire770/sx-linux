@@ -1,127 +1,142 @@
 /*
- * sxopl.h - desktop sounds on the Book386's FM chip (an OPL3, AdLib
- * compatible, at port 0x388).
+ * sxopl.h - desktop sounds and FM notes on the Book386's FM chip (an OPL3,
+ * AdLib compatible, at port 0x388).
  *
  * The chip makes each note itself once it is started, so a program only
- * writes a few registers and carries on; nothing waits while a sound
- * plays. ELKS lets programs use I/O ports directly, so no driver is
- * needed. The chip is used in its OPL2 (AdLib) mode, which every OPL3
- * also has.
+ * sets a few things and carries on; nothing waits while a sound plays.
+ * The kernel drives the chip (ALSA's AdLib driver, patches/linux/0006):
+ * programs open its device, OPL_DEV, and ask for voices and notes with
+ * ioctls, so they need neither root nor the chip's ports. Several
+ * programs may have it open, and the kernel lets go of a program's held
+ * notes when it closes it or ends, however it ends.
  *
- * The sounds are short "bell" notes that fade by themselves. Each note
- * loads the bell into its channel first, because other programs (the
- * Music Player) leave their own instruments there. A sequence
+ * An OPL3 has 18 voices: a song (the Music Player) uses 0-8, the desktop
+ * sounds 9-17, so a sound doesn't disturb a song. An OPL2 has only the
+ * first 9.
+ *
+ * The sounds are short "bell" notes that fade by themselves. A sequence
  * (the start-up tune) is played with short sleeps between its notes, so
  * keep sequences under half a second.
  *
  *   snd_play("error")   start, ding, question, error, stop
  *
  * /etc/sxdesk.sound says "off" to keep the desktop quiet (Settings >
- * Desktop). Programs that have no chip (or QEMU without -device adlib)
- * just stay silent: snd_play checks for the chip first, once.
+ * Desktop). Without a chip (or in QEMU without -device adlib) programs
+ * just stay silent: snd_play looks for it first, once.
  *
- * Used by sxdesk, sxfiles and the sxsound command (src/sxsound).
+ * Used by sxdesk, sxfiles, sxset, the sxsound command (src/sxsound) and
+ * the Music Player (src/sxmusic). SX-ELKS's file of this name wrote the
+ * ports directly; the sounds are the same.
  */
 #ifndef SXOPL_H
 #define SXOPL_H
 
+#include <sys/ioctl.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sound/asound_fm.h>
 
-#define OPL_PORT	0x388
+#define OPL_DEV		"/dev/snd/hwC0D0"
 #define SOUND_FILE	"/etc/sxdesk.sound"
 
-#ifdef __ia16__
-static unsigned char opl_inb(unsigned port)
+static int opl_fd = -1;
+static int opl_kind;		/* 2 = OPL2, 3 = OPL3 */
+static int opl_ready;		/* -1 no chip, 0 not looked yet, 1 ok */
+
+/* open the chip; 0 = it can't be used, opl_why() says why */
+static int opl_start(void)
 {
-	unsigned char v;
+	struct snd_dm_fm_info info;
 
-	__asm__ volatile ("inb %%dx,%%al" : "=a" (v) : "d" (port));
-	return v;
-}
-
-static void opl_outb(unsigned char v, unsigned port)
-{
-	__asm__ volatile ("outb %%al,%%dx" : : "a" (v), "d" (port));
-}
-#elif defined(SXLINUX)
-#include <sys/io.h>
-/*
- * Linux: root may use the ports once ioperm allows them. A user's
- * desktop can't ask for them, but sxlogin (root) did before it started
- * the desktop, and ioperm is kept across fork and exec: SXOPL_PORTS says
- * so.
- */
-static int opl_ports(void)
-{
-	static int ok;
-
-	if (!ok)
-		ok = ioperm(OPL_PORT, 2, 1) == 0 || getenv("SXOPL_PORTS") ? 1 : -1;
-	return ok > 0;
-}
-
-static unsigned char opl_inb(unsigned port)
-{
-	return opl_ports() ? inb(port) : 0xff;
-}
-
-static void opl_outb(unsigned char v, unsigned port)
-{
-	if (opl_ports())
-		outb(v, port);
-}
-#else			/* host preview: no chip */
-static unsigned char opl_inb(unsigned port) { (void)port; return 0xff; }
-static void opl_outb(unsigned char v, unsigned port) { (void)v; (void)port; }
-#endif
-
-/*
- * The OPL2 needs 3.3 us after the register number and 23 us after the
- * value; each read of the status port takes about 1 us on the ISA bus.
- */
-static void opl_write(int reg, int val)
-{
-	int i;
-
-	opl_outb(reg, OPL_PORT);
-	for (i = 0; i < 6; i++)
-		opl_inb(OPL_PORT);
-	opl_outb(val, OPL_PORT + 1);
-	for (i = 0; i < 35; i++)
-		opl_inb(OPL_PORT);
-}
-
-/*
- * The usual AdLib test: start timer 1 and see its flag come up in the
- * status port. 0 = no chip, 2 = OPL2, 3 = OPL3 (whose status port reads
- * 0 in the low bits, where an OPL2 reads 6).
- */
-static int opl_detect(void)
-{
-	int s1, s2, i;
-
-	opl_write(4, 0x60);		/* reset both timers */
-	opl_write(4, 0x80);		/* and the flags */
-	s1 = opl_inb(OPL_PORT);
-	opl_write(2, 0xff);		/* timer 1: 80 us */
-	opl_write(4, 0x21);		/* start it */
-	for (i = 0; i < 200; i++)	/* wait well over 80 us */
-		opl_inb(OPL_PORT);
-	s2 = opl_inb(OPL_PORT);
-	opl_write(4, 0x60);
-	opl_write(4, 0x80);
-	if ((s1 & 0xe0) != 0 || (s2 & 0xe0) != 0xc0)
+	if (opl_ready)
+		return opl_ready > 0;
+	opl_ready = -1;
+	opl_fd = open(OPL_DEV, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (opl_fd < 0)
 		return 0;
-	return (s2 & 0x06) ? 2 : 3;
+	/* a PC's own sound card may have a device of this name */
+	if (ioctl(opl_fd, SNDRV_DM_FM_IOCTL_INFO, &info) < 0) {
+		close(opl_fd);
+		opl_fd = -1;
+		errno = ENODEV;
+		return 0;
+	}
+	/* the driver starts an OPL3 in its 18-voice mode, but has to be told
+	   so for each voice's left and right outputs to be on */
+	opl_kind = ioctl(opl_fd, SNDRV_DM_FM_IOCTL_SET_MODE,
+			 SNDRV_DM_FM_MODE_OPL3) == 0 ? 3 : 2;
+	opl_ready = 1;
+	return 1;
 }
 
-/* the modulator operator of each of the 9 channels; the carrier is +3 */
-static const unsigned char opl_op[9] = { 0, 1, 2, 8, 9, 10, 16, 17, 18 };
+/* why opl_start failed, for the user */
+static const char *opl_why(void)
+{
+	if (access(OPL_DEV, F_OK) == 0)
+		return "The FM sound chip can't be opened.";
+	if (access("/proc/asound", F_OK) < 0)
+		return "No sound driver yet: run the System Update.";
+	return "No FM sound chip found (port 0x388).";
+}
+
+/*
+ * Load an instrument into a voice. d is its registers, two operators
+ * (the modulator, then the carrier) for each of the first five pairs:
+ * m20 c20 m40 c40 m60 c60 m80 c80 me0 ce0 c0 (see the OPL2 data sheet).
+ * att: steps of 0.75 dB softer, 0-63.
+ */
+static void opl_voice(int v, const unsigned char d[11], int att)
+{
+	struct snd_dm_fm_voice s;
+	int op, tl;
+
+	if (opl_ready <= 0)
+		return;
+	for (op = 0; op < 2; op++) {
+		memset(&s, 0, sizeof(s));
+		s.op = op;
+		s.voice = v;
+		s.am = d[op] >> 7;
+		s.vibrato = (d[op] >> 6) & 1;
+		s.do_sustain = (d[op] >> 5) & 1;
+		s.kbd_scale = (d[op] >> 4) & 1;
+		s.harmonic = d[op] & 15;
+		s.scale_level = d[2 + op] >> 6;
+		tl = d[2 + op] & 63;
+		if (op || (d[10] & 1))	/* this operator is heard */
+			tl += att;
+		s.volume = 63 - (tl > 63 ? 63 : tl);
+		s.attack = d[4 + op] >> 4;
+		s.decay = d[4 + op] & 15;
+		s.sustain = d[6 + op] >> 4;
+		s.release = d[6 + op] & 15;
+		s.waveform = d[8 + op];
+		s.feedback = (d[10] >> 1) & 7;
+		s.connection = d[10] & 1;
+		s.left = s.right = 1;
+		ioctl(opl_fd, SNDRV_DM_FM_IOCTL_SET_VOICE, &s);
+	}
+}
+
+/* start a voice's note (on = 1), change its pitch, or let go of it */
+static void opl_key(int v, int fnum, int block, int on)
+{
+	struct snd_dm_fm_note n;
+
+	if (opl_ready <= 0)
+		return;
+	memset(&n, 0, sizeof(n));
+	n.voice = v;
+	n.fnum = fnum;
+	n.octave = block;
+	n.key_on = on;
+	ioctl(opl_fd, SNDRV_DM_FM_IOCTL_PLAY_NOTE, &n);
+}
 
 /* F-numbers of C..B at block 4 (C4 = 261.6 Hz) */
 static const unsigned short opl_fnum[12] = {
@@ -129,74 +144,36 @@ static const unsigned short opl_fnum[12] = {
 	0x1e5, 0x202, 0x220, 0x241, 0x263, 0x287
 };
 
-/* a bell: sharp attack, fades on its own (no key-off needed) */
-static void opl_bell(int ch)
-{
-	int m = opl_op[ch];
-
-	opl_write(0x20 + m, 0x07);	/* modulator: x7 for the bell's shimmer */
-	opl_write(0x40 + m, 0x1c);	/* fairly soft */
-	opl_write(0x60 + m, 0xf4);
-	opl_write(0x80 + m, 0x55);
-	opl_write(0xe0 + m, 0);
-	opl_write(0x23 + m, 0x01);	/* carrier: not sustained, so it fades */
-	opl_write(0x43 + m, 0x04);	/* loudness of the note */
-	opl_write(0x63 + m, 0xf3);
-	opl_write(0x83 + m, 0x35);
-	opl_write(0xe3 + m, 0);
-	opl_write(0xc0 + ch, 0x36);	/* feedback 3, FM; both speakers on an OPL3 */
-}
-
-static int opl_ready;			/* -1 no chip, 0 not looked yet, 1 ok */
-static int opl_next;			/* the channel for the next note */
-
-static int opl_start(void)
-{
-	int ch;
-
-	if (opl_ready)
-		return opl_ready > 0;
-	opl_ready = -1;
-	if (!opl_detect())
-		return 0;
-	for (ch = 0; ch < 9; ch++)
-		opl_write(0xb0 + ch, 0);	/* all keys off */
-	opl_ready = 1;
-	return 1;
-}
-
 /*
- * Before each sound: put back the chip-wide settings. Another program (the
- * Music Player) may have changed them, e.g. turned on the drum mode.
+ * A bell: sharp attack, and neither operator sustains, so it fades on its
+ * own (no key-off needed). The modulator runs at 7 times the note for the
+ * bell's shimmer.
  */
-static void opl_setup(void)
-{
-	opl_write(1, 0x20);		/* allow waveform select */
-	opl_write(8, 0);
-	opl_write(0xbd, 0);		/* melodic mode, no drums */
-}
+static const unsigned char opl_bell[11] = {
+	0x07, 0x01, 0x1c, 0x04, 0xf4, 0xf3, 0x55, 0x35, 0, 0, 0x06
+};
 
-/* play a MIDI note number (60 = middle C) on the next free-ish channel */
+/* play a MIDI note number (60 = middle C) as a bell on the next voice */
 static void opl_note(int note)
 {
-	int ch = opl_next, oct = note / 12 - 1, f, block;
+	static int next;
+	int v, f, block;
 
-	opl_next = (opl_next + 1) % 9;
+	if (opl_ready <= 0)
+		return;
+	v = next + (opl_kind == 3 ? 9 : 0);
+	next = (next + 1) % 9;
 	f = opl_fnum[note % 12];
-	block = oct;			/* the table is octave 4 at block 4 */
+	block = note / 12 - 1;		/* the table is octave 4 at block 4 */
 	if (block < 0)
 		block = 0;
 	if (block > 7)
 		block = 7;
-	opl_write(0xb0 + ch, 0);	/* restart it if it still rings */
-	/*
-	 * Our bell again, every note: the Music Player leaves its own
-	 * instruments in the channels, held ones among them, and a held note
-	 * we never key off rang on until the power went (on Shut Down).
-	 */
-	opl_bell(ch);
-	opl_write(0xa0 + ch, f & 0xff);
-	opl_write(0xb0 + ch, 0x20 | (block << 2) | (f >> 8));
+	opl_key(v, f, block, 0);	/* restart it if it still rings */
+	/* our bell again, every note: on an OPL2 a song's instrument may be
+	   in the voice */
+	opl_voice(v, opl_bell, 0);
+	opl_key(v, f, block, 1);
 }
 
 static void opl_sleep_ms(int ms)
@@ -246,7 +223,6 @@ static void snd_play_always(const char *name)
 			continue;
 		if (!opl_start())
 			return;
-		opl_setup();
 		for (k = 0; snd_list[i].notes[k] >= 0; k++)
 			if (snd_list[i].notes[k])
 				opl_note(snd_list[i].notes[k]);
