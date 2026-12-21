@@ -5,7 +5,7 @@
 - [x] Right click on a program in the start menu causes the menu to close and just the right click portion of the menu to stay on screen. See attached image.
 - [x] Default opening size for the image viewer is to large. It fills basically the whole screen at startup and the buttons are too large making the text information leave the right side of the window.
 - [x] Scan app seemed to freeze up. I could minimize and display it again but it would not let me close it or click on any of the buttons in the application.
-- [ ] Music player says it cannot find the FM Chip anymore after one of our previous changes. The desktop startup, shutdown and notification sounds still work. Look into the ALSA driver for the audio chip that is mentioned in the plan as a future option so that programs don't have to write the chip ports directly.
+- [ ] Music player says it cannot find the FM Chip anymore after one of our previous changes, gives message "No FM sound chip found (port 0x388)". The desktop startup, shutdown and notification sounds still work. Look into the ALSA driver for the audio chip that is mentioned in the plan as a future option so that programs don't have to write the chip ports directly.
 
 ## Performance:
 - [ ] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
@@ -48,9 +48,11 @@ zoom level.
 - [x] Proper user accounts. At a fresh card flash have the user create root password then create a user account with sudo privledges.
      - Create a home section in the /data partition and symlink users home folder there so the small root partition does not get filled up with user files.
     - Done 2026-12-19 (PR 37): on the first start a Set Up window asks for root's password and your name, user name and password; then every start shows a Sign In window, and Start > Shut Down can sign out. Your home folder is /data/home/NAME with /home/NAME pointing to it. `sudo` works with your own password; Settings, the Store, Backup, Format USB Stick and the USB stick work from your account. Your desktop icons and Files settings are your own. ssh, telnet and FTP now ask for a password. Checked in QEMU (set up, sign in, wrong password, sign out, sudo, Settings, a USB stick written as the user, shut down, clean e2fsck); the laptop check is still to do.
-- [ ] A program for the root and admin / sudo users to make and manage user accounts and their groups and other linux permissions.
-- [ ] A system information tab in settings that lists the OS and its version, kernel, hardware specs and storage information, etc. Also a command line version like neofetch and the newer fastfetch.
-- [ ] In the image viewer have a small box appear in the bottom right corner of the window if the image is to large to fit all on the screen. This window will be a blank white representation of the size of the image and have a outline box representing the area the user can see. The user can click the area they want to move the view point to or click and hold to drag it to the area they want.
+- [ ] A home button in the files program that will take the user back to their home folder.
+- [ ] A program for the root and admin / sudo users to make and manage user accounts and their groups and other linux user permissions.
+- [ ] A system information / about tab in settings that lists the OS and its version, kernel, hardware specs and storage information, etc. Also a command line version like neofetch and the newer fastfetch.
+- [ ] Network settings so the user can manually configure if needed instead of just using DHCP. Also have an icon in the tray by the clock to indicate if the network is connect or not, should show network information if clicked on and let you open directly to the settings.
+- [ ] In the image viewer have a small box appear in the bottom right corner of the window if the image is to large to fit all on the screen. This window will have a white representation of the size of the image inside it and have a outline box representing the area the user can see. The user can click the area they want to move the view point to or click and hold to drag it to the area they want.
 - [ ] Add a print to PDF file option to the print dialog so the user can still sort of print a document or image even if a printer isn't available from the server. 
 
 ## New Software:
@@ -61,4 +63,4 @@ zoom level.
 -- Installable from Software Store --
 - [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
 -- Other --
-- [ ] Easy to use API for developing software to work with our desktop environment
+- [ ] Easy to use API for developing software to work with our desktop environment. GUI building, start menu entries and tray icons. 
