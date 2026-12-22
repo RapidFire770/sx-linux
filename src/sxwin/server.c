@@ -240,6 +240,7 @@ static void do_setprops(struct win *w, struct sx_req *r, size_t len)
 
 	if (len < sizeof(*r) + sizeof(*p))
 		return;
+	win_serial++;
 	if (p->flags & GR_WM_FLAGS_PROPS) {
 		w->props = p->props;
 		if (f)
@@ -680,6 +681,11 @@ static void handle(struct client *c, struct sx_hdr *h)
 		if (w)
 			set_focus(w);
 		break;
+	case SX_SERIAL: {
+		int32_t n = win_serial;
+		reply(c, &n, sizeof(n));
+		break;
+	}
 	case SX_GETFOCUS: {
 		uint32_t id = focus ? focus->id : GR_ROOT_WINDOW_ID;
 		reply(c, &id, sizeof(id));
@@ -1043,6 +1049,7 @@ int main(int argc, char **argv)
 	if (argc > 2 && !strcmp(argv[1], "-p")) {
 		child_pid = fork();
 		if (child_pid == 0) {
+			screen_child();
 			execvp(argv[2], argv + 2);
 			perror(argv[2]);
 			_exit(127);

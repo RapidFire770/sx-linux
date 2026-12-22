@@ -82,6 +82,7 @@ enum {
 			   id = how many events it has read */
 	SX_FRAME,	/* the program goes on, but its drawing so far belongs
 			   on the screen -> SX_PAINTED; id as for SX_IDLE */
+	SX_SERIAL,	/* -> reply int: changes when any window does */
 	SX_NREQ
 };
 

@@ -1262,6 +1262,20 @@ void SxFrameWait(void)
 		read_some(1);
 }
 
+/*
+ * A number that changes when any window does: opened, closed, shown,
+ * hidden, moved, raised, renamed, focused. The taskbar asks for it
+ * instead of asking about every window again.
+ */
+long SxWindowSerial(void)
+{
+	int32_t *p;
+
+	simple(SX_SERIAL, 0);
+	p = wait_reply();
+	return p ? *p : -1;
+}
+
 /* equal planes written in one pass (1) or each by itself (0), to compare */
 void SxMerge(int on)
 {
