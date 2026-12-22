@@ -1,0 +1,50 @@
+#!/bin/sh
+# sxnet start|stop|restart: the network card's address, from the router
+# (DHCP) or set by hand. rcS runs "start"; Settings > Network writes
+# /etc/sxnet.conf (see src/sxdesk/sxnetconf.h) and runs "restart".
+PATH=/sbin:/bin:/usr/sbin:/usr/bin
+IF=eth0
+PID=/run/udhcpc.pid
+mode=dhcp address= mask= router= dns1= dns2=
+# Take only the names above, and only what an address is made of.
+if [ -f /etc/sxnet.conf ]; then
+	while IFS='=' read -r k v; do
+		case "$v" in *[!0-9a-z.]*) continue ;; esac
+		case "$k" in
+		mode|address|mask|router|dns1|dns2) eval "$k=\$v" ;;
+		esac
+	done < /etc/sxnet.conf
+fi
+
+stop() {
+	[ -f $PID ] && kill "$(cat $PID)" 2>/dev/null
+	rm -f $PID
+	ifconfig $IF 0.0.0.0 2>/dev/null	# its routes go too
+}
+
+start() {
+	ifconfig $IF up 2>/dev/null || return 1
+	# Ask for the router again after 10 seconds: the desktop's network
+	# icon goes by its answers.
+	n=/proc/sys/net/ipv4/neigh/$IF
+	echo 10 > $n/base_reachable_time
+	echo 1 > $n/delay_first_probe_time
+	if [ "$mode" = manual ] && [ -n "$address" ]; then
+		ifconfig $IF "$address" netmask "${mask:-255.255.255.0}" broadcast +
+		[ -n "$router" ] && route add default gw "$router" $IF
+		: > /etc/resolv.conf
+		for d in ${dns1:-$router} $dns2; do
+			echo "nameserver $d" >> /etc/resolv.conf
+		done
+	else
+		udhcpc -b -S -p $PID -i $IF -s /usr/share/udhcpc/default.script > /dev/null 2>&1
+	fi
+	return 0
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart) stop; start ;;
+*) echo "usage: sxnet start|stop|restart"; exit 2 ;;
+esac

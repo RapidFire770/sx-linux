@@ -37,6 +37,24 @@ static const char ic_upfolder16[] =
 	"kkkkkkkkkkkkkkkk"
 	"................";
 
+static const char ic_home16[] =
+	".......kk......."
+	"......kRRk......"
+	".....kRRRRkRR..."
+	"....kRRRRRRkR..."
+	"...kRRRRRRRRk..."
+	"..kRRRRRRRRRRk.."
+	".kRRRRRRRRRRRRk."
+	"kRRRRRRRRRRRRRRk"
+	"..kwwwwwwwwwwk.."
+	"..kwCCwwwwwwwk.."
+	"..kwCCwwooowwk.."
+	"..kwwwwwooowwk.."
+	"..kwwwwwooowwk.."
+	"..kwwwwwooowwk.."
+	"..kkkkkkkkkkkk.."
+	"................";
+
 static const char ic_doc16[] =
 	"..kkkkkkkkk....."
 	"..kwwwwwwklkw..."

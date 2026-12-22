@@ -10,6 +10,9 @@
  * the pointer is, a double-click zooms in there and the right button
  * zooms out. Keys: + and - zoom, F fits the picture in the window, 1 is
  * 100%, the arrows, Page Up/Down, Home and End move, O opens, P prints.
+ * When the picture is bigger than the view, an overview sits in the
+ * bottom right corner: the whole picture in white and the part in view
+ * as an outline. A click in it moves the view there, a drag moves along.
  *
  * Pictures: JPEGs go through TJpgDec (tjpgd.c), which decodes a block at
  * a time and can make the picture 2, 4 or 8 times smaller as it goes, so
@@ -78,6 +81,9 @@
 #define TB_H		27		/* the tool bar */
 #define BTN_Y		3
 #define BTN_H		21
+#define OV_SIZE		96		/* the overview: its longer side */
+#define OV_PAD		6		/* and the panel around it */
+#define C_OUTLINE	GR_RGB(0, 0, 255)
 #define ROW_H		16		/* the Open list */
 #define LIST_TOP	(TB_H + 22)
 
@@ -123,6 +129,12 @@ static long px, py;		/* the view's corner in the zoomed picture */
 static int vw, vh;		/* the view: under the tool bar */
 static unsigned char *fb;	/* vw x vh colour numbers */
 static int *colx;		/* per view column: x in the level, or -1 */
+
+/* the overview, in the view's bottom right corner */
+static int ov_on;		/* the picture doesn't fit the view */
+static int ov_x, ov_y;		/* the panel's corner in the view */
+static int ov_w, ov_h;		/* the white picture's size in it */
+static int ov_rx, ov_ry, ov_rw, ov_rh;	/* the outline as last drawn */
 
 /* ---------- the Open list ---------- */
 
@@ -740,14 +752,111 @@ static void render(int x0, int y0, int x1, int y1)
 	}
 }
 
-/* view rectangle x0..x1, y0..y1 from fb to the window */
-static void show(int x0, int y0, int x1, int y1)
+/* ---------- the overview ---------- */
+
+/* does the picture need one, and how big: after a new zoom, view size or
+ * picture. A view with little room keeps all of it for the picture. */
+static void ov_layout(void)
 {
-	if (x0 < 0) x0 = 0;
-	if (y0 < 0) y0 = 0;
-	if (x1 > vw) x1 = vw;
-	if (y1 > vh) y1 = vh;
-	if (x0 >= x1 || y0 >= y1 || !fb)
+	long dw = disp_w(), dh = disp_h();
+
+	ov_on = 0;
+	if (dw <= vw && dh <= vh)
+		return;
+	if (img_w >= img_h) {
+		ov_w = OV_SIZE;
+		ov_h = (int)((double)OV_SIZE * img_h / img_w + 0.5);
+	} else {
+		ov_h = OV_SIZE;
+		ov_w = (int)((double)OV_SIZE * img_w / img_h + 0.5);
+	}
+	if (ov_w < 8) ov_w = 8;
+	if (ov_h < 8) ov_h = 8;
+	ov_x = vw - ov_w - 2 * OV_PAD;
+	ov_y = vh - ov_h - 2 * OV_PAD;
+	ov_on = ov_x >= vw / 2 && ov_y >= vh / 4;
+}
+
+/* one side of the outline: where a view of v pixels at p of d is on a
+ * white side of o pixels */
+static void ov_side(long p, int v, long d, int o, int *at, int *len)
+{
+	if (p < 0)
+		p = 0;
+	if (v > d)
+		v = d;
+	*len = (int)((double)v * o / d + 0.5);
+	if (*len < 4)
+		*len = 4;
+	*at = (int)((double)p * o / d + 0.5);
+	if (*at > o - *len)
+		*at = o - *len;
+}
+
+/* the outline in colour col where it was last drawn */
+static void ov_outline(GR_COLOR col)
+{
+	int x = ov_x + OV_PAD + ov_rx, y = TB_H + ov_y + OV_PAD + ov_ry;
+
+	fill(col, x, y, ov_rw, 1);
+	fill(col, x, y + ov_rh - 1, ov_rw, 1);
+	fill(col, x, y + 1, 1, ov_rh - 2);
+	fill(col, x + ov_rw - 1, y + 1, 1, ov_rh - 2);
+}
+
+/* the outline to where the view is now */
+static void ov_place(void)
+{
+	ov_side(px, vw, disp_w(), ov_w, &ov_rx, &ov_rw);
+	ov_side(py, vh, disp_h(), ov_h, &ov_ry, &ov_rh);
+}
+
+static void ov_draw(void)
+{
+	int x = ov_x, y = TB_H + ov_y, w = ov_w + 2 * OV_PAD, h = ov_h + 2 * OV_PAD;
+
+	box3d(x, y, w, h, C_WHITE, C_BLACK);
+	fill(C_FACE, x + 1, y + 1, w - 2, OV_PAD - 2);
+	fill(C_FACE, x + 1, y + h - OV_PAD + 1, w - 2, OV_PAD - 2);
+	fill(C_FACE, x + 1, y + OV_PAD - 1, OV_PAD - 2, ov_h + 2);
+	fill(C_FACE, x + w - OV_PAD + 1, y + OV_PAD - 1, OV_PAD - 2, ov_h + 2);
+	box3d(x + OV_PAD - 1, y + OV_PAD - 1, ov_w + 2, ov_h + 2, C_DKGRAY, C_WHITE);
+	fill(C_WHITE, x + OV_PAD, y + OV_PAD, ov_w, ov_h);
+	ov_place();
+	ov_outline(C_OUTLINE);
+}
+
+/* the view moved: only the outline changes */
+static void ov_move(void)
+{
+	int x = ov_rx, y = ov_ry;
+
+	if (!ov_on)
+		return;
+	ov_place();
+	if (x == ov_rx && y == ov_ry)
+		return;
+	{
+		int nx = ov_rx, ny = ov_ry;
+		ov_rx = x;
+		ov_ry = y;
+		ov_outline(C_WHITE);
+		ov_rx = nx;
+		ov_ry = ny;
+	}
+	ov_outline(C_OUTLINE);
+}
+
+/* is this view point on the overview? */
+static int ov_hit(int x, int y)
+{
+	return ov_on && !listing && nlv && x >= ov_x && y >= ov_y;
+}
+
+/* view rectangle x0..x1, y0..y1 from fb to the window, whatever is there */
+static void show_part(int x0, int y0, int x1, int y1)
+{
+	if (x0 >= x1 || y0 >= y1)
 		return;
 	if (x0 == 0 && x1 == vw) {
 		GrArea(win, gc, 0, TB_H + y0, vw, y1 - y0, fb + (size_t)y0 * vw,
@@ -764,16 +873,46 @@ static void show(int x0, int y0, int x1, int y1)
 	}
 }
 
+/* the same, but not over the overview */
+static void show_pic(int x0, int y0, int x1, int y1)
+{
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > vw) x1 = vw;
+	if (y1 > vh) y1 = vh;
+	if (x0 >= x1 || y0 >= y1 || !fb)
+		return;
+	if (!ov_on || x1 <= ov_x || y1 <= ov_y) {
+		show_part(x0, y0, x1, y1);
+		return;
+	}
+	if (y0 < ov_y) {
+		show_part(x0, y0, x1, ov_y);
+		y0 = ov_y;
+	}
+	show_part(x0, y0, ov_x, y1);
+}
+
+/* a part of the view, the overview too if it is in it */
+static void show(int x0, int y0, int x1, int y1)
+{
+	show_pic(x0, y0, x1, y1);
+	if (ov_on && fb && nlv && x1 > ov_x && y1 > ov_y)
+		ov_draw();
+}
+
 static void render_all(void)
 {
 	if (!fb)
 		return;
 	if (!nlv) {
+		ov_on = 0;
 		memset(fb, BG_COLOUR, (size_t)vw * vh);
 		return;
 	}
 	if (fit)
 		zoom = fit_zoom();
+	ov_layout();
 	clamp_pan();
 	render(0, 0, vw, vh);
 }
@@ -797,6 +936,43 @@ static void layout(void)
 	}
 }
 
+/* copy a part of the view on the screen: w x h pixels to (x, y) from
+ * (x + dx, y + dy) */
+static void copy_part(int x, int y, int w, int h, int dx, int dy)
+{
+	if (w > 0 && h > 0)
+		GrCopyArea(win, gc, x, TB_H + y, w, h, win, x + dx,
+			   TB_H + y + dy, MWROP_COPY);
+}
+
+/*
+ * The view moved by (dx, dy): copy what stays on the screen. The overview
+ * stays where it is, so the copy is done in two parts, the rows above it
+ * and the columns left of it, in the order that doesn't overwrite what
+ * the second still has to read; what was hidden under it comes from fb.
+ */
+static void copy_view(int dx, int dy)
+{
+	int x = dx < 0 ? -dx : 0, y = dy < 0 ? -dy : 0;
+	int w = vw - abs(dx), h = vh - abs(dy), right = dx > 0 ? dx : 0, cut;
+
+	if (!ov_on) {
+		copy_part(x, y, w, h, dx, dy);
+		return;
+	}
+	cut = dy > 0 ? ov_y - dy : ov_y;	/* first row of the lower part */
+	if (cut < y)
+		cut = y;
+	if (dy < 0) {
+		copy_part(x, cut, ov_x - right - x, y + h - cut, dx, dy);
+		copy_part(x, y, w, cut - y, dx, dy);
+	} else {
+		copy_part(x, y, w, cut - y, dx, dy);
+		copy_part(x, cut, ov_x - right - x, y + h - cut, dx, dy);
+	}
+	show_pic(ov_x - right > x ? ov_x - right : x, cut, x + w, y + h);
+}
+
 /* move the view to corner (nx, ny): copy what stays on the screen, draw
  * only the new edges */
 static void pan_to(long nx, long ny)
@@ -813,7 +989,8 @@ static void pan_to(long nx, long ny)
 		return;
 	if (dx >= vw || -dx >= vw || dy >= vh || -dy >= vh) {
 		render(0, 0, vw, vh);
-		show(0, 0, vw, vh);
+		show_pic(0, 0, vw, vh);
+		ov_move();
 		return;
 	}
 	/* fb and the window: the part that is still in view */
@@ -829,27 +1006,36 @@ static void pan_to(long nx, long ny)
 			else
 				memmove(r - dx, r, vw + dx);
 		}
-	GrCopyArea(win, gc, dx < 0 ? -dx : 0, TB_H + (dy < 0 ? -dy : 0),
-		   vw - abs(dx), vh - abs(dy), win, dx > 0 ? dx : 0,
-		   TB_H + (dy > 0 ? dy : 0), MWROP_COPY);
+	copy_view(dx, dy);
 	/* the new rows, then the new columns */
 	if (dy > 0) {
 		render(0, vh - dy, vw, vh);
-		show(0, vh - dy, vw, vh);
+		show_pic(0, vh - dy, vw, vh);
 	} else if (dy < 0) {
 		render(0, 0, vw, -dy);
-		show(0, 0, vw, -dy);
+		show_pic(0, 0, vw, -dy);
 	}
 	{
 		int r0 = dy > 0 ? 0 : -dy, r1 = dy > 0 ? vh - dy : vh;
 		if (dx > 0) {
 			render(vw - dx, r0, vw, r1);
-			show(vw - dx, r0, vw, r1);
+			show_pic(vw - dx, r0, vw, r1);
 		} else if (dx < 0) {
 			render(0, r0, -dx, r1);
-			show(0, r0, -dx, r1);
+			show_pic(0, r0, -dx, r1);
 		}
 	}
+	ov_move();
+}
+
+/* the view's middle to the picture point under view point (x, y) of the
+ * overview */
+static void ov_go(int x, int y)
+{
+	x -= ov_x + OV_PAD;
+	y -= ov_y + OV_PAD;
+	pan_to((long)((double)x * disp_w() / ov_w) - vw / 2,
+	       (long)((double)y * disp_h() / ov_h) - vh / 2);
 }
 
 /* a JPEG read smaller than the zoom wants: read it again with more
@@ -1475,6 +1661,8 @@ int main(int argc, char **argv)
 					if (ltop < 0)
 						ltop = 0;
 					draw_list();
+				} else if (ov_hit(b->x, b->y - TB_H)) {
+					zoom_step(up, vw / 2, vh / 2);
 				} else if (b->y >= TB_H) {
 					zoom_step(up, b->x, b->y - TB_H);
 				}
@@ -1506,6 +1694,14 @@ int main(int argc, char **argv)
 			}
 			if (!nlv)
 				break;
+			if (ov_hit(b->x, b->y - TB_H)) {
+				last_time = 0;	/* no double-click zoom here */
+				if (b->changebuttons & GR_BUTTON_L) {
+					dragging = 2;
+					ov_go(b->x, b->y - TB_H);
+				}
+				break;
+			}
 			if (b->changebuttons & GR_BUTTON_R) {
 				zoom_step(0, b->x, b->y - TB_H);
 			} else if (dbl) {
@@ -1528,7 +1724,9 @@ int main(int argc, char **argv)
 			/* only the last of a run of moves is drawn */
 			if (dragging && !(ev.mouse.buttons & GR_BUTTON_L))
 				dragging = 0;	/* its release went during a read */
-			if (dragging && GrQueueLength() == 0)
+			if (dragging == 2 && GrQueueLength() == 0)
+				ov_go(ev.mouse.x, ev.mouse.y - TB_H);
+			else if (dragging && GrQueueLength() == 0)
 				pan_to(drag_px - (ev.mouse.x - drag_x),
 				       drag_py - (ev.mouse.y - drag_y));
 			break;

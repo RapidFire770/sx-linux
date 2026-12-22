@@ -15,8 +15,8 @@
  * back. The desktop can't turn the computer off as a user: it ends with
  * SXDESK_POWEROFF or SXDESK_REBOOT and this program, still root, does it.
  *
- * Passwords are SHA-256 crypt with 1,000 rounds: the default 5,000 take
- * about 9 s on a 386SX/40, 1,000 about 3 s.
+ * The account files themselves are sxacct.h's; more accounts are made
+ * with User Accounts (sxusers).
  *
  * On a PC (make CC=gcc CFLAGS='-O2 -DHOSTTEST -DSYSROOT=\"/tmp/sxl\"'),
  * the account files are SYSROOT/etc/..., nothing is chowned and the
@@ -36,34 +36,19 @@
 #include <signal.h>
 #include <grp.h>
 #include <syslog.h>
-#include <crypt.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
-#include <sys/mount.h>
-#ifndef HOSTTEST
-#endif
 #include "nano-X.h"
 
 static GR_GC_ID gc;
 #include "sxfield.h"
+#include "sxacct.h"
 
-#ifndef SYSROOT
-#define SYSROOT		""
-#endif
 #ifndef BINDIR
 #define BINDIR		"/usr/bin/"
 #endif
-#define PASSWD		SYSROOT "/etc/passwd"
-#define SHADOW		SYSROOT "/etc/shadow"
-#define GROUP		SYSROOT "/etc/group"
-#define LAST_FILE	SYSROOT "/etc/sxlogin.last"	/* the last user name */
 
 #define SXDESK_POWEROFF	10	/* sxdesk's exit codes (sxdesk.c) */
 #define SXDESK_REBOOT	11
-
-#define FIRST_UID	1000
-#define USERS_GID	100
-#define WHEEL_GID	10
 
 #define C_BLACK		GR_RGB(0, 0, 0)
 #define C_DKGRAY	GR_RGB(128, 128, 128)
@@ -326,195 +311,7 @@ static void say(const char *s, int err)
 	GrFlush();
 }
 
-/* ---------- the account files ---------- */
-
-/*
- * Field n (from 0) of NAME's line in an account file, into out. Returns
- * 0 if there is no such line.
- */
-static int get_field(const char *file, const char *name, int n, char *out, int max)
-{
-	char buf[512], *p, *q;
-	FILE *f = fopen(file, "r");
-	int len = strlen(name), i, found = 0;
-
-	out[0] = '\0';
-	if (!f)
-		return 0;
-	while (fgets(buf, sizeof(buf), f))
-		if (!strncmp(buf, name, len) && buf[len] == ':') {
-			p = buf;
-			for (i = 0; i < n && p; i++)
-				if ((p = strchr(p, ':')) != NULL)
-					p++;
-			if (p) {
-				q = p + strcspn(p, ":\n");
-				i = q - p < max - 1 ? q - p : max - 1;
-				memcpy(out, p, i);
-				out[i] = '\0';
-			}
-			found = 1;
-			break;
-		}
-	fclose(f);
-	return found;
-}
-
-/*
- * Rewrite an account file: 'edit' gets each line (without its newline)
- * and may change it in place; 'add' (if not NULL) is put at the end.
- * Written beside and renamed, so a power cut leaves the old or the new.
- */
-static int rewrite(const char *file, int mode, void (*edit)(char *line, void *arg),
-		   void *arg, const char *add)
-{
-	char tmp[256], buf[512];
-	FILE *in, *out;
-	int fd, err = 0;
-
-	snprintf(tmp, sizeof(tmp), "%s+", file);
-	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
-	if (fd < 0 || !(out = fdopen(fd, "w")))
-		return -1;
-	fchmod(fd, mode);
-	if ((in = fopen(file, "r")) != NULL) {
-		while (fgets(buf, sizeof(buf) - 1, in)) {
-			buf[strcspn(buf, "\n")] = '\0';
-			if (!buf[0])
-				continue;
-			if (edit)
-				edit(buf, arg);
-			fprintf(out, "%s\n", buf);
-		}
-		fclose(in);
-	}
-	if (add)
-		fprintf(out, "%s\n", add);
-	fflush(out);
-	if (ferror(out) || fsync(fd) < 0)
-		err = -1;
-	if (fclose(out) < 0)
-		err = -1;
-	if (!err && rename(tmp, file) < 0)
-		err = -1;
-	if (err)
-		unlink(tmp);
-	return err;
-}
-
-/* root's shadow line gets a new password */
-static void edit_root(char *l, void *hash)
-{
-	char rest[512], *p;
-
-	if (strncmp(l, "root:", 5))
-		return;
-	p = strchr(l + 5, ':');
-	snprintf(rest, sizeof(rest), "%s", p ? p : ":0:0:99999:7:::");
-	snprintf(l, 500, "root:%s%s", (char *)hash, rest);
-}
-
-/* the group wheel gets a member */
-static void edit_wheel(char *l, void *name)
-{
-	int n = strlen(l);
-
-	if (strncmp(l, "wheel:", 6))
-		return;
-	snprintf(l + n, 500 - n, "%s%s", l[n - 1] == ':' ? "" : ",", (char *)name);
-}
-
-static void make_salt(char *out)
-{
-	static const char abc[] =
-		"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-	unsigned char r[16];
-	int i, fd = open("/dev/urandom", O_RDONLY);
-
-	if (fd < 0 || read(fd, r, sizeof(r)) != sizeof(r))
-		for (i = 0; i < 16; i++)
-			r[i] = (unsigned char)(rand() ^ (time(NULL) >> i));
-	if (fd >= 0)
-		close(fd);
-	strcpy(out, "$5$rounds=1000$");
-	for (i = 0; i < 16; i++)
-		out[15 + i] = abc[r[i] & 63];
-	strcpy(out + 31, "$");
-}
-
-static const char *hash_pw(const char *pw)
-{
-	char salt[40];
-
-	make_salt(salt);
-	return crypt(pw, salt);
-}
-
-/* is /data a part of its own (the FAT32 data part) */
-static int data_mounted(void)
-{
-	struct stat a, b;
-
-	return stat(SYSROOT "/data", &a) == 0 && stat(SYSROOT "/", &b) == 0 &&
-	       a.st_dev != b.st_dev;
-}
-
-/* copy a desktop setting from /etc into the new home, as the user's own */
-static void copy_conf(const char *from, const char *home, const char *name,
-		      uid_t uid, gid_t gid)
-{
-	char path[200], buf[512];
-	int in, out, n;
-
-	if ((in = open(from, O_RDONLY)) < 0)
-		return;
-	snprintf(path, sizeof(path), "%s/.%s", home, name);
-	out = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
-	if (out >= 0) {
-		while ((n = read(in, buf, sizeof(buf))) > 0)
-			if (write(out, buf, n) != n)
-				break;
-		close(out);
-#ifndef HOSTTEST
-		if (chown(path, uid, gid) < 0)
-			;
-#endif
-	}
-	close(in);
-	(void)uid, (void)gid;
-}
-
-static int valid_name(const char *s)
-{
-	int i;
-
-	if (!s[0] || strlen(s) > 31 || !(islower((unsigned char)s[0]) || s[0] == '_'))
-		return 0;
-	for (i = 1; s[i]; i++)
-		if (!islower((unsigned char)s[i]) && !isdigit((unsigned char)s[i]) &&
-		    s[i] != '_' && s[i] != '-')
-			return 0;
-	return 1;
-}
-
-/* the first free uid from FIRST_UID */
-static int free_uid(void)
-{
-	char buf[512], *p;
-	FILE *f = fopen(PASSWD, "r");
-	int uid = FIRST_UID, u;
-
-	if (!f)
-		return uid;
-	while (fgets(buf, sizeof(buf), f))
-		if ((p = strchr(buf, ':')) && (p = strchr(p + 1, ':'))) {
-			u = atoi(p + 1);
-			if (u >= uid && u < 60000)
-				uid = u + 1;
-		}
-	fclose(f);
-	return uid;
-}
+/* ---------- the accounts ---------- */
 
 /* is there a user account (uid FIRST_UID up to 59999) */
 static int have_user(char *first, int max)
@@ -546,11 +343,9 @@ static int have_user(char *first, int max)
 /* the Create Accounts button: check the fields, then make the accounts */
 static void create_accounts(void)
 {
-	char line[600], home[160], data_home[160], full[LINE + 1];
+	char line[64], full[LINE + 1];
 	const char *name = fld[F_USER].s, *h;
-	char *p;
 	int uid;
-	long days = time(NULL) / 86400;
 
 	if (need_root && !fld[F_ROOT1].s[0]) {
 		say("Choose a password for root.", 1);
@@ -582,61 +377,15 @@ static void create_accounts(void)
 		focus = F_PW2;
 		return;
 	}
-	/* no ':' or ',' in the full name: they separate the fields */
-	snprintf(full, sizeof(full), "%s", fld[F_FULL].s);
-	for (p = full; *p; p++)
-		if (*p == ':' || *p == ',')
-			*p = ' ';
-
 	say("Making the accounts. This takes a few seconds...", 0);
 	if (need_root) {
 		h = hash_pw(fld[F_ROOT1].s);
-		if (!h || h[0] != '$' || rewrite(SHADOW, 0600, edit_root, (void *)h, NULL) < 0)
+		if (!h || set_field(SHADOW, 0600, "root", 1, h) < 0)
 			goto fail;
 	}
-	if (!get_field(GROUP, "users", 0, line, sizeof(line)) &&
-	    rewrite(GROUP, 0644, NULL, NULL, "users:x:100:") < 0)
+	snprintf(full, sizeof(full), "%s", fld[F_FULL].s);
+	if (make_account(name, full, fld[F_PW1].s, 1, &uid) < 0)
 		goto fail;
-	if (!get_field(GROUP, "wheel", 0, line, sizeof(line)) &&
-	    rewrite(GROUP, 0644, NULL, NULL, "wheel:x:10:") < 0)
-		goto fail;
-	if (rewrite(GROUP, 0644, edit_wheel, (void *)name, NULL) < 0)
-		goto fail;
-
-	uid = free_uid();
-	snprintf(home, sizeof(home), "/home/%s", name);
-	snprintf(line, sizeof(line), "%s:x:%d:%d:%s:%s:/bin/sh", name, uid, USERS_GID,
-		 full, home);
-	if (rewrite(PASSWD, 0644, NULL, NULL, line) < 0)
-		goto fail;
-	h = hash_pw(fld[F_PW1].s);
-	if (!h || h[0] != '$')
-		goto fail;
-	snprintf(line, sizeof(line), "%s:%s:%ld:0:99999:7:::", name, h, days);
-	if (rewrite(SHADOW, 0600, NULL, NULL, line) < 0)
-		goto fail;
-
-	/* the home: on /data when it is there */
-	mkdir(SYSROOT "/home", 0755);
-	snprintf(home, sizeof(home), SYSROOT "/home/%s", name);
-	if (data_mounted()) {
-		mkdir(SYSROOT "/data/home", 0755);
-		snprintf(data_home, sizeof(data_home), SYSROOT "/data/home/%s", name);
-		mkdir(data_home, 0755);
-		if (symlink(data_home + strlen(SYSROOT), home) < 0 && errno != EEXIST)
-			goto fail;
-	} else {
-		if (mkdir(home, 0755) < 0 && errno != EEXIST)
-			goto fail;
-#ifndef HOSTTEST
-		if (chown(home, uid, USERS_GID) < 0)
-			goto fail;
-#endif
-	}
-	/* the desktop as root had it: icons, Files' panes, word wrap */
-	copy_conf(SYSROOT "/etc/sxdesk.icons", home, "sxdesk.icons", uid, USERS_GID);
-	copy_conf(SYSROOT "/etc/sxfiles.panes", home, "sxfiles.panes", uid, USERS_GID);
-	copy_conf(SYSROOT "/etc/sxedit.wrap", home, "sxedit.wrap", uid, USERS_GID);
 	sync();
 	syslog(LOG_NOTICE, "made the account %s (uid %d)", name, uid);
 
@@ -762,8 +511,7 @@ static void power(int reboot)
 
 static void sign_in(void)
 {
-	char hash[160], *name = fld[F_NAME].s;
-	const char *h;
+	char *name = fld[F_NAME].s, found[40];
 	int r;
 
 	if (!name[0]) {
@@ -772,15 +520,10 @@ static void sign_in(void)
 		return;
 	}
 	say("Checking...", 0);
-	hash[0] = '\0';
-	h = NULL;
-	if (get_field(PASSWD, name, 0, hash, sizeof(hash)) &&
-	    get_field(SHADOW, name, 1, hash, sizeof(hash)) &&
-	    hash[0] == '$')			/* locked ('!', '*') or empty: no */
-		h = crypt(fld[F_PW].s, hash);
+	r = get_field(PASSWD, name, 0, found, sizeof(found)) && check_pw(name, fld[F_PW].s);
 	memset(fld[F_PW].s, 0, LINE + 1);
 	field_init(&fld[F_PW].f, fld[F_PW].s, LINE, 0);
-	if (!h || strcmp(h, hash)) {
+	if (!r) {
 		syslog(LOG_WARNING, "failed sign-in as %s", name);
 		sleep(1);
 		say("The user name or password is wrong. Try again.", 1);
@@ -947,6 +690,9 @@ int main(void)
 			fld[F_NAME].s[n > 0 ? n : 0] = '\0';
 			fld[F_NAME].s[strcspn(fld[F_NAME].s, "\n")] = '\0';
 			close(i);
+			/* the account may be gone since (User Accounts) */
+			if (!get_field(PASSWD, fld[F_NAME].s, 0, hash, sizeof(hash)))
+				fld[F_NAME].s[0] = '\0';
 		}
 		if (!fld[F_NAME].s[0])
 			have_user(fld[F_NAME].s, LINE + 1);

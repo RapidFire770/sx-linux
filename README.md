@@ -38,6 +38,10 @@ moved over to SX-Linux's own display server, `sxwin`:
   use (yellow); click them for the System panel: a CPU graph of the last
   few minutes, the load, the number of processes, the time since
   start-up, and memory split into programs, disk cache and unused.
+  Beside them, two small computers show the network: a red cross means
+  that the router doesn't answer (it can take half a minute to notice a
+  pulled cable). Click it for the address, router, DNS servers and how
+  much was received and sent, and for a button to the network settings.
 - Desktop icons: double-click one to open it, drag it to move it.
   Drag a box over several to select them (Ctrl+click adds or takes away
   one), then drag them together or press Delete to take them off the
@@ -68,8 +72,11 @@ moved over to SX-Linux's own display server, `sxwin`:
   steps a second the Terminal kept up with; `sl -h` lists more).
 
 - Files (Start > System > Files, or the desktop icon), the SX-ELKS file
-  manager: tabs, two panes (View > Two Panes), copy, cut and paste,
-  several files at once, Rename, New Folder, Properties, tar files (Make
+  manager: an Up and a Home button (Home is your home folder, or the
+  one you picked with View > Set as Home Folder), tabs, two panes
+  (View > Two Panes), copy, cut and paste,
+  several files at once, Rename, New Folder, Properties, Permissions
+  (see "User accounts" below), tar files (Make
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
   (text files open in the Text Editor); right-click > Print... prints
@@ -105,8 +112,8 @@ moved over to SX-Linux's own display server, `sxwin`:
     scroll it; Esc (or the menu item again) goes back to editing.
 - Settings (Start > Settings, or right-click the desktop > Properties):
   the wallpaper and desktop colour, desktop sounds, the look of windows,
-  the Terminal's colours and text size, the mouse, and the date, time and
-  time zone. On the Appearance page, a colour scheme colours the title
+  the Terminal's colours and text size, the mouse, the date, time and
+  time zone, the network, and a page about the system. On the Appearance page, a colour scheme colours the title
   bars, their text and selected items (menus, lists, the dialogs of
   Files, the Store and the other programs); "Your own" scheme starts
   from the one you had: click a part (in the picture, or in the list
@@ -120,7 +127,16 @@ moved over to SX-Linux's own display server, `sxwin`:
   for pointing" can leave out the touchpad or the PS/2 mouse from the next
   restart. On the Date & Time page, "Set the clock from the internet"
   keeps the clock right while the network is up, and Set now asks once.
+  On the Network page, Automatic lets the router give the address (DHCP,
+  the default); By hand takes the address, mask, router and one or two
+  DNS servers you type. OK or Apply uses them at once, and Connect Again
+  starts the network again as it is set. If a wrong address cuts you off,
+  choose Automatic again. The System page lists the version of SX-Linux
+  and its kernel, the processor, memory, screen, disk, network card,
+  sound chip and the room left on each part of the card.
   Left and Right change the page, Up and Down the choice, Enter is OK.
+- `sxfetch` in the Terminal prints the System page's facts beside a small
+  picture of the laptop, like neofetch (`sxfetch -n`: only the facts).
 
 - Fractal (Start > Graphics > Fractal): draws the Mandelbrot set with
   the 387 and says how long it took: first the sums alone, then the
@@ -168,6 +184,14 @@ moved over to SX-Linux's own display server, `sxwin`:
   poppler-utils`); the store server says so when they are missing. It
   shows the first 30 pages, in four greys. `sxprint -v FILE` asks for a
   preview and lists its pages.
+  The last entry in the list of printers, "PDF file (on this laptop)",
+  needs no printer and no PC: Save PDF makes a PDF of a text file or a
+  picture on the laptop itself. Save as says where it goes (beside the
+  file, unless you type another name); choose the paper (Letter, A4,
+  Legal, or a page as big as the picture), portrait or landscape, and
+  the text size. In the Terminal: `sxpdf letter.txt` makes `letter.pdf`
+  (`sxpdf -s a4 -l FILE OUT.pdf` for A4 and landscape). JPEG and most
+  PNG pictures go into the PDF as they are, so that is quick.
 - Scan (Start > Accessories > Scan): scans a page on a scanner on the
   network, such as a printer that scans, through the PC that runs the
   store server, started with `--scan` (`python3 tools/store-server.py
@@ -197,7 +221,10 @@ moved over to SX-Linux's own display server, `sxwin`:
   and on the keys +, -, F and 1. The mouse wheel zooms where the
   pointer is (the tool bar shows the new percentage at once, and the
   picture follows once the wheel stops), a double-click zooms in there and the right button zooms
-  out. Drag the picture, or use the arrows, Page Up/Down, Home and End,
+  out. When the picture is bigger than the window, a small overview in
+  the bottom right corner shows the whole picture in white and the part
+  you see as a blue box: click in it to go there, or hold the button
+  and drag. Drag the picture, or use the arrows, Page Up/Down, Home and End,
   to move around in it. Maximize the window for a bigger view. Print
   sends the picture to the Print window, so the PC's printer prints it
   at its own resolution. The screen shows 16 colours, so pictures are
@@ -322,8 +349,35 @@ The desktop runs as you, not as root:
   wallpaper, the time zone and the mouse are the computer's, set in
   Settings.
 - ssh, telnet and FTP ask for a user name and password: yours, or root's.
-- To add another account: `sudo adduser NAME`, then `sudo addgroup NAME
-  wheel` if it may use sudo. `sudo passwd NAME` changes a password.
+
+More accounts, groups and passwords are made in **User Accounts** (Start >
+System > User Accounts). The first change asks for your own password,
+like `sudo`, and it is good for 5 minutes.
+
+- Users: New... makes an account. Pick one to change its full name, to
+  make it an administrator (one who may use Settings, the Store, Backup,
+  the USB stick and `sudo`) or a standard user, to stop it from signing
+  in, to shut its home folder to others, or to put it in groups. Save
+  keeps the changes. Change Password... sets a new password. Delete...
+  asks whether the home folder and its files go too; if they stay, a new
+  account of the same name gets them back. You can't delete yourself or
+  take your own rights away.
+- Groups: New..., Delete..., and a tick for each member. A new group
+  counts from the member's next sign-in.
+- A standard user can open the window too, to change their own password.
+- Only the first account's home folder is on `/data`: that part is FAT32,
+  which can't keep files apart by owner. The others get theirs on the
+  Linux part of the card (`/home/NAME`, about 180 MB free for all), where
+  nobody else can change them.
+
+**Permissions...** in Files (right-click a file or folder, or the File
+menu) shows who owns it, its group, and who may read, write, and run or
+open it: the owner, the group, everyone else. "Everything inside the
+folder too" does the whole folder. You can change your own files; an
+administrator can change any, and give them to another user or group,
+after typing their password. So a folder for a few people is: make a group,
+tick its members, then give the folder that group and tick Write for it.
+Files on `/data` and on FAT USB sticks have no permissions to change.
 
 A card updated from an older version (no passwords yet) shows the Set Up
 window at its next start, and keeps its desktop icons and Files settings.

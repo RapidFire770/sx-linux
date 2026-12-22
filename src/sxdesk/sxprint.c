@@ -14,6 +14,12 @@
  * in the Store). An older server without /options.txt gives the copies,
  * pages and layout only.
  *
+ * The last "printer" in the list is a PDF file, made on the laptop by
+ * sxpdf (src/sxpdf), so there is always something to print to: it is
+ * there at once, while a child process still asks the PC for its
+ * printers (fetch_printers), and stays the choice if the PC doesn't
+ * answer. It has its own choices (paper, text size) and a "Save as" box.
+ *
  *   sxprint FILE                 the Print window
  *   sxprint -t [-P printer] [-n copies] [-L] [-p PAGES] [-o KEY=VALUE]... FILE
  *                                print without the window (default printer)
@@ -34,8 +40,8 @@
  * sxgrey.h). Print there prints, Close goes back to the choices.
  *
  * Keys: Up/Down choose the printer, + and - the copies, L landscape,
- * V preview first, Enter prints, Esc closes. Click Pages to type page
- * numbers. A choice box opens a list: click, the wheel, or Up/Down and
+ * V preview first, Enter prints, Esc closes. Click Pages (or press Tab)
+ * to type page numbers, or Save as for the PDF's name. A choice box opens a list: click, the wheel, or Up/Down and
  * Enter pick from it. In the preview, Left/Right (PgUp/PgDn) turn the
  * pages, Enter prints and Esc closes it.
  *
@@ -53,7 +59,14 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <signal.h>
+#include <strings.h>
 #include "nano-X.h"
+
+#ifndef BINDIR
+#define BINDIR		"/usr/bin/"
+#endif
+#define SXPDF		BINDIR "sxpdf"
 
 #define CONF_FILE	"/etc/sxstore.conf"	/* the Store's server */
 #define PRINT_MAX	(4L * 1024 * 1024)	/* the server's limit */
@@ -96,6 +109,7 @@
 struct printer {
 	char name[40];
 	int def;
+	int pdf;			/* the PDF file, not a printer */
 };
 
 static GR_WINDOW_ID win;
@@ -127,6 +141,24 @@ static char pv_why[72];			/* why there is none */
 #include "sxgrey.h"
 #include "sxuser.h"
 static struct field pf;
+
+static char save_as[256];		/* the PDF file's name */
+static char asked[256];			/* the name "replace it?" was said for */
+static struct field sf;
+static char list_buf[768];		/* the PC's answer to /printers.txt */
+static int list_len;
+static int list_fd = -1;		/* the child asking for the printers */
+static int list_pid;
+static int pdf_fd = -1;			/* sxpdf's output while it works */
+static int pdf_pid;
+static char pdf_out[160];		/* what it said */
+static int pdf_len;
+static int touched;			/* a key or click before the list came */
+
+static int is_pdf(void)
+{
+	return npr > 0 && prs[sel].pdf;
+}
 
 /* ---------- drawing ---------- */
 
@@ -264,13 +296,26 @@ static void draw_pages(void)
 		text(C_DKGRAY, x + 5, y + (BOX_H - font_h) / 2, "All");
 }
 
+/* the PDF file's name, where a printer has its copies and pages */
+static void draw_save(void)
+{
+	int x = box_x(0), y = item_y(0), w = box_x(1) + BOX_W - x;
+
+	sunken(x, y, w, BOX_H);
+	field_draw(&sf, win, x + 2, y + 2, w - 4, BOX_H - 4, pages_focus);
+}
+
 static void draw_options(void)
 {
 	static const char *const fixed[2] = { "Copies:", "Pages:" };
 	int k;
 
 	fill(C_FACE, 0, OPT_Y - 4, WIN_W, BTN_Y - OPT_Y + 2);
-	for (k = 0; k < 2 + nch; k++) {
+	if (is_pdf()) {
+		text(C_BLACK, item_x(0) + 4, item_y(0) + (BOX_H - font_h) / 2, "Save as:");
+		draw_save();
+	}
+	for (k = is_pdf() ? 2 : 0; k < 2 + nch; k++) {
 		char lab[20];
 
 		if (k < 2)
@@ -287,7 +332,7 @@ static void draw_options(void)
 	}
 }
 
-static void checkbox(int x, int y, int on, const char *label)
+static void checkbox(int x, int y, int on, const char *label, int able)
 {
 	fill(C_WHITE, x + 2, y + 2, 9, 9);
 	sunken(x, y, 13, 13);
@@ -295,18 +340,20 @@ static void checkbox(int x, int y, int on, const char *label)
 		int i;
 
 		for (i = 0; i < 3; i++) {	/* a tick */
-			line(C_BLACK, x + 3, y + 5 + i, x + 5, y + 7 + i);
-			line(C_BLACK, x + 5, y + 7 + i, x + 9, y + 3 + i);
+			line(able ? C_BLACK : C_DKGRAY, x + 3, y + 5 + i, x + 5, y + 7 + i);
+			line(able ? C_BLACK : C_DKGRAY, x + 5, y + 7 + i, x + 9, y + 3 + i);
 		}
 	}
-	text(C_BLACK, x + 20, y + (13 - font_h) / 2, label);
+	text(able ? C_BLACK : C_DKGRAY, x + 20, y + (13 - font_h) / 2, label);
 }
 
 static void draw_buttons(void)
 {
 	fill(C_FACE, 0, BTN_Y, WIN_W, BTN_H);
-	checkbox(12, BTN_Y + (BTN_H - 13) / 2, preview_on, "Preview first");
-	button(WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, "Print", npr > 0);
+	/* the PC draws the previews, from what a printer would get */
+	checkbox(12, BTN_Y + (BTN_H - 13) / 2, preview_on, "Preview first", !is_pdf());
+	button(WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, is_pdf() ? "Save PDF" : "Print",
+	       npr > 0 && pdf_fd < 0);
 	button(WIN_W - BTN_W - 10, BTN_Y, BTN_W, "Cancel", 1);
 }
 
@@ -373,33 +420,41 @@ static int open_server(void)
 	return fd;
 }
 
-/* "name|1|" lines into prs[], the default first chosen */
-static void load_printers(void)
+/* GET /printers.txt into buf; its length, or -1 with the reason in why */
+static int fetch_printers(char *buf, int size, char *why, int wsize)
 {
-	static char buf[768];
-	char req[96], why[64], *p, *e, *bar;
-	int fd, n, len;
+	char req[96];
+	int fd, n, len = -1;
 
-	npr = sel = top = 0;
-	fd = open_server();
-	if (fd < 0)
-		return;
+	if (!server[0]) {
+		snprintf(why, wsize, "No server yet: set it with Server... in the Store");
+		return -1;
+	}
+	fd = net_server(server, host, sizeof(host));
+	if (fd < 0) {
+		snprintf(why, wsize, "No printers: can't reach the server at %s", server);
+		return -1;
+	}
 	snprintf(req, sizeof(req), "GET /printers.txt HTTP/1.0\r\nHost: %s\r\n\r\n", host);
-	len = -1;
 	if (net_write_all(fd, req, strlen(req)) == 0)
-		len = net_reply(fd, buf, sizeof(buf), why, sizeof(why));
+		len = net_reply(fd, buf, size, why, wsize);
 	else
-		strcpy(why, "The server closed the connection");
-	while (len >= 0 && len < (int)sizeof(buf) - 1 &&
-	       (n = read(fd, buf + len, sizeof(buf) - 1 - len)) > 0)
+		snprintf(why, wsize, "The server closed the connection");
+	while (len >= 0 && len < size - 1 && (n = read(fd, buf + len, size - 1 - len)) > 0)
 		len += n;
 	close(fd);
-	if (len < 0) {
-		say(why);
-		return;
-	}
-	buf[len] = '\0';
-	for (p = buf; *p && npr < MAXPR; p = e) {
+	if (len >= 0)
+		buf[len] = '\0';
+	return len;
+}
+
+/* "name|1|" lines into prs[], the default first chosen */
+static void parse_printers(char *buf)
+{
+	char *p, *e, *bar;
+
+	npr = sel = top = 0;
+	for (p = buf; *p && npr < MAXPR - 1; p = e) {
 		e = strchr(p, '\n');
 		if (e)
 			*e++ = '\0';
@@ -409,6 +464,7 @@ static void load_printers(void)
 		if (!bar || bar == p)
 			continue;
 		*bar = '\0';
+		memset(&prs[npr], 0, sizeof(prs[npr]));
 		snprintf(prs[npr].name, sizeof(prs[npr].name), "%s", p);
 		prs[npr].def = bar[1] == '1';
 		if (prs[npr].def)
@@ -417,10 +473,55 @@ static void load_printers(void)
 	}
 	if (sel >= ROWS)
 		top = sel - ROWS + 1;
-	if (!npr)
-		say("The PC has no printers set up");
-	else if (!text_mode)
-		say(npr == 1 ? "1 printer on the PC" : "Choose a printer");
+}
+
+static void load_printers(void)
+{
+	char why[80];
+
+	if (fetch_printers(list_buf, sizeof(list_buf), why, sizeof(why)) < 0)
+		say(why);
+	else {
+		parse_printers(list_buf);
+		if (!npr)
+			say("The PC has no printers set up");
+	}
+}
+
+/*
+ * The window asks in a child process, so a PC that is switched off (10
+ * seconds) doesn't hold up someone who wants a PDF file. The child sends
+ * the list, or "!" and the reason, through a pipe (list_input).
+ */
+static void ask_printers(void)
+{
+	char why[80];
+	int p[2], pid, n;
+
+	if (pipe(p) < 0)
+		return;
+	pid = fork();
+	if (pid == 0) {
+		close(p[0]);
+		alarm(60);		/* never longer than that */
+		n = fetch_printers(list_buf, sizeof(list_buf), why, sizeof(why));
+		if (n < 0) {
+			write(p[1], "!", 1);
+			write(p[1], why, strlen(why));
+		} else
+			net_write_all(p[1], list_buf, n);
+		_exit(0);
+	}
+	close(p[1]);
+	if (pid < 0) {
+		close(p[0]);
+		return;
+	}
+	list_pid = pid;
+	fcntl(p[0], F_SETFD, FD_CLOEXEC);
+	list_fd = p[0];
+	list_len = 0;
+	GrRegisterInput(list_fd);
 }
 
 /* URL-encode s onto the end of out */
@@ -455,6 +556,73 @@ static void layout_opt(void)
 	choice_value(c, "portrait", "Portrait");
 	choice_value(c, "landscape", "Landscape");
 	c->cur = landscape;
+}
+
+/* is the file a picture, going by its name? */
+static int is_picture(void)
+{
+	static const char *const ext[] = {
+		".jpg", ".jpeg", ".png", ".bmp", ".gif", ".ppm", ".pgm"
+	};
+	const char *dot = strrchr(file, '.');
+	unsigned i;
+
+	for (i = 0; dot && i < sizeof(ext) / sizeof(ext[0]); i++)
+		if (!strcasecmp(dot, ext[i]))
+			return 1;
+	return 0;
+}
+
+/* the PDF file's choices, for sxpdf */
+static void pdf_options(void)
+{
+	struct choice *c;
+
+	layout_opt();
+	if (is_picture()) {
+		choice_value(&ch[0], "auto", "Automatic");
+		ch[0].cur = 2;
+	}
+	c = choice_add("paper", "Paper");
+	choice_value(c, "letter", "Letter");
+	choice_value(c, "a4", "A4");
+	choice_value(c, "legal", "Legal");
+	if (is_picture())
+		choice_value(c, "picture", "Picture's size");
+	else {
+		c = choice_add("size", "Text size");
+		choice_value(c, "8", "Small");
+		choice_value(c, "10", "Normal");
+		choice_value(c, "12", "Large");
+		c->cur = c->def = 1;
+	}
+}
+
+/* the first name for the PDF: the file's with .pdf, in its folder (or the
+ * home folder, if that can't be written), and not one that is there */
+static void pdf_name(void)
+{
+	const char *base = strrchr(file, '/'), *dot, *home = getenv("HOME");
+	char dir[200], cwd[200];
+	int n, len;
+
+	if (base) {
+		snprintf(dir, sizeof(dir), "%.*s", (int)(base - file), file);
+		base++;
+	} else {
+		base = file;
+		snprintf(dir, sizeof(dir), "%s", getcwd(cwd, sizeof(cwd)) ? cwd : ".");
+		if (!strcmp(dir, "/"))
+			dir[0] = '\0';
+	}
+	if (access(dir[0] ? dir : "/", W_OK) < 0 || !strcmp(dir, "/tmp"))
+		snprintf(dir, sizeof(dir), "%s", home && strcmp(home, "/") ? home : "");
+	dot = strrchr(base, '.');
+	len = dot && dot != base ? (int)(dot - base) : (int)strlen(base);
+	snprintf(save_as, sizeof(save_as), "%s/%.*s.pdf", dir, len, base);
+	for (n = 2; n < 100 && access(save_as, F_OK) == 0; n++)
+		snprintf(save_as, sizeof(save_as), "%s/%.*s-%d.pdf", dir, len, base, n);
+	field_init(&sf, save_as, sizeof(save_as) - 1, 0);
 }
 
 /* what the chosen printer can do; an older server has no /options.txt */
@@ -741,8 +909,7 @@ static void set_copies(int n)
 
 static void set_landscape(int on)
 {
-	landscape = on;
-	ch[0].cur = on;
+	landscape = ch[0].cur = on;	/* its values are in that order */
 	draw_choice(2);
 }
 
@@ -751,7 +918,10 @@ static void set_pages_focus(int on)
 	if (pages_focus == on)
 		return;
 	pages_focus = on;
-	draw_pages();
+	if (is_pdf())
+		draw_save();
+	else
+		draw_pages();
 }
 
 /* a new printer: its own choices */
@@ -759,6 +929,16 @@ static void new_printer(void)
 {
 	if (!npr)
 		return;
+	pages_focus = 0;
+	if (is_pdf()) {
+		pdf_options();
+		draw_options();
+		draw_buttons();
+		say(list_fd >= 0 ? "Asking the PC for its printers..." :
+		    "The laptop makes the PDF file itself");
+		return;
+	}
+	draw_buttons();
 	say("Asking the PC what this printer can do...");
 	load_options(prs[sel].name);
 	draw_options();
@@ -905,10 +1085,169 @@ static void do_print(void)
 	}
 }
 
+/* start sxpdf; pdf_input() gets what it says */
+static void save_pdf(void)
+{
+	const char *lay = choice_get("layout"), *size = choice_get("size");
+	char *arg[12];
+	int p[2], n = 0, len;
+
+	if (pdf_fd >= 0)
+		return;
+	len = strlen(save_as);
+	while (len && save_as[len - 1] == ' ')
+		save_as[--len] = '\0';
+	if (!len || save_as[len - 1] == '/') {
+		say("Type a name for the PDF file in Save as");
+		set_pages_focus(1);
+		return;
+	}
+	if ((len < 4 || strcasecmp(save_as + len - 4, ".pdf")) &&
+	    len + 4 < (int)sizeof(save_as)) {
+		strcat(save_as, ".pdf");
+		draw_save();
+	}
+	if (access(save_as, F_OK) == 0 && strcmp(save_as, asked)) {
+		strcpy(asked, save_as);
+		say("That file is there already. Save PDF again replaces it.");
+		return;
+	}
+	arg[n++] = "sxpdf";
+	arg[n++] = "-s";
+	arg[n++] = (char *)choice_get("paper");
+	if (!strcmp(lay, "landscape"))
+		arg[n++] = "-l";
+	else if (!strcmp(lay, "portrait"))
+		arg[n++] = "-p";
+	if (size[0]) {
+		arg[n++] = "-f";
+		arg[n++] = (char *)size;
+	}
+	arg[n++] = "--";
+	arg[n++] = (char *)file;
+	arg[n++] = save_as;
+	arg[n] = NULL;
+	if (pipe(p) < 0)
+		return;
+	pdf_pid = fork();
+	if (pdf_pid == 0) {
+		dup2(p[1], 1);
+		close(p[0]);
+		close(p[1]);
+		execv(SXPDF, arg);
+		printf("The PDF maker (sxpdf) isn't on this card\n");
+		fflush(stdout);
+		_exit(1);
+	}
+	close(p[1]);
+	if (pdf_pid < 0) {
+		close(p[0]);
+		say("Not enough memory to make the PDF file");
+		return;
+	}
+	pdf_fd = p[0];
+	pdf_len = 0;
+	GrRegisterInput(pdf_fd);
+	draw_buttons();
+	say("Making the PDF file...");
+}
+
+/*
+ * The end, from Cancel, Esc, the close button or a finished PDF. A child
+ * still at work goes too: sxpdf takes its half file away, and the one
+ * asking for printers holds a copy of our connection to sxwin, which
+ * would keep the window on the screen until it is done.
+ */
+static void leave(void)
+{
+	if (pdf_fd >= 0)
+		kill(pdf_pid, SIGTERM);
+	if (list_fd >= 0)
+		kill(list_pid, SIGKILL);
+	GrClose();
+	exit(0);
+}
+
+/* sxpdf's one line, then the end: it is done */
+static void pdf_input(void)
+{
+	int n = read(pdf_fd, pdf_out + pdf_len, sizeof(pdf_out) - 1 - pdf_len);
+
+	if (n > 0) {
+		pdf_len += n;
+		if (pdf_len < (int)sizeof(pdf_out) - 1)
+			return;
+	}
+	GrUnregisterInput(pdf_fd);
+	close(pdf_fd);
+	pdf_fd = -1;
+	pdf_out[pdf_len] = '\0';
+	pdf_out[strcspn(pdf_out, "\n")] = '\0';
+	draw_buttons();
+	say(pdf_out[0] ? pdf_out : "The PDF maker stopped: not enough memory?");
+	if (!strncmp(pdf_out, "Saved ", 6)) {
+		GrFlush();
+		sleep(2);		/* time to read it */
+		leave();
+	}
+}
+
+/* the PDF file as the last entry of the list (a PDF needs none) */
+static void add_pdf(void)
+{
+	const char *dot = strrchr(file, '.');
+
+	if ((dot && !strcasecmp(dot, ".pdf")) || npr >= MAXPR)
+		return;
+	memset(&prs[npr], 0, sizeof(prs[npr]));
+	strcpy(prs[npr].name, "PDF file (on this laptop)");
+	prs[npr].pdf = 1;
+	npr++;
+}
+
+/* the PC's printers came, or why they didn't */
+static void list_input(void)
+{
+	int n = read(list_fd, list_buf + list_len, sizeof(list_buf) - 1 - list_len);
+	int keep = touched && is_pdf(), had = npr;
+	char why[80];
+
+	if (n > 0) {
+		list_len += n;
+		if (list_len < (int)sizeof(list_buf) - 1)
+			return;
+	}
+	GrUnregisterInput(list_fd);
+	close(list_fd);
+	list_fd = -1;
+	list_buf[list_len] = '\0';
+	if (list_buf[0] == '!' || !list_buf[0]) {
+		snprintf(why, sizeof(why), "%s", list_buf[0] ? list_buf + 1 :
+			 "The PC has no printers set up");
+		say(why);
+		return;
+	}
+	parse_printers(list_buf);
+	add_pdf();
+	if (keep) {			/* working on a PDF already */
+		sel = npr - 1;
+		if (sel >= ROWS)
+			top = sel - ROWS + 1;
+	}
+	draw_list();
+	if (keep)
+		say(npr > had ? "The PC's printers are in the list now" :
+		    "The PC has no printers set up");
+	else
+		new_printer();
+}
+
 /* Print: a preview first when that is ticked */
 static void print_button(void)
 {
-	if (preview_on)
+	if (is_pdf())
+		save_pdf();
+	else if (preview_on)
 		open_preview();
 	else
 		do_print();
@@ -983,7 +1322,13 @@ static void click(GR_EVENT_BUTTON *e)
 		}
 		return;
 	}
-	if (in_rect(x, y, box_x(1), item_y(1), BOX_W, BOX_H)) {
+	if (is_pdf() && in_rect(x, y, box_x(0), item_y(0), box_x(1) + BOX_W - box_x(0), BOX_H)) {
+		set_pages_focus(1);
+		field_click(&sf, x - box_x(0) - 2);
+		draw_save();
+		return;
+	}
+	if (!is_pdf() && in_rect(x, y, box_x(1), item_y(1), BOX_W, BOX_H)) {
 		set_pages_focus(1);
 		return;
 	}
@@ -998,11 +1343,12 @@ static void click(GR_EVENT_BUTTON *e)
 		}
 		return;
 	}
-	if (in_rect(x, y, box_x(0) + NUM_W + 4, item_y(0) - 1, BOX_H, BTN_H)) {
+	if (!is_pdf() && in_rect(x, y, box_x(0) + NUM_W + 4, item_y(0) - 1, BOX_H, BTN_H)) {
 		set_copies(copies - 1);
 		return;
 	}
-	if (in_rect(x, y, box_x(0) + NUM_W + 6 + BOX_H, item_y(0) - 1, BOX_H, BTN_H)) {
+	if (!is_pdf() &&
+	    in_rect(x, y, box_x(0) + NUM_W + 6 + BOX_H, item_y(0) - 1, BOX_H, BTN_H)) {
 		set_copies(copies + 1);
 		return;
 	}
@@ -1011,14 +1357,12 @@ static void click(GR_EVENT_BUTTON *e)
 			choice_popup(win, k - 2, box_x(k), item_y(k), BOX_W, BOX_H, WIN_W, WIN_H);
 			return;
 		}
-	if (in_rect(x, y, 10, BTN_Y, 110, BTN_H))
+	if (!is_pdf() && in_rect(x, y, 10, BTN_Y, 110, BTN_H))
 		set_preview_on(!preview_on);
 	else if (in_rect(x, y, WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, BTN_H))
 		print_button();
-	else if (in_rect(x, y, WIN_W - BTN_W - 10, BTN_Y, BTN_W, BTN_H)) {
-		GrClose();
-		exit(0);
-	}
+	else if (in_rect(x, y, WIN_W - BTN_W - 10, BTN_Y, BTN_W, BTN_H))
+		leave();
 }
 
 static void key(int ch)
@@ -1030,24 +1374,26 @@ static void key(int ch)
 			print_button();
 		else if (ch == MWKEY_ESCAPE || ch == '\t')
 			set_pages_focus(0);
-		else if (field_key(&pf, ch, NULL))
+		else if (is_pdf()) {
+			if (field_key(&sf, ch, NULL))
+				draw_save();
+		} else if (field_key(&pf, ch, NULL))
 			draw_pages();
 		return;
 	}
 	switch (ch) {
 	case MWKEY_UP:       select_row(sel - 1); break;
 	case MWKEY_DOWN:     select_row(sel + 1); break;
-	case '+': case '=':  set_copies(copies + 1); return;
-	case '-':            set_copies(copies - 1); return;
+	case '+': case '=':  if (!is_pdf()) set_copies(copies + 1); return;
+	case '-':            if (!is_pdf()) set_copies(copies - 1); return;
 	case '\t':           set_pages_focus(1); return;
 	case 'l': case 'L':  set_landscape(!landscape); return;
-	case 'v': case 'V':  set_preview_on(!preview_on); return;
+	case 'v': case 'V':  if (!is_pdf()) set_preview_on(!preview_on); return;
 	case MWKEY_ENTER: case '\n':
 		print_button();
 		return;
 	case MWKEY_ESCAPE:
-		GrClose();
-		exit(0);
+		leave();
 	}
 	if (sel != old)
 		new_printer();
@@ -1109,12 +1455,14 @@ int main(int argc, char **argv)
 		if (ev.type == GR_EVENT_TYPE_CLOSE_REQ)
 			return 0;
 	}
+	add_pdf();
+	if (npr) {
+		pdf_options();
+		pdf_name();
+	}
 	draw_all();
 	GrFlush();
-	load_printers();
-	draw_list();
-	draw_buttons();
-	new_printer();
+	ask_printers();
 
 	for (;;) {
 		if (ex_on)
@@ -1124,7 +1472,7 @@ int main(int argc, char **argv)
 		n = choice_event(&ev);
 		if (n >= 0) {		/* a new value from a list */
 			if (n == 0)
-				landscape = ch[0].cur;
+				landscape = ch[0].cur == 1;
 			draw_choice(n + 2);
 		}
 		if (n != -1)
@@ -1141,13 +1489,21 @@ int main(int argc, char **argv)
 				draw_pwin_buttons();
 			}
 			break;
+		case GR_EVENT_TYPE_FDINPUT:
+			if (ev.fdinput.fd == list_fd)
+				list_input();
+			else if (ev.fdinput.fd == pdf_fd)
+				pdf_input();
+			break;
 		case GR_EVENT_TYPE_BUTTON_DOWN:
+			touched = 1;
 			if (pwin && ev.button.wid == pwin)
 				pwin_click(&ev.button);
 			else
 				click(&ev.button);
 			break;
 		case GR_EVENT_TYPE_KEY_DOWN:
+			touched = 1;
 			if (pwin && ev.keystroke.wid == pwin)
 				pwin_key(ev.keystroke.ch);
 			else
@@ -1158,8 +1514,7 @@ int main(int argc, char **argv)
 				close_preview();
 				break;
 			}
-			GrClose();
-			return 0;
+			leave();
 		}
 	}
 }

@@ -30,3 +30,6 @@ __pycache__/
 /src/sxdesk/sxmount
 /src/sudo/sudo
 /src/sl/sl
+/src/sxpdf/sxpdf
+/src/sxfetch/sxfetch
+/src/sxdesk/sxusers

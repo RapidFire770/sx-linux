@@ -21,7 +21,9 @@
 
 #include "sxtheme.h"		/* the selected row: call theme_load() */
 
+#ifndef CHOICE_VALS
 #define CHOICE_VALS	16		/* values a choice can have */
+#endif
 #define CHOICE_ROW	16		/* a row of an open list */
 #define CHOICE_ROWS	12		/* rows a list shows at once */
 #define CHOICE_SAME	(-2)		/* choice_event(): used, nothing changed */

@@ -301,6 +301,67 @@ def monitor16(screen='t'):
     return i
 
 
+def net16(on=True):
+    """two computers on a wire; not connected: grey, with a red cross"""
+    i = Icon(16)
+
+    def pc(x, y, screen):
+        i.fill('l', x, y, x + 8, y + 6)
+        i.box('k', x, y, x + 8, y + 6)
+        i.fill(screen, x + 2, y + 2, x + 6, y + 4)
+        i.line('d', x + 2, y + 8, x + 6, y + 8)
+        i.line('k', x + 1, y + 7, x + 7, y + 7)
+    pc(7, 0, 'C' if on else 'd')
+    pc(0, 5, 'C' if on else 'd')
+    i.line('k', 11, 9, 11, 14)
+    i.line('k', 4, 14, 11, 14)
+    if not on:
+        for k in range(7):
+            for w in (0, 1):
+                i.px('R', 8 + k + w, 8 + k)
+                i.px('R', 14 - k + w, 8 + k)
+    return i
+
+
+def netoff16():
+    return net16(False)
+
+
+def info16():
+    i = Icon(16)
+    i.oval('w', 1, 1, 14, 14, outline='k')
+    i.fill('B', 7, 3, 8, 4)
+    i.fill('B', 6, 6, 8, 6)
+    i.fill('B', 7, 7, 8, 11)
+    i.fill('B', 6, 12, 9, 12)
+    return i
+
+
+def users16():
+    """two people, the one behind in blue"""
+    i = Icon(16)
+    i.oval('y', 8, 1, 13, 6, outline='k')
+    i.fill('b', 7, 9, 14, 13)
+    i.box('k', 6, 8, 15, 14)
+    i.oval('y', 2, 3, 7, 8, outline='k')
+    i.fill('R', 1, 11, 8, 14)
+    i.box('k', 0, 10, 9, 15)
+    return i
+
+
+def users32():
+    i = Icon(32)
+    i.oval('y', 17, 2, 26, 12, outline='k')
+    i.fill('b', 14, 16, 29, 26)
+    i.box('k', 13, 15, 30, 27)
+    i.line('B', 14, 16, 29, 16)
+    i.oval('y', 5, 6, 14, 16, outline='k')
+    i.fill('r', 2, 20, 17, 30)
+    i.box('k', 1, 19, 18, 31)
+    i.line('R', 2, 20, 17, 20)
+    return i
+
+
 def shutdown16():
     i = monitor16('b')
     # moon
@@ -474,6 +535,21 @@ def upfolder16():
         i.line('g', 5, 9, 7, 7)
         i.line('g', 10, 9, 8, 7)
     return folder16(arrow)
+
+
+def home16():
+    """a house: Files' Home button"""
+    i = Icon(16)
+    i.fill('k', 2, 7, 13, 14)                  # walls
+    i.fill('w', 3, 7, 12, 13)
+    i.fill('R', 11, 2, 12, 4)                  # chimney
+    for r in range(7):                         # roof
+        i.line('R', 7 - r, 1 + r, 8 + r, 1 + r)
+    i.line('k', 7, 0, 0, 7)
+    i.line('k', 8, 0, 15, 7)
+    i.fill('o', 8, 10, 10, 13)                 # door
+    i.fill('C', 4, 9, 5, 10)                   # window
+    return i
 
 
 def doc16():
@@ -778,7 +854,8 @@ def app32():
 
 # file manager icons go to fileicons.h, not icons.h
 FILE_ICONS = [
-    ('folder16', folder16), ('upfolder16', upfolder16), ('doc16', doc16),
+    ('folder16', folder16), ('upfolder16', upfolder16), ('home16', home16),
+    ('doc16', doc16),
     ('text16', text16), ('exe16', lambda: app16()), ('pic16', lambda: image16()),
 ]
 
@@ -799,6 +876,8 @@ ICONS = [
     ('trash32', trash32), ('trash16', trash16), ('trashfull32', trashfull32),
     ('backup32', backup32), ('backup16', backup16),
     ('scan32', scan32), ('scan16', scan16), ('print16', print16),
+    ('net16', net16), ('netoff16', netoff16), ('info16', info16),
+    ('users32', users32), ('users16', users16),
     ('usb32', usb32), ('usb16', usb16),
     ('clock32', clock32), ('world32', world32), ('tetris32', tetris32),
     ('app32', app32),
