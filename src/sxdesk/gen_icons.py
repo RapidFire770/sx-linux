@@ -362,6 +362,27 @@ def users32():
     return i
 
 
+def pulse(i, pts):
+    """a green line on a black screen, as System Monitor's graphs"""
+    for a, b in zip(pts, pts[1:]):
+        i.line('G', a[0], a[1], b[0], b[1])
+    return i
+
+
+def monit16():
+    i = Icon(16)
+    i.bevel(0, 1, 15, 14)
+    i.fill('k', 2, 3, 12, 11)
+    return pulse(i, [(2, 8), (4, 8), (6, 4), (8, 10), (10, 7), (12, 7)])
+
+
+def monit32():
+    i = monitor32('k')
+    for y in (8, 13):
+        i.line('g', 6, y, 26, y)
+    return pulse(i, [(6, 12), (10, 12), (13, 5), (16, 16), (19, 9), (21, 12), (26, 12)])
+
+
 def shutdown16():
     i = monitor16('b')
     # moon
@@ -879,6 +900,7 @@ ICONS = [
     ('net16', net16), ('netoff16', netoff16), ('info16', info16),
     ('users32', users32), ('users16', users16),
     ('usb32', usb32), ('usb16', usb16),
+    ('monit32', monit32), ('monit16', monit16),
     ('clock32', clock32), ('world32', world32), ('tetris32', tetris32),
     ('app32', app32),
     ('fract32', lambda: fract(32)), ('fract16', lambda: fract(16)),

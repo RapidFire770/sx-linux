@@ -12,8 +12,8 @@ What you get:
 - **A real desktop**: icons, a taskbar, a Start menu, and windows you can
   drag, resize and snap to half of the screen.
 - **Everyday programs**: Files, Terminal, Text Editor, Image Viewer,
-  Calculator, Settings, Minesweeper, Tetris, and a Music Player for the
-  laptop's FM sound chip.
+  System Monitor, Calculator, Settings, Minesweeper, Tetris, and a Music
+  Player for the laptop's FM sound chip.
 - **Your network**: ssh, telnet and FTP into the laptop, and printing,
   scanning and backups through a PC.
 - **USB sticks**, user accounts with passwords, and updates from the
@@ -218,6 +218,25 @@ Put your own songs in `/data/music`. Double-click a song to play it, and drag
 the slider to jump. You can also open a `.mid` file in Files. It needs the
 `/data` partition.
 
+### System Monitor
+
+*Start > System > System Monitor, or click the meters next to the clock >
+System Monitor...*
+
+Shows how busy the processor is, how much memory is in use, how full the disks
+are, and every program that runs. It looks again every two seconds.
+
+| To do this | Use |
+| --- | --- |
+| Sort the list | Click a heading. CPU puts the busiest program first. Click it again for the other way round |
+| End a program | Choose it, then End Program... or Delete. Work in it that isn't saved is lost |
+| Stop one that doesn't react | Wait three seconds after End. The monitor then offers to stop it at once |
+| See how full a USB stick is | Click *Click to count* beside it. With a big stick this takes a while, and the stick can't be ejected until it is done |
+| See the kernel's own work | Show kernel threads, or K |
+
+You can end your own programs. For the system's, an administrator types
+`sudo kill` and the number under ID in the Terminal.
+
 ### Calculator, Fractal and games
 
 - **Calculator** (Start > Accessories): click the buttons or type. It works
@@ -389,6 +408,7 @@ Common problems:
 | --- | --- |
 | The laptop doesn't start from the card | Check that **Pri Master LBA Mode** is **Off** in the BIOS. |
 | You are at a text login and want the desktop | Sign in and type `sudo desktop`. |
+| A program hangs | Click the meters next to the clock > System Monitor..., choose the program and click End Program... |
 | A network address you typed cut the laptop off | Settings > Network > Automatic. |
 | A new program has no desktop icon | Right-click the desktop > Add Icon. |
 | The Music Player finds no FM chip | Store > Update All. |

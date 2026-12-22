@@ -143,6 +143,7 @@ static const struct {
 	{ CAT_SYSTEM,      { "Store",        ic_store16,    A_RUN,   0, "sxstore" } },
 	{ CAT_SYSTEM,      { "Backup",       ic_backup16,   A_RUN,   0, "sxbackup" } },
 #ifdef SXLINUX
+	{ CAT_SYSTEM,      { "System Monitor", ic_monit16,  A_RUN,   0, "sxmon" } },
 	{ CAT_SYSTEM,      { "User Accounts", ic_users16,   A_RUN,   0, "sxusers" } },
 #endif
 };
@@ -297,6 +298,7 @@ static const struct dicon known_icons[NKNOWN] = {
 	{ "Scan",         ic_scan32,     ic_scan16,     A_RUN,   "sxscan" },
 	{ "USB Stick",    ic_usb32,      ic_usb16,      A_USB,   NULL },
 #ifdef SXLINUX
+	{ "System Monitor", ic_monit32,  ic_monit16,    A_RUN,   "sxmon" },
 	{ "User Accounts", ic_users32,   ic_users16,    A_RUN,   "sxusers" },
 #endif
 };
@@ -1308,6 +1310,7 @@ static const struct {
 	{ "Format USB Stick", ic_usb16 },
 	{ "Help",        ic_help16 },
 #ifdef SXLINUX
+	{ "System Monitor", ic_monit16 },
 	{ "User Accounts", ic_users16 },
 	{ "Permissions", ic_users16 },
 #endif
@@ -3459,16 +3462,20 @@ static void cal_today(void)
  * The System panel, opened by a click on the tray's meters: CPU use
  * over the last few minutes, the load, the number of processes and the
  * time since start-up; then memory, split into programs, disk cache
- * (which Linux gives back when a program needs it) and free. It uses the
+ * (which Linux gives back when a program needs it) and free; and a
+ * button for System Monitor (sxmon), which has the rest. It uses the
  * calendar's pop-up window (cal, with cal_sys set) and is redrawn with
  * each CPU sample while open.
  */
 #define SYS_W		(2 * CPU_HIST + 22)
-#define SYS_H		204
+#define SYS_H		236
 #define SYS_GX		11
 #define SYS_GY		29
 #define SYS_GH		48
 #define SYS_BAR_Y	150
+#define SYS_BTN_Y	(SYS_H - 32)
+#define SYS_BTN_W	140
+#define SYS_BTN_X	((SYS_W - SYS_BTN_W) / 2)
 
 /* kB as "11.4M" or "640K" */
 static void fmt_kb(char *buf, int size, unsigned long kb)
@@ -3514,6 +3521,12 @@ static void draw_sys(int all)
 			C_DKGRAY, C_WHITE);
 		hline(cal, C_DKGRAY, 6, SYS_W - 7, 122);
 		hline(cal, C_WHITE, 6, SYS_W - 7, 123);
+		if (prog_there("sxmon")) {
+			raised(cal, SYS_BTN_X, SYS_BTN_Y, SYS_BTN_W, 22);
+			text(cal, C_BLACK, SYS_BTN_X + (SYS_BTN_W -
+				text_width("System Monitor...")) / 2,
+				SYS_BTN_Y + 5, "System Monitor...");
+		}
 	}
 	snprintf(buf, sizeof(buf), "%d%% in use", cpu_n ? cpu_hist[cpu_n - 1] : 0);
 	sys_line(8, "CPU", buf, 1);
@@ -3712,9 +3725,16 @@ static void cal_step(int dir)
 
 static void cal_button(int x, int y)
 {
-	if (cal_sys == POP_SYS)
-		return;
 #ifdef SXLINUX
+	if (cal_sys == POP_SYS) {
+		if (in_rect(x, y, SYS_BTN_X, SYS_BTN_Y, SYS_BTN_W, 22) &&
+		    prog_there("sxmon")) {
+			pressed(cal, SYS_BTN_X, SYS_BTN_Y, SYS_BTN_W, 22);
+			close_calendar(0);
+			run("sxmon", NULL);
+		}
+		return;
+	}
 	if (cal_sys == POP_NET) {
 		if (in_rect(x, y, NETP_BTN_X, NETP_BTN_Y, NETP_BTN_W, 22) &&
 		    prog_there("sxset")) {
