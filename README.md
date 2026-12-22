@@ -199,7 +199,7 @@ Shows JPEG, PNG, BMP, GIF and PGM/PPM pictures.
 | Zoom | The mouse wheel, the tool bar, or + and - |
 | Show the whole picture | Fit, or F |
 | Show it at full size | 100%, or 1 |
-| Move around | Drag the picture, use the arrows, or drag in the small overview in the corner |
+| Move around | Drag the picture, use the arrows, or drag the blue box in the small overview in the corner. The picture follows when you let go, and Esc brings the box back |
 | Stop a slow picture | Esc |
 
 A large photo takes a while on a 386: about 20 to 30 seconds for 12

@@ -29,7 +29,8 @@
  *
  * Drag and drop: drag a name onto a folder or into the other pane, and
  * a question offers Move, Copy or Cancel (dnd_motion, dnd_end). A drag
- * that starts beside or under the names marks rows instead.
+ * that starts beside or under the names marks rows instead, and draws a
+ * box from there to the pointer as the desktop does (mbox_*).
  *
  * Copy and Move work on files and whole folders. Delete asks first.
  * Several can be selected (Shift+click, Ctrl+click, Shift with the arrows,
@@ -149,9 +150,18 @@ static int font_h = 13;
 static char pkg_path[PATHLEN];
 static int pkg_is;
 
+#define WIN_EVENTS (GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN | GR_EVENT_MASK_WHEEL | \
+	GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_KEY_DOWN | \
+	GR_EVENT_MASK_CLOSE_REQ | GR_EVENT_MASK_UPDATE)
+
 /* dragging over rows marks them: the pane and the row it started on */
 static int mark_pane = -1, mark_from, mark_to;
-static int mark_y, mark_out;		/* held above or below the list: it scrolls */
+static int mark_x, mark_y, mark_out;	/* held above or below the list: it scrolls */
+/* the box drawn from where the drag started to the pointer, as on the
+   desktop (XOR, so a second time takes it away) */
+static int mbox_x, mbox_y;		/* the start; y counts from the first row */
+static int mbox_on;			/* drawn now, at: */
+static int mbox_x0, mbox_y0, mbox_x1, mbox_y1;
 
 /* double-click */
 static GR_TIMEOUT last_time;
@@ -1085,6 +1095,75 @@ static void mark_toggle(int p, int i)
 	draw_row(p, old);
 	draw_row(p, i);
 	draw_status();
+}
+
+/* XOR the box of a drag over rows. It belongs to the list, not to the
+   window, so it scrolls with the names; sides outside the list aren't
+   drawn. Anything that draws in the list has to take it away first. */
+static void mbox_draw(void)
+{
+	struct pane *pp = &panes[mark_pane];
+	int lx = pp->x + 2, rx = pp->x + pp->w - 2 - SB_W - 1;
+	int ty = LIST_Y + HEAD_H + 2, by = ty + list_rows() * ROW_H - 1;
+	int x0 = mbox_x0, y0 = mbox_y0, x1 = mbox_x1, y1 = mbox_y1;
+	int top = y0 >= ty, bottom = y1 <= by && y1 > y0;
+
+	if (x0 < lx) x0 = lx;
+	if (x1 > rx) x1 = rx;
+	if (y0 < ty) y0 = ty;
+	if (y1 > by) y1 = by;
+	if (x0 > x1 || y0 > y1)
+		return;
+	if (top)
+		GrFillRect(win, gcx, x0, y0, x1 - x0 + 1, 1);
+	if (bottom)
+		GrFillRect(win, gcx, x0, y1, x1 - x0 + 1, 1);
+	y0 += top;
+	y1 -= bottom;
+	if (y0 > y1)
+		return;
+	GrFillRect(win, gcx, x0, y0, 1, y1 - y0 + 1);
+	if (x1 > x0)
+		GrFillRect(win, gcx, x1, y0, 1, y1 - y0 + 1);
+}
+
+static void mbox_hide(void)
+{
+	if (mbox_on)
+		mbox_draw();
+	mbox_on = 0;
+}
+
+static void mbox_show(void)
+{
+	int y = LIST_Y + HEAD_H + 2 + mbox_y - panes[mark_pane].top * ROW_H;
+
+	mbox_x0 = mbox_x < mark_x ? mbox_x : mark_x;
+	mbox_x1 = mbox_x < mark_x ? mark_x : mbox_x;
+	mbox_y0 = y < mark_y ? y : mark_y;
+	mbox_y1 = y < mark_y ? mark_y : y;
+	mbox_draw();
+	mbox_on = 1;
+}
+
+/* a drag over rows starts at (x, y), on row i */
+static void mark_start(int p, int i, int x, int y)
+{
+	mark_pane = p;
+	mark_from = mark_to = i;
+	mark_out = 0;
+	mbox_x = x;
+	mbox_y = y - (LIST_Y + HEAD_H + 2) + panes[p].top * ROW_H;
+	GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
+}
+
+static void mark_end(void)
+{
+	if (mark_pane < 0)
+		return;
+	mbox_hide();
+	mark_pane = -1;
+	GrSelectEvents(win, WIN_EVENTS);
 }
 
 /* mark rows a to b (a drag, Shift), and only those; the cursor goes to b.
@@ -3344,9 +3423,6 @@ static void scrollbar_click(int p, int y)
 	}
 }
 
-#define WIN_EVENTS (GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN | GR_EVENT_MASK_WHEEL | \
-	GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_KEY_DOWN | \
-	GR_EVENT_MASK_CLOSE_REQ | GR_EVENT_MASK_UPDATE)
 
 static void thumb_drag(int y)
 {
@@ -3366,6 +3442,8 @@ static void thumb_drag(int y)
 	scroll(drag_pane, top - pp->top);
 }
 
+static void mark_drag(int x, int y);
+
 static void button_down(GR_EVENT_BUTTON *e)
 {
 	int x = e->x, y = e->y, p, row, i, on_name;
@@ -3373,11 +3451,18 @@ static void button_down(GR_EVENT_BUTTON *e)
 
 	GrSetFocus(win);
 	if (e->changebuttons & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
+		int by = (e->changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3;
+
 		p = pane_at(x, y, &row);
-		if (p >= 0)
-			scroll(p, (e->changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3);
+		if (mbox_on) {		/* the box goes along */
+			mbox_hide();
+			scroll(mark_pane, by);
+			mark_drag(mark_x, mark_y);
+		} else if (p >= 0)
+			scroll(p, by);
 		return;
 	}
+	mark_end();
 	if (menu) {
 		m_close();
 		if (y < MBAR_H)
@@ -3466,10 +3551,7 @@ static void button_down(GR_EVENT_BUTTON *e)
 			dnd_y0 = y;
 			GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
 		} else if (!right) {	/* a drag from beside it marks rows */
-			mark_pane = p;
-			mark_from = mark_to = row;
-			mark_out = 0;
-			GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
+			mark_start(p, row, x, y);
 		}
 		last_row = row;
 		last_pane = p;
@@ -3493,12 +3575,8 @@ static void button_down(GR_EVENT_BUTTON *e)
 		m_open(space_menu, NITEMS(space_menu), x, y, -1);
 	else {
 		unmark(p);
-		if (row == -1 && panes[p].n) {	/* a drag from under the names, too */
-			mark_pane = p;
-			mark_from = mark_to = panes[p].n;
-			mark_out = 0;
-			GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
-		}
+		if (row == -1 && panes[p].n)	/* a drag from under the names, too */
+			mark_start(p, panes[p].n, x, y);
 	}
 }
 
@@ -3661,13 +3739,12 @@ static void dnd_cancel(void)
 	GrSelectEvents(win, WIN_EVENTS);
 }
 
-/* the mouse moved while a drag over rows is on */
-static void mark_drag(int y)
+/* the rows a drag that has come to y marks */
+static void mark_rows(int y)
 {
 	struct pane *pp = &panes[mark_pane];
 	int rows = list_rows(), ly = LIST_Y + HEAD_H + 2, r;
 
-	mark_y = y;
 	mark_out = y < ly || y >= ly + rows * ROW_H;
 	if (y < ly) {			/* above or below the list: scroll */
 		scroll(mark_pane, -1);
@@ -3696,6 +3773,22 @@ static void mark_drag(int y)
 	last_row = -1;			/* a drag is no double-click */
 }
 
+/* the mouse moved while a drag over rows is on */
+static void mark_drag(int x, int y)
+{
+	int top = panes[mark_pane].top;
+
+	if (mbox_on && x == mark_x && y == mark_y &&
+	    (!mark_out || (y < LIST_Y + HEAD_H + 2 ? !top :
+			   top + list_rows() >= panes[mark_pane].n)))
+		return;			/* nothing new, nowhere to scroll */
+	mbox_hide();
+	mark_x = x;
+	mark_y = y;
+	mark_rows(y);
+	mbox_show();
+}
+
 /* ---------- keys ---------- */
 
 /* the cursor to row i of the active pane, with Shift marking on the way */
@@ -3721,6 +3814,10 @@ static void key_down(int ch, int shift)
 	}
 	if (dnd_pane >= 0) {	/* any key stops a drag */
 		dnd_cancel();
+		return;
+	}
+	if (mark_pane >= 0) {	/* and one that marks rows: they stay marked */
+		mark_end();
 		return;
 	}
 	if (menu) {
@@ -3875,8 +3972,13 @@ int main(int argc, char **argv)
 				rep_count++;
 				scroll(rep_pane, rep_by);
 			} else if (mark_pane >= 0 && mark_out)
-				mark_drag(mark_y);
-			expose_paint(draw_all);
+				mark_drag(mark_x, mark_y);
+			if (mbox_on && ex_on) {
+				mbox_hide();
+				expose_paint(draw_all);
+				mbox_show();
+			} else
+				expose_paint(draw_all);
 			break;
 		case GR_EVENT_TYPE_EXPOSURE:
 			if (ev.exposure.wid == win)
@@ -3903,9 +4005,12 @@ int main(int argc, char **argv)
 					dlg_button(ev.button.x, ev.button.y);
 			} else if (dnd_pane >= 0) {
 				dnd_end();
-			} else if (drag_pane >= 0 || mark_pane >= 0) {
+			} else if (mark_pane >= 0) {
+				if (mbox_on)
+					mark_drag(ev.button.x, ev.button.y);
+				mark_end();
+			} else if (drag_pane >= 0) {
 				drag_pane = -1;
-				mark_pane = -1;
 				GrSelectEvents(win, WIN_EVENTS);
 			} else if (menu && ev.button.wid == menu)
 				m_choose(m_hit(ev.button.y));
@@ -3915,8 +4020,11 @@ int main(int argc, char **argv)
 				dnd_motion(ev.mouse.x, ev.mouse.y);
 			else if (drag_pane >= 0)
 				thumb_drag(ev.mouse.y);
-			else if (mark_pane >= 0 && ev.mouse.wid == win)
-				mark_drag(ev.mouse.y);
+			else if (mark_pane >= 0 && ev.mouse.wid == win) {
+				/* only the last of a run of moves is drawn */
+				if (GrQueueLength() == 0)
+					mark_drag(ev.mouse.x, ev.mouse.y);
+			}
 			else if (menu && ev.mouse.wid == menu) {
 				int i = m_hit(ev.mouse.y);
 
@@ -3932,6 +4040,7 @@ int main(int argc, char **argv)
 			    (ev.update.width != win_w || ev.update.height != win_h)) {
 				win_w = ev.update.width;
 				win_h = ev.update.height;
+				mark_end();
 				m_close();
 				layout();
 				for (n = 0; n < npanes(); n++)
