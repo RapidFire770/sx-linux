@@ -33,7 +33,7 @@
 #include <crypt.h>
 #include <dirent.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
+#include <sys/sysmacros.h>
 
 #ifndef SYSROOT
 #define SYSROOT		""
@@ -47,7 +47,6 @@
 #define LAST_UID	59999
 #define USERS_GID	100
 #define WHEEL_GID	10
-#define FAT_MAGIC	0x4d44		/* statfs's f_type for FAT */
 #define ACCT_LINE	1024		/* the longest line in these files */
 
 #define ACCT_FN		static __attribute__((unused))
@@ -374,13 +373,38 @@ ACCT_FN int data_mounted(void)
 	       a.st_dev != b.st_dev;
 }
 
+/*
+ * Is what st describes on a FAT disk? Not from statfs(): that also says how
+ * much is free, for which the kernel first reads a FAT32 disk's whole FAT,
+ * a minute or so with a big USB stick.
+ */
+ACCT_FN int on_fat(const struct stat *st)
+{
+	FILE *f = fopen("/proc/self/mountinfo", "r");
+	char line[512], *p;
+	unsigned ma, mi;
+	int fat = 0;
+
+	if (!f)
+		return 0;
+	/* "20 1 8:3 / /data rw - vfat /dev/sda3 rw": the type is after " - " */
+	while (!fat && fgets(line, sizeof(line), f))
+		if (sscanf(line, "%*d %*d %u:%u", &ma, &mi) == 2 &&
+		    ma == major(st->st_dev) && mi == minor(st->st_dev)) {
+			p = strstr(line, " - ");
+			fat = p && (!strncmp(p + 3, "vfat ", 5) ||
+				    !strncmp(p + 3, "msdos ", 6));
+		}
+	fclose(f);
+	return fat;
+}
+
 /* does /data keep who owns a file (ext4)? FAT32 doesn't */
 ACCT_FN int data_owners(void)
 {
-	struct statfs s;
+	struct stat s;
 
-	return data_mounted() && statfs(SYSROOT "/data", &s) == 0 &&
-	       s.f_type != FAT_MAGIC;
+	return data_mounted() && stat(SYSROOT "/data", &s) == 0 && !on_fat(&s);
 }
 
 /*

@@ -101,9 +101,12 @@ int main(int argc, char **argv)
 			fact(v[i].label, v[i].text);
 	n = info_disks(d, DISK_MAX);
 	for (i = 0; i < n; i++) {
-		snprintf(line, sizeof(line), "%s of %s free (%s)",
-			 info_size(d[i].avail, a, sizeof(a)),
-			 info_size(d[i].total, b, sizeof(b)), d[i].type);
+		info_size(d[i].total, b, sizeof(b));
+		if (d[i].uncounted)
+			snprintf(line, sizeof(line), "%s (%s)", b, d[i].type);
+		else
+			snprintf(line, sizeof(line), "%s of %s free (%s)",
+				 info_size(d[i].avail, a, sizeof(a)), b, d[i].type);
 		fact(d[i].path, line);
 	}
 	if (!plain) {
