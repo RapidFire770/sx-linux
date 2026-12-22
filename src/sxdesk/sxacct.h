@@ -7,11 +7,11 @@
  * /home/NAME; an administrator is a member of the group wheel (10), which
  * sudo and the setuid programs go by.
  *
- * The user with uid 1000 owns /data: it is FAT32, which keeps no owners,
- * and rcS mounts it for that uid. So that user's home is /data/home/NAME
- * when /data is there, with /home/NAME a link to it (the root part is
- * small). Any other user couldn't write there and gets a real folder in
- * /home, which only they own.
+ * The home folder is /data/home/NAME when /data is there, with /home/NAME
+ * a link to it (the root part is small). A card from before 2026-12-22 has
+ * a FAT32 /data, which keeps no owners: rcS mounts it for uid 1000, so
+ * only that user's home can be there, and any other user gets a real
+ * folder in /home.
  *
  * Passwords are SHA-256 crypt with 1,000 rounds: the default 5,000 take
  * about 9 s on a 386SX/40, 1,000 about 3 s.
@@ -33,6 +33,7 @@
 #include <crypt.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 
 #ifndef SYSROOT
 #define SYSROOT		""
@@ -42,10 +43,11 @@
 #define GROUP		SYSROOT "/etc/group"
 #define LAST_FILE	SYSROOT "/etc/sxlogin.last"	/* the last user name */
 
-#define FIRST_UID	1000		/* also /data's owner, see rcS */
+#define FIRST_UID	1000		/* also a FAT32 /data's owner, see rcS */
 #define LAST_UID	59999
 #define USERS_GID	100
 #define WHEEL_GID	10
+#define FAT_MAGIC	0x4d44		/* statfs's f_type for FAT */
 #define ACCT_LINE	1024		/* the longest line in these files */
 
 #define ACCT_FN		static __attribute__((unused))
@@ -302,9 +304,13 @@ ACCT_FN int free_id(const char *file)
 		return id;
 	if (!first)
 		return FIRST_UID;
-	if ((dir = opendir(SYSROOT "/home")) != NULL) {
+	for (u = 0; u < 2; u++) {
+		const char *homes = u ? SYSROOT "/data/home" : SYSROOT "/home";
+
+		if ((dir = opendir(homes)) == NULL)
+			continue;
 		while ((d = readdir(dir)) != NULL) {
-			snprintf(buf, sizeof(buf), SYSROOT "/home/%s", d->d_name);
+			snprintf(buf, sizeof(buf), "%s/%s", homes, d->d_name);
 			if (d->d_name[0] != '.' && lstat(buf, &st) == 0 &&
 			    st.st_uid >= (uid_t)id && st.st_uid < LAST_UID)
 				id = st.st_uid + 1;
@@ -359,13 +365,44 @@ ACCT_FN int check_pw(const char *name, const char *pw)
 
 /* ---------- making an account ---------- */
 
-/* is /data a part of its own (the FAT32 data part) */
+/* is /data a part of its own (the card's data partition) */
 ACCT_FN int data_mounted(void)
 {
 	struct stat a, b;
 
 	return stat(SYSROOT "/data", &a) == 0 && stat(SYSROOT "/", &b) == 0 &&
 	       a.st_dev != b.st_dev;
+}
+
+/* does /data keep who owns a file (ext4)? FAT32 doesn't */
+ACCT_FN int data_owners(void)
+{
+	struct statfs s;
+
+	return data_mounted() && statfs(SYSROOT "/data", &s) == 0 &&
+	       s.f_type != FAT_MAGIC;
+}
+
+/*
+ * Where the home folder of NAME really is: /home/NAME, or what the link
+ * there names, if that is where make_home() puts it. -1: neither.
+ */
+ACCT_FN int home_path(const char *name, char *out, int size)
+{
+	char to[100], want[100];
+	struct stat st;
+	int n;
+
+	snprintf(out, size, SYSROOT "/home/%s", name);
+	n = readlink(out, to, sizeof(to) - 1);
+	if (n > 0) {
+		to[n] = '\0';
+		snprintf(want, sizeof(want), "/data/home/%s", name);
+		if (strcmp(to, want))
+			return -1;
+		snprintf(out, size, SYSROOT "%s", want);
+	}
+	return lstat(out, &st) == 0 && S_ISDIR(st.st_mode) ? 0 : -1;
 }
 
 /* copy a desktop setting from /etc into the new home, as the user's own */
@@ -400,32 +437,35 @@ static void copy_conf(const char *home, const char *name, int uid)
  */
 static int make_home(const char *name, int uid)
 {
-	char home[160], data_home[160];
+	char home[160], dir[160];
 	struct stat st;
-	int old = 0;
+	int old = 0, owners = data_owners(), there;
 
 	mkdir(SYSROOT "/home", 0755);
 	snprintf(home, sizeof(home), SYSROOT "/home/%s", name);
-	if (uid == FIRST_UID && data_mounted()) {
+	there = lstat(home, &st) == 0;
+	if (there && !S_ISDIR(st.st_mode)) {
+		unlink(home);		/* an earlier account's link */
+		there = 0;
+	}
+	if (!there && data_mounted() && (owners || uid == FIRST_UID)) {
 		mkdir(SYSROOT "/data/home", 0755);
-		snprintf(data_home, sizeof(data_home), SYSROOT "/data/home/%s", name);
-		mkdir(data_home, 0755);
-		if (symlink(data_home + strlen(SYSROOT), home) < 0 && errno != EEXIST)
+		snprintf(dir, sizeof(dir), SYSROOT "/data/home/%s", name);
+		if (symlink(dir + strlen(SYSROOT), home) < 0)
 			return -1;
 	} else {
-		/* a link to /data from an earlier account is no use here */
-		if (lstat(home, &st) == 0 && S_ISLNK(st.st_mode))
-			unlink(home);
-		if (mkdir(home, 0755) < 0) {
-			if (errno != EEXIST)
-				return -1;
-			old = 1;
-		}
-#ifndef HOSTTEST
-		if (chown(home, uid, USERS_GID) < 0)
-			return -1;
-#endif
+		strcpy(dir, home);
+		owners = 1;
 	}
+	if (mkdir(dir, 0755) < 0) {
+		if (errno != EEXIST)
+			return -1;
+		old = owners;
+	}
+#ifndef HOSTTEST
+	if (owners && chown(dir, uid, USERS_GID) < 0)
+		return -1;
+#endif
 	/* the desktop as root has it: icons, Files' panes, word wrap */
 	copy_conf(home, "sxdesk.icons", uid);
 	copy_conf(home, "sxfiles.panes", uid);

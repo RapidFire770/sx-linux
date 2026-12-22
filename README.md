@@ -23,7 +23,8 @@ The plan, the design and the milestones are in the
   internet (NTP).
 - ssh, telnet and FTP into the laptop, with the passwords set on the
   first start (see "User accounts").
-- A FAT32 `/data` partition that a PC can read, with long file names.
+- A `/data` partition (ext4) on the rest of the card, for home folders,
+  your files and the Store's programs.
 - Restart goes back through the BIOS the way DOS's Ctrl+Alt+Del does.
 - `sxdemo`: the window-drag test that decided the move to Linux.
 
@@ -284,8 +285,16 @@ It downloads the newest image from the
 [nightly release](https://github.com/RapidFire770/sx-linux/releases/tag/nightly),
 finds the card (only removable or USB disks, never the PC's own disk),
 asks you to type the card's name, unmounts it, writes and checks it, adds
-the FAT32 `/data` partition on the rest of the card and ejects it. It
-asks for your password (sudo) when it writes.
+the `/data` partition on the rest of the card and ejects it. It asks for
+your password (sudo) when it writes.
+
+`/data` is ext4, so it keeps who owns each file. A Linux PC can read it; a
+Windows PC or a Mac needs extra software, so use FTP, `scp` or a USB
+stick there. Cards written before 2026-12-22 have a FAT32 `/data` and go
+on working. To switch one over: save everything with Backup (to the
+store server or a USB stick), write the card again with this script, go
+through Set Up with the same user name, then Restore in Backup and
+restart. Writing the card erases all of it, `/data` too.
 
 - `tools/flash-card.sh my.img.gz` writes an image you already have.
 - `--device /dev/sdX` picks the card; `--no-data` leaves out `/data`.
@@ -365,10 +374,11 @@ like `sudo`, and it is good for 5 minutes.
 - Groups: New..., Delete..., and a tick for each member. A new group
   counts from the member's next sign-in.
 - A standard user can open the window too, to change their own password.
-- Only the first account's home folder is on `/data`: that part is FAT32,
-  which can't keep files apart by owner. The others get theirs on the
-  Linux part of the card (`/home/NAME`, about 180 MB free for all), where
-  nobody else can change them.
+- Every home folder is on `/data` (`/data/home/NAME`, also as
+  `/home/NAME`). Only its owner can change what is in it. On a card with
+  the older FAT32 `/data`, which can't keep files apart by owner, only
+  the first account's is; the others are on the small Linux part of the
+  card (about 180 MB free for all).
 
 **Permissions...** in Files (right-click a file or folder, or the File
 menu) shows who owns it, its group, and who may read, write, and run or
@@ -377,7 +387,8 @@ folder too" does the whole folder. You can change your own files; an
 administrator can change any, and give them to another user or group,
 after typing their password. So a folder for a few people is: make a group,
 tick its members, then give the folder that group and tick Write for it.
-Files on `/data` and on FAT USB sticks have no permissions to change.
+Files on FAT USB sticks (and on a FAT32 `/data`) have no permissions to
+change.
 
 A card updated from an older version (no passwords yet) shows the Set Up
 window at its next start, and keeps its desktop icons and Files settings.

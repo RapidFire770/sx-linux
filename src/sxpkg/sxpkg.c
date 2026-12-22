@@ -2,7 +2,7 @@
  * sxpkg - install programs on the card's data partition (/data).
  *
  * The SX-ELKS partition is 64 MB at most (a MINIX v1 limit), so programs
- * that don't come with the system go on the FAT32 data partition that
+ * that don't come with the system go on the data partition that
  * tools/flash-card.sh adds on the rest of the card:
  *
  *   /data/bin/            the programs (on PATH)

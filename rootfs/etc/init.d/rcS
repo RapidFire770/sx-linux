@@ -23,12 +23,46 @@ if [ -f /usr/share/sxsys/links.txt ] && [ "$v" != "$done_v" ]; then
 	done < /usr/share/sxsys/links.txt
 	/bin/busybox mkdir -p /var/lib && echo "$v" > /var/lib/sxlinks
 fi
-# /boot (the kernel, FAT16) and /data (FAT32, added by flash-card.sh).
+# /boot (the kernel, FAT16) and /data, the rest of the card, made by
+# flash-card.sh: ext4, or FAT32 on a card from before that.
 mount -a
-# /data's files (FAT has no owners) belong to the first user, uid 1000,
-# whose home is /data/home/NAME (sxlogin); root may write anywhere.
-[ -b /dev/sda3 ] &&
-	mount -t vfat -o utf8,shortname=mixed,uid=1000,gid=100,umask=022 /dev/sda3 /data
+if [ -b /dev/sda3 ]; then
+	if mount -t ext4 -o noatime /dev/sda3 /data 2>/dev/null; then
+		# Every user's home is in /data/home, and every user may add to
+		# /data, but only root changes the Store's programs and what
+		# belongs to somebody else. Again after a restore from a FAT32
+		# card, where all of it was the first user's.
+		if ! [ -O /data ] || ! [ -O /data/bin ] || ! [ -O /data/home ] ||
+		   ! [ -k /data/trash ]; then
+			cd /data
+			mkdir -p bin lib apps home music scans trash
+			chown -R root:0 bin lib apps
+			chown root:0 home
+			chown root:100 .
+			chmod 1775 .
+			chmod 755 home
+			chmod 1777 music scans trash
+			cd /
+		fi
+		# A home still on the small root partition (from a FAT32 card,
+		# where only the first user's could be on /data) moves over.
+		for h in /home/*; do
+			[ -d "$h" ] && ! [ -L "$h" ] || continue
+			d=/data$h
+			[ -e "$d" ] && continue
+			rm -rf "$d.new"
+			if cp -a "$h" "$d.new" && mv "$d.new" "$d"; then
+				rm -rf "$h" && ln -s "$d" "$h"
+			else
+				rm -rf "$d.new"
+			fi
+		done
+	else
+		# FAT has no owners: all of it belongs to the first user, uid
+		# 1000, the only one whose home is there (sxacct.h).
+		mount -t vfat -o utf8,shortname=mixed,uid=1000,gid=100,umask=022 /dev/sda3 /data
+	fi
+fi
 
 # User accounts: only root reads the passwords. sudo, and the programs a
 # user's desktop needs root for (Settings, Store and its installer, Backup,

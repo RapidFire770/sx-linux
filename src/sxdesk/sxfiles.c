@@ -2522,7 +2522,7 @@ static void command(int c)
 		else
 			snprintf(dlg_text[0], sizeof(dlg_text[0]), "Put the %d items in a tar file named:",
 			         sel_count(act));
-		/* 8 letters at most: /data is FAT, which keeps 8.3 names */
+		/* 8 letters at most: FAT on SX-ELKS keeps 8.3 names */
 		if (i >= 0 && !is_dir(&pp->e[i]) && (dot = strchr(pp->e[i].name, '.')) != NULL &&
 		    dot - pp->e[i].name <= 8 && dot != pp->e[i].name) {
 			memcpy(dlg_in, pp->e[i].name, dot - pp->e[i].name);
