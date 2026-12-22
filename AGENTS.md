@@ -57,7 +57,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `tools/mksysupdate.sh` | Run by `build.sh image`: `out/sxsys.txt`, the Store's notes (`VERSION\|title` per change, newest first: each first-parent merge's commits with the merge's time, so a change shows if it reached `main` after the card's version; `Docs:`, `CI:`, `Build:`, `Tests:` titles left out; CI's checkout keeps the whole history for it; outside `sxsys.tar`, since sxpkg refuses anything there but `app.txt` and `sys/`), `out/sxsys.tar`, the System Update (every plain file of the staged root except `/etc`, plus `rcS`, `rcK`, `inittab`, `profile`, the kernel as `sys/boot/LINUX.NEW` and `SYSLINUX.CFG`), and `out/sx-linux-store.tar.gz` holding it and the Store packages (`out/<id>.tar`, the Music Player), which CI uploads to the nightly release; `store-server.py --github` takes every `.tar` and `.txt` in it. |
 | `tools/store-server.py` | The store server for a PC (from SX-ELKS): serves the Store's packages (`index.txt`), keeps backups (`PUT /backup/NAME.tar`, `backups.txt`), `--github` fetches `sx-linux-store.tar.gz` from the nightly, `--print` prints. Port 8386. `GET /options.txt?printer=P` gives the printer's choices, one line each, `KEY|Label|default|value=Label|...`: an IPP Get-Printer-Attributes to `ipp://localhost/printers/P` (cupsd), or, for a queue CUPS made by itself from DNS-SD, to the printer (its address from `avahi-browse -rpt`); `print-scaling` and `number-up` always, since CUPS does them for any printer. The `o=` options and `pages=` of a print are checked against that list before they reach `lp -o ... -P`. CUPS takes a job and only then stops the printer's queue (no printer, or `cups-pki-changed`: an `ipps` printer's certificate differs from the one saved in `/etc/cups/ssl`, after a firmware update or reset), so the server reads `lpstat -l -p` before `lp` and for up to 8 s after, and answers the laptop with the reason instead of "Sent". On Josh's Pi only removing the saved certificate and restarting `cupsd` fixed it; `sudo lpadmin` answered "Forbidden" there, and its Brother queue is one CUPS makes by itself (`printers.conf` is empty), which `lpstat -p` shows only once something was printed. `--scan [URL]` scans through eSCL (AirScan): scanners from `--scan URL`, DNS-SD (`_uscan._tcp`, `_uscans._tcp` with `rs=` from the TXT record) and `http://HOST/eSCL` for each CUPS device URI's host, checked with `GET ScannerCapabilities`; `GET /scanners.txt`, `GET /scanopts.txt?scanner=S`, `POST /scan?scanner=S&o=...&pw=&ph=` (answers `Scanned N pages`, `file|bytes` lines, `preview|file.pgm`), files kept in `FOLDER/scans`. `ScanSettings` elements go in the eSCL schema's order (`Version`, `ScanRegions`, `InputSource`, `ColorMode`, `DocumentFormat`, `DocumentFormatExt`, `X/YResolution`, `Duplex`). A feeder request has no `ScanRegions` and no `DocumentFormatExt`, only `Duplex` (true or false): Josh's Brother DCP-L2640DW scanned the glass when a feeder request had them (as sane-airscan sends it; the element order made no difference) and pulled the page in without them. The glass gets the chosen size as a region and `DocumentFormatExt` if the scanner lists it. 1 s between feeder pages (sane-airscan's Brother quirk). To try a scanner by hand: `curl -si -X POST -H 'Content-Type: text/xml' --data-binary SETTINGS http://PRINTER/eSCL/ScanJobs`, then `curl -o p.jpg LOCATION/NextDocument` straight away (the scan starts there, and the scanner answers 503 to a new job until then). It always asks the scanner for JPEGs and makes the PDF itself (DCTDecode, no packages); only the preview needs Pillow. LAN requests go through `ProxyHandler({})`: a proxy in the environment would otherwise get them. Print preview (`--print`): `PUT /preview/NAME` with a print's query plus `pw`/`ph` runs `cupsfilter -p PPD -m application/vnd.cups-pdf` with the same `-o` choices (`-P` becomes `page-ranges`) and `pdftoppm -gray -scale-to-x` (by height if the page is taller than the box); answers `N pages of M` and `page|NAME.pgm` lines, fetched with `GET /previews/NAME.pgm`, kept in a temporary folder for 15 minutes. cupsfilter needs a PPD (without one it looks for `laserjet.ppd` and fails): the queue's `/etc/cups/ppd/P.ppd` when readable and no paper is known, else one written for the chosen or default `media` (its size from the IPP name, 12-point margins). |
 | `tools/mkpkg.sh` | Makes a Store package (`app.txt`, `bin/`, `lib/`) for sxpkg. |
-| `tools/flash-card.sh` | Josh's card writer: downloads the nightly (or takes an image), finds removable cards (never a system disk), asks for the card's name, unmounts, writes, reads back with `cmp`, adds FAT32 `/data`, ejects. A plain file as `--device` stands in for a card in tests. |
+| `tools/flash-card.sh` | Josh's card writer: downloads the nightly (or takes an image), finds removable cards (never a system disk), asks for the card's name, unmounts, writes, reads back with `cmp`, adds the ext4 `/data`, ejects. A plain file as `--device` stands in for a card in tests. |
 | `tools/serial-log.sh` | Shows and saves the laptop's COM1 output (kernel messages, 115200 baud) on a PC with a USB null-modem cable, a time in front of each line. |
 | `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
 | `tests/fake-escl.py` | A pretend eSCL scanner (Pillow): a glass and, with `--feeder N`, a document feeder with N pages; `--busy` answers 503. For `store-server.py --scan http://127.0.0.1:8399/eSCL`. |
@@ -121,7 +121,16 @@ off.
 | 0 | MBR with SYSLINUX's `mbr.bin` |
 | 63 - 65519 | Partition 1, FAT16 `SXBOOT`, `/boot`: `LINUX` (the kernel), `SYSLINUX.CFG`, `ldlinux.*` |
 | 65520 - 524159 | Partition 2, ext4 `sxroot`, `/` |
-| 524160 - end | Partition 3, FAT32 `SXDATA`, `/data` (added by `flash-card.sh`) |
+| 524160 - end | Partition 3, ext4 `sxdata`, `/data` (added by `flash-card.sh`; FAT32 `SXDATA` on cards written before 2026-12-22) |
+
+`/data` was FAT32 so that any PC could read it; Josh chose a Linux file
+system (2026-12-21) because FAT keeps no owners, so only one user's home
+could be there. `rcS` tries ext4 first, then FAT32: old cards must keep
+working, since a System Update can't change the partition.
+`flash-card.sh` names every ext4 feature itself (`-O none,...`): only
+those 3.7 has, whatever the PC's `mkfs.ext4` turns on, and no
+`uninit_bg`, or the laptop would write the inode tables in its first
+hours.
 
 The BIOS (and so SYSLINUX) only reaches the first 504 MB with LBA off;
 keep `/boot` there. Linux reads the whole card through `pata_legacy`.
@@ -221,17 +230,25 @@ password and the first user made on the first start.
   status, which a program's SIGCHLD handler may take). `sudo` is 4755.
   Setuid programs see the user's `getuid()`: code that asks "am I root"
   must ask `geteuid()`.
-- `/data` is mounted `uid=1000,gid=100,umask=022` (FAT has no owners):
-  the first user owns it, root writes anyway. `/trash` is 1777, and so
-  is `/tmp` (`mode=1777` on its tmpfs: without it a user's Text Editor
-  couldn't make its swap file, nor Files its clipboard).
+- `/data` (ext4) is root:users 1775, and `music`, `scans` and `trash` in
+  it are 1777: every user may add files, only the owner removes them.
+  `bin`, `lib`, `apps` (the Store's programs, on everybody's PATH) and
+  `home` are root's. `rcS` makes them so, and again after a restore from
+  a FAT32 card, where all of `/data` was uid 1000's. A FAT32 `/data` is
+  mounted `uid=1000,gid=100,umask=022`: the first user owns it, root
+  writes anyway.
+- `/trash` is 1777, and so is `/tmp` (`mode=1777` on its tmpfs: without
+  it a user's Text Editor couldn't make its swap file, nor Files its
+  clipboard).
 - Backup (as root) keeps each file's owner in the tar and the `/home`
   links, and puts both back.
-- Only uid 1000's home is on `/data` (`/home/NAME` is a link to
-  `/data/home/NAME`), since FAT has no owners and `/data` is mounted for
-  that uid. Anyone else gets a real `/home/NAME` on the root partition,
-  mode 0700, or 0755 with "Others may look". `free_id` never gives a new
-  account a uid that a home folder left behind still has.
+- Homes are `/data/home/NAME`, with `/home/NAME` a link to it
+  (`make_home`, `home_path` in `sxacct.h`), mode 0755, or 0700 without
+  "Others may look". With a FAT32 `/data` (`data_owners()` says no) only
+  uid 1000's is there and anyone else gets a real `/home/NAME` on the
+  root partition; `rcS` moves such a home to `/data` once that is ext4.
+  `free_id` never gives a new account a uid that a home folder left
+  behind still has.
 - `sxusers` (User Accounts; `sxusers PATH` is the Permissions window) is
   setuid root, 4755, since every user may change their own password. It
   gives root up first of all in `main()`; only `as_root(1)` takes it
@@ -630,9 +647,9 @@ Nothing is done until it has been seen working.
      `store-server.py --scan http://127.0.0.1:8399/eSCL`; from QEMU the
      laptop reaches that server at `10.0.2.2`. `sxscan -t` and the
      window both work against it; `pdfinfo` and `pdftoppm` check the
-     PDF. To try `/data/scans`, give the test card a FAT32 partition 3
-     at sector 524160 (`sfdisk --append`, `mkfs.fat -F 32 --offset
-     524160`) and boot it with the `ide-hd` geometry above.
+     PDF. For a test card with `/data`: `truncate -s 1000M card.img`,
+     `tools/flash-card.sh --device card.img --yes IMAGE`, and boot it
+     with the `ide-hd` geometry above (`cyls=2031`).
    - USB stick: build our QEMU once with `tests/ch375/build-qemu.sh`
      (needs `libslirp-dev`; about 10 minutes), then run that binary
      with `-L /usr/share/seabios -L /usr/share/qemu -device

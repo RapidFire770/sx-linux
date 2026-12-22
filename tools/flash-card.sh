@@ -6,20 +6,20 @@
 #
 # Options:
 #   --device /dev/sdX   use this card instead of asking
-#   --no-data           don't add the FAT32 /data partition afterwards
+#   --no-data           don't add the /data partition afterwards
 #   --yes               don't ask before writing (with --device only)
 #
 # It lists only removable or USB disks, never the disk your system runs
 # from, shows the card's size and model, and asks you to type its name
 # before anything is written. It unmounts the card, writes the image,
-# reads the card back to check it, adds the FAT32 /data partition on the
+# reads the card back to check it, adds the /data partition (ext4) on the
 # rest of the card and ejects it.
 #
 # The nightly comes from the GitHub release. While the repo is private,
 # that needs the GitHub CLI (gh) signed in to your account.
 #
-# Needs: lsblk, dd, cmp, curl or gh (for downloads), sfdisk and mkfs.fat
-# (packages util-linux and dosfstools). It asks for sudo when it needs
+# Needs: lsblk, dd, cmp, curl or gh (for downloads), sfdisk and mkfs.ext4
+# (packages util-linux and e2fsprogs). It asks for sudo when it needs
 # to write.
 set -euo pipefail
 
@@ -27,6 +27,13 @@ REPO=RapidFire770/sx-linux
 NAME=sx-linux.img.gz
 DATA_START=524160	# first sector after the image (see tools/mkimage.sh)
 DATA_MIN=131072		# don't bother with a /data smaller than 64 MB
+# How /data is formatted: only features Linux 3.7 has (a new mkfs.ext4
+# turns on others by itself, and an old one doesn't know their names to
+# turn them off), a small journal, an inode for every 32 KB, and 1% kept
+# for root. Without uninit_bg the inode tables are written here, not by
+# the laptop in its first hours.
+EXT4=(-q -F -L sxdata -m 1 -i 32768 -I 256 -J size=8
+	-O none,has_journal,ext_attr,dir_index,filetype,extent,flex_bg,sparse_super,large_file,dir_nlink,extra_isize)
 
 image=""
 device=""
@@ -196,30 +203,30 @@ echo "Card verified."
 
 if [ $data = 1 ]; then
 	data_sectors=$((card_bytes / 512 - DATA_START))
-	if ! command -v sfdisk > /dev/null || ! command -v mkfs.fat > /dev/null; then
-		echo "Skipping /data: install util-linux and dosfstools for it."
+	if ! command -v sfdisk > /dev/null || ! command -v mkfs.ext4 > /dev/null; then
+		echo "Skipping /data: install util-linux and e2fsprogs for it."
 	elif [ $data_sectors -lt $DATA_MIN ]; then
 		echo "The card is too small for a /data partition, skipping it."
 	else
-		echo "Adding the FAT32 /data partition on the rest of the card ($((data_sectors / 2048)) MB) ..."
+		echo "Adding the /data partition (ext4) on the rest of the card ($((data_sectors / 2048)) MB) ..."
 		if [ $testing = 1 ]; then
-			echo "start=$DATA_START, type=c" | sfdisk -q --append "$device"
-			mkfs.fat -F 32 -n SXDATA --offset $DATA_START "$device" $((data_sectors / 2)) > /dev/null
+			echo "start=$DATA_START, type=83" | sfdisk -q --append "$device"
+			mkfs.ext4 "${EXT4[@]}" -E offset=$((DATA_START * 512)) "$device" $((data_sectors / 2))k
 		else
 			as_root blockdev --rereadpt "$device" 2>/dev/null || true
 			sleep 1
 			unmount_card	# the desktop may have mounted the new partitions
-			echo "start=$DATA_START, type=c" | as_root sfdisk -q --append "$device"
+			echo "start=$DATA_START, type=83" | as_root sfdisk -q --append "$device"
 			as_root partprobe "$device" 2>/dev/null || as_root blockdev --rereadpt "$device" 2>/dev/null || true
 			sleep 2
 			part=${device}3
 			[[ $device == /dev/mmcblk* || $device == /dev/loop* ]] && part=${device}p3
 			unmount_card
 			if [ -b "$part" ]; then
-				as_root mkfs.fat -F 32 -n SXDATA "$part" > /dev/null
+				as_root mkfs.ext4 "${EXT4[@]}" "$part"
 			else
 				# no partition device yet (no udev): format it in place
-				as_root mkfs.fat -F 32 -n SXDATA --offset $DATA_START "$device" $((data_sectors / 2)) > /dev/null
+				as_root mkfs.ext4 "${EXT4[@]}" -E offset=$((DATA_START * 512)) "$device" $((data_sectors / 2))k
 			fi
 		fi
 	fi

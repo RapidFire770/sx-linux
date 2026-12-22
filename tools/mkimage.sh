@@ -7,7 +7,7 @@
 #   sector 0          MBR with SYSLINUX's boot code
 #   63 .. 65519       partition 1, FAT16 "SXBOOT": the kernel and SYSLINUX
 #   65520 .. 524159   partition 2, ext4 "sxroot": the root file system
-# The image is 256 MB. tools/flash-card.sh adds partition 3 (FAT32 /data)
+# The image is 256 MB. tools/flash-card.sh adds partition 3 (ext4, /data)
 # on the rest of the card. The BIOS only reaches the first 504 MB with LBA
 # off, which is why the boot partition comes first.
 #

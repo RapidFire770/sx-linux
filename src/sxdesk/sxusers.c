@@ -63,7 +63,6 @@ static GR_GC_ID gc;
 #define LINE		63		/* longest name or password typed */
 #define AUTH_TIME	(5 * 60)	/* seconds a password is good for */
 #define NOLOGIN		"/bin/false"	/* the shell of an account that is off */
-#define FAT_MAGIC	0x4d44
 
 /* the accounts window */
 #define WIN_W		470
@@ -323,14 +322,16 @@ static int user_admin(int u)
 	return 0;
 }
 
-/* a home folder whose permissions can be set: not one on /data (FAT) */
+/* may others look into a home folder? -1: a FAT32 /data can't keep that */
 static int home_open(const char *name)
 {
 	char path[100];
-	struct stat st;
+	struct stat st, d;
 
-	snprintf(path, sizeof(path), SYSROOT "/home/%s", name);
-	if (lstat(path, &st) < 0 || !S_ISDIR(st.st_mode))
+	if (home_path(name, path, sizeof(path)) < 0 || lstat(path, &st) < 0)
+		return -1;
+	if (stat(SYSROOT "/data", &d) == 0 && d.st_dev == st.st_dev &&
+	    data_mounted() && !data_owners())
 		return -1;
 	return (st.st_mode & 0055) != 0;
 }
@@ -454,7 +455,7 @@ static int can_type(void)		/* nobody shuts themselves out */
 
 static int can_open(void)
 {
-	return can_full() && was.open >= 0;	/* not for a home on /data */
+	return can_full() && was.open >= 0;	/* not on a FAT32 /data */
 }
 
 static int can_mark(int i)
@@ -645,7 +646,7 @@ static void draw_types(void)
 	label(win, SIDE_X + 20, ADMIN_Y + 19, "Standard user", c);
 	check(win, SIDE_X, ON_Y, ed.on, c);
 	label(win, SIDE_X + 20, ON_Y, "May sign in", c);
-	check(win, SIDE_X, OPEN_Y, ed.open != 0, can_open());	/* on /data they may */
+	check(win, SIDE_X, OPEN_Y, ed.open != 0, can_open());	/* on FAT32 they may */
 	label(win, SIDE_X + 20, OPEN_Y, "Others may look in the home folder", can_open());
 }
 
@@ -1132,13 +1133,8 @@ static void save(void)
 			       set_member("wheel", name, ed.admin);
 		if (ed.on != was.on)
 			err |= set_on(name, ed.on);
-		if (ed.open != was.open) {
-			struct stat st;
-
-			snprintf(path, sizeof(path), SYSROOT "/home/%s", name);
-			if (lstat(path, &st) == 0 && S_ISDIR(st.st_mode))
-				err |= chmod(path, ed.open ? 0755 : 0700);
-		}
+		if (ed.open != was.open && home_path(name, path, sizeof(path)) == 0)
+			err |= chmod(path, ed.open ? 0755 : 0700);
 		for (i = 0; i < nmarks; i++)
 			if (ed.mark[i] != was.mark[i] && ++groups)
 				err |= set_member(gs[marks[i]].name, name, ed.mark[i]);
