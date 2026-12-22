@@ -47,7 +47,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/sxsound/` | `sxsound` (from SX-ELKS): says what FM chip the kernel found, plays three chords or a desktop sound, `sxsound off` keys every note off (`rcK` runs it). |
 | `src/sxpdf/` | `sxpdf`, makes a PDF of a text file (Courier, not embedded; UTF-8 or Latin-1 to code page 1252) or a picture, run by the Print window's "PDF file" entry and from the Terminal. JPEGs go in whole (`DCTDecode`) and PNGs without interlace or see-through parts as their own `IDAT` data (`FlateDecode` with `Predictor 15`), so nothing is decoded; the rest through `../sxview/stb_image.h` and a small deflate that only tries runs and the row above (`z_picture`). One line of output: `Saved NAME (N pages)` or the reason. Check a change by comparing `pdfimages -png` output with the original, and with `pdftotext -layout`. |
 | `src/sxfetch/` | `sxfetch`, the System page's facts beside a picture of the laptop, like neofetch; `-n` (or output that is not a terminal) plain. The facts are `../sxdesk/sxinfo.h`'s. |
-| `src/sl/` | `sl`, the steam locomotive (Toyoda Masashi's 5.03, ELKS's copy, as in SX-ELKS's Store; `LICENSE`), to look at how the Terminal refreshes: every step redraws the whole train, sent in one write (`curses.h` is a small stand-in that never compares with the screen). 25 steps a second at most. `sl -t` prints the steps, time and steps a second it got, `sl -ft` without the 40 ms pause. |
+| `src/sl/` | `sl`, the steam locomotive (Toyoda Masashi's 5.03, ELKS's copy, as in SX-ELKS's Store; `LICENSE`), to look at how the Terminal refreshes: every step redraws the whole train, sent in one write (`curses.h` is a small stand-in that never compares with the screen; it writes from its own buffer to the terminal with `OPOST` off, because `printf` and the terminal's look at each character were a quarter of a step's work). 25 steps a second at most. `sl -t` prints the steps, time and steps a second it got, `sl -ft` without the 40 ms pause. |
 | `src/sxmusic/` | The Music Player (`sxmusic`), SX-ELKS's, a Store package (`music`) only: its `install` puts `app.txt`, `bin/` and `lib/` (the songs from `mksongs.py`, kept in git, and `icon32.txt`/`icon16.txt`) in `$(PKGDIR)/music`, not on the card. Plays through `sxopl.h`. Its version is `PKGVERSION` from `build.sh` (`pkg_version`: the time of the last commit to its sources, `src/sxwin` or `src/sxdesk/*.h`), since the Store offers an update only when the version differs: with a fixed 1.2, cards kept a player from before the user accounts, which could not open the chip's ports as a user (Josh, 2026-12-21). A new package must use it too. Song names up to 63 characters on SX-Linux (`/data` has long names). Files plays a `.mid` with `/data/bin/sxmusic`. |
 | `src/sxpkg/` | `sxpkg`, the package installer (from SX-ELKS): Store packages go to `/data/bin`, `/data/lib/<id>`, `/data/apps/<id>.app` (8.3 lower-case names, as on SX-ELKS); a `system=yes` package is the System Update, whose `sys/<path>` files replace `/<path>` (written beside, then renamed; names keep their case on SX-Linux) and whose `sys/boot/LINUX.NEW` becomes `/boot/LINUX` last, after the old kernel is copied to `/boot/LINUX.OLD` (FAT has no links; `boot: old` starts it). Files the same as the card's (the kernel against `/boot/LINUX`) are compared first and left alone (`same_body`), so only changed files are written. Version in `/etc/sxsys.ver`. Plain files only (older sxpkg programs refuse anything else, so the update can't carry links): `build.sh image` lists the root's symbolic links (BusyBox and Dropbear commands) in `/usr/share/sxsys/links.txt`, and `rcS` makes the missing ones once for each `/etc/sxsys.ver` (`/var/lib/sxlinks`), with shell built-ins and `/bin/busybox` only. |
 | `src/sudo/` | `sudo` (our own; BusyBox has none): the group `wheel` may run anything as root with its own password, good for 5 minutes per terminal session (`/run/sudo`); clean environment; logs to syslog. `-s`, `-i`, `-k`, `-n`. |
@@ -162,6 +162,12 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   the local time for the shell and the desktop. Settings writes it (e.g.
   `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
   zone changes; SX-ELKS moved UTC instead, to keep the clock face.
+- The clock interrupt comes 100 times a second (`CONFIG_HZ`): one is
+  about 2,700 instructions, and gray386linux's 250 took a sixth of the
+  laptop's time, whatever it did. So sleeps, `poll()` time-outs and
+  `msleep(1)` end on a 10 ms step, up to 10 ms late (`msleep(1)` takes
+  10 to 20). Something that repeats keeps a plan of when each step is
+  due, as `cycle()` in `src/sl/sl.c` does, or every step gets longer.
 - `reboot`/`poweroff` run `rcK` (TERM to everything, `umount -a -r`).
   `poweroff` ends at "System halted"; the laptop is then switched off by
   hand. `rcK` runs `sxsound off` (`src/sxsound`, SX-ELKS's) after the
@@ -460,7 +466,8 @@ SX-ELKS programs port with small changes; the server underneath is new.
   call to musl's costs as much as a short run (a menu row is about 20
   bytes a plane). Painting ran at 0.78 us a byte on the laptop with byte
   copies, 0.66 with musl's (whole screen 112 and 95 ms of painting,
-  `sxwtest bench`, 2026-12-19); the bus does 0.30. Check with
+  `sxwtest bench`, 2026-12-19); the bus does 0.30. On 2026-12-22, with
+  the merged planes below, it was 44 ms, a screen of text 59. Check with
   `objdump -d` that no `rep movsb` / `rep stosb` is left in the
   server's objects except `latch_copy`'s, which must read bytes.
   musl's backwards `memmove` is `rep movsb` too.
@@ -513,6 +520,11 @@ SX-ELKS programs port with small changes; the server underneath is new.
   slower, and a word read would leave only its second byte in the
   latches. Check a change by comparing a screen shot with one after
   Ctrl+Alt+F2 and back, which repaints everything from the pictures.
+- The VGA's ports are opened with `iopl(3)`, not `ioperm`: with
+  `ioperm` the 386 looks each port write up in a map (25 clocks instead
+  of 5) and Linux copies the map at each switch between programs. This
+  kernel hands both on to child processes, so a program the server
+  starts gives it up first (`screen_child`).
 - A second `sxwin` refuses to start while one answers on the socket; a
   socket left by a killed server is replaced.
 - `SXWIN_HEADLESS=1` keeps the screen in memory (no VGA, no input) so the
@@ -598,8 +610,12 @@ Pitfalls:
   calls that wait for a reply (`GrGetWindowInfo`, ...) costs each step
   about 5 ms a round trip on the laptop: sxdesk's taskbar scan did 7 a
   step and made drags visibly slower than sxdemo. sxdesk now ignores
-  MOVE and SIZE updates; its half-second idle scan catches a window
-  left over the taskbar.
+  MOVE and SIZE updates; its half-second idle look catches a window
+  left over the taskbar. That look is one question, `SxWindowSerial()`
+  (a number that changes when any window does: `win_serial++` in every
+  function of `win.c` and `wm.c` that changes one), and only a new
+  answer starts the scan: the scan every half second was 100,000
+  instructions, 25 ms, and a hitch in whatever else was moving.
 
 ## Testing
 
@@ -643,7 +659,12 @@ Nothing is done until it has been seen working.
    - `QEMU_EXTRA="-icount shift=7,sleep=on"` runs the CPU at about a
      386SX's speed (boot takes about 90 s). VGA writes still cost
      nothing there, so compare CPU time (`/proc/PID/stat` fields 14 and
-     15) between builds rather than how fast the screen looks.
+     15) between builds rather than how fast the screen looks. To see
+     where the time goes, the kernel's too, count instructions with a
+     small TCG plugin (`-plugin`): a callback for each block, the
+     block's bytes compared with the programs' ELF files to tell them
+     apart, and `System.map` for the kernel. A sampling profiler
+     misleads there, since the virtual CPU runs faster than its clock.
    - QEMU's oldest CPU is a 486, so the 486-instruction emulator never
      runs there. QEMU sends mouse events to the last mouse added.
    - Store and Backup: run `tools/store-server.py FOLDER` on the host;

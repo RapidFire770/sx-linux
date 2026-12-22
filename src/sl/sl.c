@@ -107,21 +107,31 @@ void option(char *str)
     }
 }
 
+/*
+ * Pace the steps: cycle(0) begins one, cycle(usecs) waits for its end.
+ * SX-Linux: by a plan, so that a sleep that ends late (the kernel's clock
+ * moves in 10 ms) or a slow step makes the next wait shorter, not every
+ * step longer. More than a step behind, the plan starts again from now.
+ */
 void cycle(unsigned long usecs)
 {
-    unsigned long elapsed;
-    struct timeval now;
-    static long start;
+    static unsigned long due, step;     /* microseconds; they wrap */
+    unsigned long now;
+    struct timeval tv;
+    long left;
 
+    gettimeofday(&tv, NULL);
+    now = tv.tv_sec * 1000000UL + tv.tv_usec;
     if (usecs == 0) {
-        gettimeofday(&now, NULL);
-        start = now.tv_sec * 1000000L + now.tv_usec;
+        if (!step || (long)(now - due) > (long)step)
+            due = now;
         return;
     }
-    gettimeofday(&now, NULL);
-    elapsed = now.tv_sec * 1000000L + now.tv_usec - start;
-    if (elapsed < usecs)
-        usleep(usecs - elapsed);
+    step = usecs;
+    due += usecs;
+    left = (long)(due - now);
+    if (left > 0)
+        usleep(left);
 }
 
 int main(int argc, char *argv[])
