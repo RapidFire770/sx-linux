@@ -60,6 +60,9 @@
 #include "sxconf.h"
 #include "sxcpu.h"
 #include "sxuser.h"
+#ifdef SXLINUX
+#include "sxnetconf.h"
+#endif
 
 #ifndef BINDIR
 #ifdef SXLINUX
@@ -148,6 +151,10 @@ static const struct mitem settings_menu[] = {
 	{ "Terminal",  ic_terminal16, A_SETTINGS, 0, "terminal" },
 	{ "Mouse",     ic_mouse16,    A_SETTINGS, 0, "mouse" },
 	{ "Date & Time", ic_clock16,  A_SETTINGS, 0, "datetime" },
+#ifdef SXLINUX
+	{ "Network",   ic_net16,      A_SETTINGS, 0, "network" },
+	{ "System",    ic_info16,     A_SETTINGS, 0, "system" },
+#endif
 };
 
 /* right-click on the desktop, on a desktop icon, on a taskbar button */
@@ -184,6 +191,9 @@ static const struct mitem task_menu[] = {
 static const struct mitem clock_menu[] = {
 	{ "Calendar",          ic_clock16,    A_CALENDAR, 0, NULL },
 	{ "Adjust Date/Time",  ic_settings16, A_SETTINGS, 0, "datetime" },
+#ifdef SXLINUX
+	{ "Network Settings",  ic_net16,      A_SETTINGS, 0, "network" },
+#endif
 };
 
 /*
@@ -1122,6 +1132,10 @@ static int tray_x, tray_w;
 static int ntasks;			/* open windows on the taskbar */
 static void draw_tasks(void);
 
+/* what the pop-up over the tray shows */
+enum { POP_CAL, POP_SYS, POP_NET };
+static int cal_sys;
+
 #ifdef SXLINUX
 /*
  * The tray's two meters, left of the clock: CPU use over the last
@@ -1131,7 +1145,8 @@ static void draw_tasks(void);
  */
 #define METER_W		16
 #define METER_H		16
-#define METERS_W	(6 + METER_W + 3 + METER_W + 6)	/* tray part */
+#define NET_X		(6 + METER_W + 3 + METER_W + 4)	/* the network icon */
+#define METERS_W	(NET_X + 16 + 3)		/* tray part */
 #define METER_Y		(START_Y + 3)
 #define C_GREEN		GR_RGB(0, 255, 0)
 #define C_YELLOW	GR_RGB(255, 255, 0)
@@ -1161,6 +1176,42 @@ static void draw_meters(void)
 		fill(bar, C_YELLOW, x + 1, METER_Y + METER_H - 1 - hgt,
 			METER_W - 2, hgt);
 }
+
+/*
+ * The network icon beside them: two computers, grey with a red cross
+ * when the router doesn't answer (sxnetconf.h says how that is known).
+ * A click opens the Network panel.
+ */
+#define NET_EVERY	5		/* seconds between looks */
+static struct netinfo net;
+static int net_on = -1;			/* the icon drawn: 1 connected */
+static int net_misses;
+
+static void draw_net_icon(void)
+{
+	draw_art(bar, tray_x + NET_X, METER_Y, 16, net_on ? ic_net16 : ic_netoff16);
+}
+
+/* look at the network again; 1 if the icon has to change */
+static int update_net(void)
+{
+	int all = cal && cal_sys == POP_NET, on, ok = net.router_ok;
+
+	net_info(&net, all);
+	net_poke(&net);			/* the answer is there next time */
+	if (net.router_ok < 0)		/* not asked before: as it was */
+		net.router_ok = ok;
+	/* one missing answer can be a busy router */
+	if (net_state(&net) == NET_NOROUTER && ++net_misses < 2)
+		net.router_ok = 1;
+	else if (net_state(&net) != NET_NOROUTER)
+		net_misses = 0;
+	on = net_state(&net) == NET_OK;
+	if (on == net_on)
+		return 0;
+	net_on = on;
+	return 1;
+}
 #else
 #define METERS_W	0
 #endif
@@ -1186,6 +1237,7 @@ static void draw_tray(void)
 	text(bar, C_BLACK, tray_x + 9 + METERS_W, START_Y + 4, buf);
 #ifdef SXLINUX
 	draw_meters();
+	draw_net_icon();
 #endif
 }
 
@@ -3255,7 +3307,6 @@ static void run_key(GR_KEY key)
 #define CAL_BTN_H	22
 
 static int cal_year, cal_mon;		/* month shown, cal_mon 0-11 */
-static int cal_sys;			/* the pop-up shows the System panel */
 static GR_WINDOW_ID cal_prev_focus;
 
 static const char *const mon_names[12] = {
@@ -3299,6 +3350,7 @@ static void cal_arrow(int x, int left)
 
 #ifdef SXLINUX
 static void draw_sys(int all);
+static void draw_net(int all);
 #endif
 
 static void draw_cal(void)
@@ -3309,8 +3361,12 @@ static void draw_cal(void)
 	int first, n, d, x, y, i;
 
 #ifdef SXLINUX
-	if (cal_sys) {
+	if (cal_sys == POP_SYS) {
 		draw_sys(1);
+		return;
+	}
+	if (cal_sys == POP_NET) {
+		draw_net(1);
 		return;
 	}
 #endif
@@ -3503,6 +3559,55 @@ static void draw_sys(int all)
 	snprintf(buf, sizeof(buf), "Total %s", a);
 	text(cal, C_BLACK, SYS_W / 2 + 17, 184, buf);
 }
+
+/*
+ * The Network panel, opened by a click on the tray's network icon: is it
+ * connected, the addresses in use, and a button for Settings > Network.
+ * Also in the calendar's window, as wide as the System panel.
+ */
+#define NETP_H		206
+#define NETP_BTN_Y	(NETP_H - 32)
+#define NETP_BTN_W	140
+#define NETP_BTN_X	((SYS_W - NETP_BTN_W) / 2)
+
+static void draw_net(int all)
+{
+	static const char *const label[NADDRS] = {
+		"Address", "Mask", "Router", "DNS server", "Second DNS" };
+	struct netconf c;
+	char buf[64], a[16], b[16];
+	int i, y = 52, st = net_state(&net);
+
+	if (all) {
+		fill(cal, C_FACE, 0, 0, SYS_W, NETP_H);
+		raised(cal, 0, 0, SYS_W, NETP_H);
+		hline(cal, C_DKGRAY, 6, SYS_W - 7, 46);
+		hline(cal, C_WHITE, 6, SYS_W - 7, 47);
+		if (prog_there("sxset")) {
+			raised(cal, NETP_BTN_X, NETP_BTN_Y, NETP_BTN_W, 22);
+			text(cal, C_BLACK, NETP_BTN_X + (NETP_BTN_W -
+				text_width("Network Settings...")) / 2,
+				NETP_BTN_Y + 5, "Network Settings...");
+		}
+	}
+	netconf_load(&c);
+	sys_line(8, "Network", net_words(st), 1);
+	if (st == NET_OK)
+		sys_line(27, c.manual ? "The address was set by hand." :
+			 "The router gave the address (DHCP).", NULL, 0);
+	else
+		sys_line(27, net_why(st), NULL, 0);
+	for (i = 0; i < NADDRS; i++)
+		if (i < NA_DNS2 || net.a[i][0]) {
+			sys_line(y, label[i], net.a[i][0] ? net.a[i] : "none", 0);
+			y += 16;
+		}
+	sys_line(y, "Card (MAC)", net.mac[0] ? net.mac : "none", 0);
+	fmt_kb(a, sizeof(a), net.rx / 1024);
+	fmt_kb(b, sizeof(b), net.tx / 1024);
+	snprintf(buf, sizeof(buf), "%s / %s", a, b);
+	sys_line(y + 16, "Received / sent", buf, 0);
+}
 #endif
 
 static void close_calendar(int give_back_focus)
@@ -3521,18 +3626,19 @@ static void close_calendar(int give_back_focus)
 	cal_prev_focus = 0;
 }
 
-/* the calendar (or, with sys set, the System panel) pops up above the
- * clock */
+/* the calendar, the System or the Network panel pops up above the clock */
 static void open_popup(int sys)
 {
 	int w = CAL_W, h = CAL_H, x;
 
 #ifdef SXLINUX
-	if (sys) {
+	if (sys != POP_CAL)
 		w = SYS_W;
+	if (sys == POP_SYS) {
 		h = SYS_H;
 		update_memory();
-	}
+	} else if (sys == POP_NET)
+		h = NETP_H;
 #endif
 	x = scr_w - w - 2;
 	if (cal)
@@ -3547,6 +3653,10 @@ static void open_popup(int sys)
 		x, scr_h - BAR_H - h, w, h, C_FACE);
 	GrSelectEvents(cal, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
 		GR_EVENT_MASK_KEY_DOWN | GR_EVENT_MASK_FOCUS_OUT);
+#ifdef SXLINUX
+	if (sys == POP_NET)
+		update_net();		/* all of it, for the panel */
+#endif
 	GrMapWindow(cal);
 	GrRaiseWindow(cal);
 	GrSetFocus(cal);
@@ -3554,7 +3664,7 @@ static void open_popup(int sys)
 
 static void open_calendar(void)
 {
-	open_popup(0);
+	open_popup(POP_CAL);
 }
 
 static void cal_step(int dir)
@@ -3572,8 +3682,19 @@ static void cal_step(int dir)
 
 static void cal_button(int x, int y)
 {
-	if (cal_sys)
+	if (cal_sys == POP_SYS)
 		return;
+#ifdef SXLINUX
+	if (cal_sys == POP_NET) {
+		if (in_rect(x, y, NETP_BTN_X, NETP_BTN_Y, NETP_BTN_W, 22) &&
+		    prog_there("sxset")) {
+			pressed(cal, NETP_BTN_X, NETP_BTN_Y, NETP_BTN_W, 22);
+			close_calendar(0);
+			run("sxset", "network");
+		}
+		return;
+	}
+#endif
 	if (in_rect(x, y, 8, 6, 20, 18))
 		cal_step(-1);
 	else if (in_rect(x, y, CAL_W - 28, 6, 20, 18))
@@ -3724,11 +3845,18 @@ static void bar_button(GR_EVENT_BUTTON *e)
 				open_menu(0, clock_menu, NITEMS(clock_menu),
 					tray_x, scr_h - BAR_H);
 		} else {
-			/* the meters open the System panel, the clock the
-			 * calendar; a click on what is open closes it */
-			int sys = e->x < tray_x + METERS_W;
+			/* the meters open the System panel, the network
+			 * icon its own, the clock the calendar; a click on
+			 * what is open closes it */
+			int sys = POP_CAL;
 			int was = cal ? cal_sys : -1;
 
+#ifdef SXLINUX
+			if (e->x < tray_x + NET_X - 2)
+				sys = POP_SYS;
+			else if (e->x < tray_x + METERS_W)
+				sys = POP_NET;
+#endif
 			close_calendar(cal != 0);
 			if (was != sys)
 				open_popup(sys);
@@ -3883,7 +4011,7 @@ int main(int argc, char **argv)
 	GR_EVENT ev;
 	time_t next_mem = 0, next_trash = 0;
 #ifdef SXLINUX
-	time_t next_cpu = 0;
+	time_t next_cpu = 0, next_net = 0;
 #endif
 
 	signal(SIGCHLD, reaper);
@@ -3973,11 +4101,18 @@ int main(int argc, char **argv)
 		if (now >= next_cpu) {
 			update_cpu();
 			next_cpu = now + CPU_EVERY;
-			if (cal && cal_sys) {
+			if (cal && cal_sys == POP_SYS) {
 				update_memory();
 				draw_sys(0);
 			}
 			draw_meters();
+		}
+		if (now >= next_net) {
+			if (update_net())
+				draw_net_icon();
+			next_net = now + NET_EVERY;
+			if (cal && cal_sys == POP_NET)
+				draw_net(0);
 		}
 #endif
 		if (now >= next_mem) {

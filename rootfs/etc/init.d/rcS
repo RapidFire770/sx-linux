@@ -61,10 +61,10 @@ if [ "$mouse" = touchpad ]; then
 	done
 fi
 
-# Network: DHCP in the background, then the clock from the internet
-# unless Settings turned that off (/etc/sxdesk.nettime).
-if ifconfig eth0 up 2>/dev/null; then
-	udhcpc -b -S -i eth0 -s /usr/share/udhcpc/default.script > /dev/null 2>&1
+# Network: DHCP in the background, or the addresses set by hand in Settings
+# > Network (sxnet), then the clock from the internet unless Settings
+# turned that off (/etc/sxdesk.nettime).
+if sxnet start; then
 	[ "$(cat /etc/sxdesk.nettime 2>/dev/null)" != off ] &&
 		ntpd -p pool.ntp.org
 fi

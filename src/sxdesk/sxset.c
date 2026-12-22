@@ -1,7 +1,7 @@
 /*
  * sxset - the SX-ELKS and SX-Linux Settings program.
  *
- * One window with four pages (tabs):
+ * One window with a page for each kind of setting (tabs):
  *   Desktop    wallpaper and desktop colour, with a small picture of
  *              the screen
  *   Colors     colour scheme of title bars and highlights, with a preview
@@ -12,18 +12,25 @@
  *   Date & Time  date, time, time zone, and setting the clock from the
  *              internet (nettime on SX-ELKS, ntpd on SX-Linux) at start
  *              or now
+ *   Network    SX-Linux only: the address from the router (DHCP) or typed
+ *              in by hand (/etc/sxnet.conf, sxnetconf.h), and whether it
+ *              works now
+ *   System     SX-Linux only: the version, the hardware and how full the
+ *              disks are (sxinfo.h; the sxfetch command shows the same)
  *
  * OK saves and closes, Apply saves and stays open, Cancel closes without
  * saving. The settings are files described in sxconf.h. After saving,
  * sxset tells the desktop (sxdesk) to read them again, and repaints the
  * window frames when the colour scheme changed.
  *
- *   sxset [desktop|colors|terminal|mouse|datetime]   opens at that page
+ *   sxset [desktop|colors|terminal|mouse|datetime|network|system]
+ *                                                opens at that page
  *
  * Keys: Left/Right change page, Up/Down change the choice on the page,
  * Enter is OK, Esc is Cancel. On the Date & Time page the month and the
  * time zone are drop-down lists, the other numbers can be typed (click
- * one, or Tab), and an arrow held down repeats.
+ * one, or Tab), and an arrow held down repeats. On the Network page Tab
+ * goes to the next address.
  *
  * SX-Linux differences are under #ifdef SXLINUX: the files of sxconf.h
  * take the place of /bootopts, the clock stays in UTC when the zone
@@ -46,6 +53,13 @@
 #include "sxpaint.h"
 #include "sxopl.h"
 #include "sxradio.h"
+#ifdef SXLINUX
+#include "sxnetconf.h"
+#include "sxinfo.h"
+#include "icons.h"
+static GR_GC_ID gc;
+#include "sxfield.h"
+#endif
 
 #ifndef BINDIR
 #ifdef SXLINUX
@@ -60,7 +74,11 @@
 #define C_FACE		GR_RGB(192, 192, 192)
 #define C_WHITE		GR_RGB(255, 255, 255)
 
+#ifdef SXLINUX
+#define WIN_W		424
+#else
 #define WIN_W		380
+#endif
 #define WIN_H		(PANEL_Y + PANEL_H + 8 + BTN_H + 8)
 #define TAB_Y		6
 #define TAB_H		20
@@ -74,14 +92,14 @@
 #define ROW_H		14		/* list box line */
 
 /* Desktop page: the screen picture, 1/5 size */
-#define MON_SX		126
+#define MON_SX		((WIN_W - MON_SW) / 2)
 #define MON_SY		40
 #define MON_SW		128
 #define MON_SH		96
 #define WALL_LX		16		/* wallpaper list */
 #define WALL_LY		176
 #define WALL_LW		150
-#define SW_X		196		/* colour swatches */
+#define SW_X		(WIN_W - 184)	/* colour swatches */
 #define SW_Y		176
 #define SW_PITCH	20
 #define AUTO_Y		222		/* "wallpaper's colour" check box */
@@ -99,11 +117,28 @@
 #define CS_PITCH	17
 #define TF_Y		(PANEL_Y + 268)	/* "large title bars" check box */
 
+#ifdef SXLINUX
+enum { P_DESKTOP, P_COLORS, P_TERMINAL, P_MOUSE, P_DATETIME, P_NETWORK, P_SYSTEM, NPAGES };
+#else
 enum { P_DESKTOP, P_COLORS, P_TERMINAL, P_MOUSE, P_DATETIME, NPAGES };
+#endif
 static const char *const page_names[NPAGES] = {
-	"desktop", "colors", "terminal", "mouse", "datetime" };
+	"desktop", "colors", "terminal", "mouse", "datetime",
+#ifdef SXLINUX
+	"network", "system",
+#endif
+};
 static const char *const tab_labels[NPAGES] = {
-	"Desktop", "Appearance", "Terminal", "Mouse", "Date & Time" };
+	"Desktop", "Appearance", "Terminal", "Mouse", "Date & Time",
+#ifdef SXLINUX
+	"Network", "System",
+#endif
+};
+#ifdef SXLINUX
+#define TAB_PAD		11		/* beside a tab's label, both sides */
+#else
+#define TAB_PAD		16
+#endif
 
 /* the parts of a scheme, in sxconf.h's TC_ order */
 static const char *const part_labels[NTCOLS] = {
@@ -175,6 +210,9 @@ struct choice {
 	unsigned char cols[NTCOLS];	/* the scheme's colours (sxconf.h) */
 	int titlefont;		/* 1: large bold title bars */
 	int termfont;		/* 1: the Terminal's large text */
+#ifdef SXLINUX
+	struct netconf net4;	/* the network card's addresses */
+#endif
 };
 static struct choice cur, saved;
 
@@ -185,7 +223,9 @@ static int dt_edited;
 static char dt_status[48];
 
 static GR_WINDOW_ID win;
+#ifndef SXLINUX
 static GR_GC_ID gc;
+#endif
 static int page;
 static int btn_down = -1;		/* button held down */
 static int scr_w = 640, scr_h = 480;
@@ -584,6 +624,7 @@ static void load(void)
 	strcpy(word, "outline");
 	load_word(DRAG_FILE, word, sizeof(word));
 	cur.drag = !strcmp(word, "full");
+	netconf_load(&cur.net4);
 #endif
 	saved = cur;
 }
@@ -609,6 +650,7 @@ static void repaint_frames(void)
 
 #ifdef SXLINUX
 static void redraw_time_fields(void);
+static void net_apply(void);
 #endif
 
 static void apply(void)
@@ -636,6 +678,8 @@ static void apply(void)
 		save_word(MOUSE_FILE, mice[cur.mouse]);	/* rcS reads it */
 	if (cur.drag != saved.drag)	/* sxwin reads it at each drag */
 		save_word(DRAG_FILE, cur.drag ? "full" : "outline");
+	if (memcmp(&cur.net4, &saved.net4, sizeof(cur.net4)))
+		net_apply();
 #else
 	if (cur.mouse != saved.mouse) {
 		/* setmouse is a script: the kernel can't exec it, sh can */
@@ -1204,6 +1248,10 @@ static int rep_f = -1, rep_dir, rep_count;
 static int apply_drawn = -1;		/* Apply drawn enabled (1) or grey */
 
 static void draw_page(void);
+#ifdef SXLINUX
+static void set_page(int p);
+static void draw_network_page(void);
+#endif
 static void draw_button(int b);
 
 /* Apply turns grey or black only when that changes */
@@ -1870,6 +1918,367 @@ static void repeat_tick(void)
 		spin_field(rep_f, rep_dir);
 }
 
+#ifdef SXLINUX
+/* ---------- Network page ---------- */
+
+#define NT_Y		(PANEL_Y + 16)
+#define NT_FY		(NT_Y + 46)	/* the addresses */
+#define NT_ROW		24
+#define NT_FX		130
+#define NT_FW		130
+#define NT_FH		20
+#define NT_NOW		(NT_FY + NADDRS * NT_ROW + 12)	/* "Now" */
+#define NT_BX		(PANEL_X + PANEL_W - 116)	/* Connect Again */
+#define NT_BW		104
+
+static const char *const net_labels[NADDRS] = {
+	"Address:", "Mask:", "Router:", "DNS server:", "Second DNS:" };
+static int net_f = -1;			/* the address typed into */
+static struct field net_field;
+static const char *net_msg;		/* what is wrong with them */
+static struct netinfo net_now;
+static int net_known;			/* net_now was read */
+static pid_t net_pid;			/* sxnet at work */
+static int net_wait = -1;		/* seconds since it began, or -1 */
+
+/* restart the network with the settings in /etc/sxnet.conf */
+static void net_restart(void)
+{
+	static char *const env[] = { "PATH=/sbin:/bin:/usr/sbin:/usr/bin", NULL };
+
+	if (net_pid > 0 || getenv("SXWIN_HEADLESS"))
+		return;
+	net_pid = fork();
+	if (net_pid == 0) {
+		int fd = open("/dev/null", O_RDWR);
+
+		/* root for real: a shell may drop a setuid program's rights */
+		setsid();
+		setgid(0);
+		setuid(0);
+		if (fd >= 0) {
+			dup2(fd, 0);
+			dup2(fd, 1);
+			dup2(fd, 2);
+		}
+		execle("/bin/sh", "sh", NET_SCRIPT, "restart", (char *)NULL, env);
+		_exit(1);
+	}
+	net_wait = 0;
+}
+
+static void net_apply(void)
+{
+	if (netconf_save(&cur.net4) == 0)
+		net_restart();
+}
+
+/* are the addresses right? If not, show the page and say which isn't */
+static int net_check(void)
+{
+	const struct netconf *c = &cur.net4;
+	long long ad, ma, ro;
+	int i, bad = -1;
+
+	if (!c->manual || !memcmp(c, &saved.net4, sizeof(*c)))
+		return 1;
+	ad = net_number(c->a[NA_ADDR]);
+	ma = net_number(c->a[NA_MASK]);
+	ro = net_number(c->a[NA_ROUTER]);
+	net_msg = "An address is four numbers up to 255, such as 192.168.1.20";
+	for (i = NADDRS - 1; i >= 0; i--)
+		if (i <= NA_MASK || c->a[i][0])		/* the rest may be empty */
+			if (net_number(c->a[i]) <= 0)
+				bad = i;
+	if (bad < 0 && ((~ma & 0xffffffffLL) & ((~ma & 0xffffffffLL) + 1))) {
+		bad = NA_MASK;
+		net_msg = "The mask is usually 255.255.255.0";
+	}
+	if (bad < 0 && c->a[NA_ROUTER][0] && ((ad ^ ro) & ma)) {
+		bad = NA_ROUTER;
+		net_msg = "The router's address must begin like this computer's";
+	}
+	if (bad < 0) {
+		net_msg = NULL;
+		return 1;
+	}
+	if (page != P_NETWORK) {
+		const char *m = net_msg;
+
+		set_page(P_NETWORK);
+		net_msg = m;
+	}
+	net_f = bad;
+	field_init(&net_field, cur.net4.a[bad], sizeof(cur.net4.a[0]) - 1, 0);
+	draw_network_page();
+	return 0;
+}
+
+static void draw_net_field(int i)
+{
+	int y = NT_FY + i * NT_ROW;
+	/* with DHCP: what the router gave, in grey */
+	const char *s = net_now.a[i];
+
+	sunken(NT_FX, y, NT_FW, NT_FH);
+	if (cur.net4.manual && i == net_f) {
+		field_draw(&net_field, win, NT_FX + 2, y + 2, NT_FW - 4, NT_FH - 4, 1);
+		return;
+	}
+	fill(cur.net4.manual ? C_WHITE : C_FACE, NT_FX + 2, y + 2, NT_FW - 4, NT_FH - 4);
+	if (cur.net4.manual)
+		text(C_BLACK, NT_FX + 5, y + 4, cur.net4.a[i]);
+	else if (net_known)
+		text(C_DKGRAY, NT_FX + 5, y + 4, s);
+}
+
+/* the lower part: does it work now? */
+static void draw_net_now(void)
+{
+	char buf[80], a[24], b[24];
+	int st = net_state(&net_now), y = NT_NOW + 12;
+
+	fill(C_FACE, 20, y, NT_BX - 24, 16);
+	fill(C_FACE, 20, y + 16, PANEL_W - 24, 34);
+	if (!net_known)
+		return;
+	if (net_wait >= 0)
+		strcpy(buf, cur.net4.manual ? "Setting the address..." :
+		       "Asking the router for an address...");
+	else if (st == NET_OK)
+		snprintf(buf, sizeof(buf), "Connected as %s", net_now.a[NA_ADDR]);
+	else
+		snprintf(buf, sizeof(buf), "%s", net_words(st));
+	text(C_BLACK, 20, y, buf);
+	text(C_BLACK, 21, y, buf);
+	if (net_msg)
+		text(GR_RGB(128, 0, 0), 20, y + 16, net_msg);
+	else if (net_wait < 0 && st != NET_OK)
+		text(C_BLACK, 20, y + 16, net_why(st));
+	else if (net_now.card) {
+		snprintf(buf, sizeof(buf), "Received %s, sent %s since start-up",
+			 info_size(net_now.rx / 1024, a, sizeof(a)),
+			 info_size(net_now.tx / 1024, b, sizeof(b)));
+		text(C_BLACK, 20, y + 16, buf);
+	}
+	if (net_now.mac[0]) {
+		snprintf(buf, sizeof(buf), "The card's own number (MAC): %s", net_now.mac);
+		text(C_BLACK, 20, y + 32, buf);
+	}
+}
+
+static void draw_net_button(void)
+{
+	raised(NT_BX, NT_NOW + 6, NT_BW, 22);
+	text(net_wait >= 0 ? C_DKGRAY : C_BLACK,
+	     NT_BX + (NT_BW - text_width("Connect Again")) / 2, NT_NOW + 11, "Connect Again");
+}
+
+static void draw_network_page(void)
+{
+	int i;
+
+	if (!net_known) {
+		net_info(&net_now, 1);
+		net_poke(&net_now);
+		net_known = 1;
+	}
+	fill(C_FACE, PANEL_X + 2, PANEL_Y + 2, PANEL_W - 4, PANEL_H - 4);
+	radio_item(20, NT_Y, "Automatic: the router gives the address (DHCP)",
+		   !cur.net4.manual);
+	radio_item(20, NT_Y + 22, "By hand:", cur.net4.manual);
+	for (i = 0; i < NADDRS; i++) {
+		text(cur.net4.manual ? C_BLACK : C_DKGRAY, 42, NT_FY + i * NT_ROW + 4,
+		     net_labels[i]);
+		draw_net_field(i);
+	}
+	hline(C_DKGRAY, 16, WIN_W - 17, NT_NOW);
+	hline(C_WHITE, 16, WIN_W - 17, NT_NOW + 1);
+	draw_net_now();
+	draw_net_button();
+}
+
+/* a second passed */
+static void net_tick(void)
+{
+	static int n;
+	struct netinfo old = net_now;
+
+	if (net_pid > 0 && waitpid(net_pid, NULL, WNOHANG) != 0)
+		net_pid = 0;
+	if (net_wait >= 0) {
+		net_wait++;
+		if (net_pid <= 0 && net_wait >= 2) {
+			net_wait = -1;
+			draw_net_button();
+			n = 1;
+		}
+	}
+	if (n++ % 4 == 0)
+		net_poke(&net_now);
+	net_info(&net_now, 1);
+	if (net_now.router_ok < 0)
+		net_now.router_ok = old.router_ok;
+	draw_net_now();
+	if (!cur.net4.manual && memcmp(old.a, net_now.a, sizeof(old.a))) {
+		int i;
+
+		for (i = 0; i < NADDRS; i++)
+			draw_net_field(i);
+	}
+}
+
+/* Automatic or By hand; by hand starts from what the router gave */
+static void net_manual(int on)
+{
+	struct netconf *c = &cur.net4;
+
+	if (c->manual == on)
+		return;
+	c->manual = on;
+	net_f = -1;
+	net_msg = NULL;
+	if (on && !c->a[NA_ADDR][0])
+		memcpy(c->a, net_now.a, sizeof(c->a));
+	draw_network_page();
+	draw_button(B_APPLY);
+}
+
+static void net_focus(int f)
+{
+	int old = net_f;
+
+	net_f = f;
+	if (f >= 0)
+		field_init(&net_field, cur.net4.a[f], sizeof(cur.net4.a[0]) - 1, 0);
+	if (old >= 0 && old != f)
+		draw_net_field(old);
+	if (f >= 0)
+		draw_net_field(f);
+}
+
+static void network_click(int x, int y)
+{
+	int i;
+
+	if (in_rect(x, y, 18, NT_Y - 3, 300, 20))
+		net_manual(0);
+	else if (in_rect(x, y, 18, NT_Y + 19, 100, 20))
+		net_manual(1);
+	else if (in_rect(x, y, NT_BX, NT_NOW + 6, NT_BW, 22) && net_wait < 0) {
+		net_restart();		/* with the saved settings */
+		net_msg = NULL;
+		draw_net_button();
+		draw_net_now();
+	} else {
+		for (i = 0; i < NADDRS; i++)
+			if (in_rect(x, y, NT_FX, NT_FY + i * NT_ROW, NT_FW, NT_FH)) {
+				net_manual(1);
+				net_focus(i);
+				field_click(&net_field, x - NT_FX - 2);
+				draw_net_field(i);
+			}
+	}
+}
+
+/* a key on the page; 1 if it was used */
+static int network_key(int ch)
+{
+	char *s;
+	int n;
+
+	if (ch == MWKEY_TAB && cur.net4.manual) {
+		net_focus((net_f + 1) % NADDRS);
+		return 1;
+	}
+	if (net_f < 0 || ch == '\r' || ch == '\n' || ch == MWKEY_ESCAPE)
+		return 0;
+	if (ch == MWKEY_UP || ch == MWKEY_DOWN) {
+		n = net_f + (ch == MWKEY_UP ? -1 : 1);
+		if (n >= 0 && n < NADDRS)
+			net_focus(n);
+		return 1;
+	}
+	if (ch == ',' || ch == ' ')
+		ch = '.';
+	if (ch > ' ' && ch < 127 && ch != '.' && (ch < '0' || ch > '9'))
+		return 1;
+	if (field_key(&net_field, ch, NULL)) {
+		/* nothing after the end: changed() compares all of it */
+		s = cur.net4.a[net_f];
+		n = strlen(s);
+		memset(s + n, 0, sizeof(cur.net4.a[0]) - n);
+		draw_net_field(net_f);
+		update_apply();
+	}
+	return 1;
+}
+
+/* ---------- System page ---------- */
+
+#define SI_Y		(PANEL_Y + 12)
+#define SI_ROW		15
+#define SI_VX		104		/* the facts' column */
+#define SI_BAR_W	110
+
+/* an icon from icons.h, in runs of one colour */
+static void draw_icon(int x, int y, int size, const char *art)
+{
+	static const char pal[] = "kbgtrmoldBGCRMyw";
+	int r, c, n;
+
+	for (r = 0; r < size; r++, art += size)
+		for (c = 0; c < size; c += n) {
+			const char *p = strchr(pal, art[c]);
+
+			for (n = 1; c + n < size && art[c + n] == art[c]; n++)
+				;
+			if (p)
+				fill(ega_cols[p - pal], x + c, y + r, n, 1);
+		}
+}
+
+static void draw_system_page(void)
+{
+	static struct info v[INFO_MAX];
+	static struct disk d[DISK_MAX];
+	char buf[80], a[24], b[24];
+	int i, n, y = SI_Y, w;
+	GR_FONT_ID f;
+
+	n = info_get(v, INFO_MAX);
+	draw_icon(20, y, 32, ic_computer32);
+	f = bold_font;
+	GrSetGCFont(gc, f);
+	text(C_BLACK, 62, y, "SX-Linux");
+	GrSetGCFont(gc, 0);
+	text(C_BLACK, 62, y + 18, v[0].text);
+	y += 42;
+	for (i = 1; i < n; i++, y += SI_ROW) {
+		text(C_DKGRAY, 20, y, v[i].label);
+		text(C_BLACK, SI_VX, y, v[i].text);
+	}
+	y += 4;
+	hline(C_DKGRAY, 16, WIN_W - 17, y);
+	hline(C_WHITE, 16, WIN_W - 17, y + 1);
+	y += 7;
+	n = info_disks(d, DISK_MAX);
+	for (i = 0; i < n && y + 14 < PANEL_Y + PANEL_H; i++, y += 17) {
+		text(C_DKGRAY, 20, y, d[i].path);
+		/* in use, in the selection's colour, and free */
+		w = d[i].total ? (int)((double)(d[i].total - d[i].avail) *
+				       (SI_BAR_W - 2) / d[i].total + 0.5) : 0;
+		box3d(SI_VX, y, SI_BAR_W, 13, C_DKGRAY, C_WHITE);
+		fill(GR_RGB(0, 0, 128), SI_VX + 1, y + 1, w, 11);
+		fill(C_WHITE, SI_VX + 1 + w, y + 1, SI_BAR_W - 2 - w, 11);
+		snprintf(buf, sizeof(buf), "%s of %s free",
+			 info_size(d[i].avail, a, sizeof(a)),
+			 info_size(d[i].total, b, sizeof(b)));
+		text(C_BLACK, SI_VX + SI_BAR_W + 8, y, buf);
+	}
+}
+#endif
+
 /* ---------- frame: tabs, panel, buttons ---------- */
 
 static int tab_x(int i, int *w)
@@ -1877,8 +2286,8 @@ static int tab_x(int i, int *w)
 	int x = PANEL_X + 2, k;
 
 	for (k = 0; k < i; k++)
-		x += text_width(tab_labels[k]) + 16;
-	*w = text_width(tab_labels[i]) + 16;
+		x += text_width(tab_labels[k]) + TAB_PAD;
+	*w = text_width(tab_labels[i]) + TAB_PAD;
 	return x;
 }
 
@@ -1896,7 +2305,7 @@ static void draw_tabs(void)
 		GrPoint(win, gc, x + 1, TAB_Y + 3);
 		vline(C_DKGRAY, x + w - 2, TAB_Y + 3, PANEL_Y - 1);
 		vline(C_BLACK, x + w - 1, TAB_Y + 4, PANEL_Y - 1);
-		text(C_BLACK, x + 8, TAB_Y + 5, tab_labels[i]);
+		text(C_BLACK, x + TAB_PAD / 2, TAB_Y + 5, tab_labels[i]);
 	}
 }
 
@@ -1914,8 +2323,8 @@ static void draw_panel(void)
 	vline(C_DKGRAY, x + w - 2, TAB_Y + 1, PANEL_Y);
 	vline(C_BLACK, x + w - 1, TAB_Y + 2, PANEL_Y - 1);
 	fill(C_FACE, x + 1, TAB_Y + 1, w - 3, TAB_H + 1);
-	text(C_BLACK, x + 10, TAB_Y + 3, tab_labels[page]);
-	text(C_BLACK, x + 11, TAB_Y + 3, tab_labels[page]);
+	text(C_BLACK, x + TAB_PAD / 2 + 2, TAB_Y + 3, tab_labels[page]);
+	text(C_BLACK, x + TAB_PAD / 2 + 3, TAB_Y + 3, tab_labels[page]);
 }
 
 static int btn_x(int b)
@@ -1959,6 +2368,10 @@ static void draw_page(void)
 	case P_TERMINAL:	draw_terminal_page(); break;
 	case P_MOUSE:		draw_mouse_page(); break;
 	case P_DATETIME:	draw_datetime_page(); break;
+#ifdef SXLINUX
+	case P_NETWORK:		draw_network_page(); break;
+	case P_SYSTEM:		draw_system_page(); break;
+#endif
 	}
 }
 
@@ -1986,6 +2399,10 @@ static void set_page(int p)
 	commit_edit();
 	drop_forget();
 	page = p;
+#ifdef SXLINUX
+	net_f = -1;
+	net_msg = NULL;
+#endif
 	draw_tabs();
 	draw_panel();
 	draw_page();
@@ -2086,6 +2503,11 @@ static void page_click(int x, int y)
 	case P_DATETIME:
 		datetime_click(x, y);
 		return;
+#ifdef SXLINUX
+	case P_NETWORK:
+		network_click(x, y);
+		return;
+#endif
 	}
 	if (memcmp(&old, &cur, sizeof(cur)))
 		choice_changed(&old);
@@ -2107,6 +2529,13 @@ static void page_key(int dir)
 	case P_DATETIME:	/* the time zone, without painting the page */
 		spin_field(S_ZONE, dir);
 		return;
+#ifdef SXLINUX
+	case P_NETWORK:
+		net_manual(dir > 0);
+		return;
+#endif
+	default:
+		return;
 	}
 	if (*v + dir < 0 || *v + dir >= n)
 		return;
@@ -2122,6 +2551,10 @@ static void button_action(int b)
 	commit_edit();
 	if (b == B_APPLY && !changed())
 		return;
+#ifdef SXLINUX
+	if (b != B_CANCEL && !net_check())
+		return;			/* the Network page says what is wrong */
+#endif
 	if (b != B_CANCEL && changed())
 		apply();
 	if (b == B_APPLY) {
@@ -2130,6 +2563,10 @@ static void button_action(int b)
 			draw_wall_list();	/* in the saved highlight colour */
 		else if (page == P_COLORS)
 			draw_colors_preview();	/* on the saved desktop colour */
+#ifdef SXLINUX
+		else if (page == P_NETWORK)
+			draw_network_page();
+#endif
 		return;
 	}
 	GrClose();
@@ -2254,6 +2691,10 @@ int main(int argc, char **argv)
 			GrGetNextEventTimeout(&ev, EXPOSE_WAIT);
 		else if (page == P_DATETIME && !dt_edited && edit_f < 0 && drop_f < 0)
 			GrGetNextEventTimeout(&ev, 1000L);	/* the clock moves */
+#ifdef SXLINUX
+		else if (page == P_NETWORK)
+			GrGetNextEventTimeout(&ev, 1000L);	/* so does the cable */
+#endif
 		else
 			GrGetNextEvent(&ev);
 		switch (ev.type) {
@@ -2275,6 +2716,10 @@ int main(int argc, char **argv)
 				if (m != dt_min)
 					redraw_time_fields();
 			}
+#ifdef SXLINUX
+			else if (page == P_NETWORK)
+				net_tick();
+#endif
 			break;
 		case GR_EVENT_TYPE_EXPOSURE:
 			expose_add(&ev.exposure);
@@ -2307,6 +2752,10 @@ int main(int argc, char **argv)
 			}
 			if (edit_key(ev.keystroke.ch))
 				break;
+#ifdef SXLINUX
+			if (page == P_NETWORK && network_key(ev.keystroke.ch))
+				break;
+#endif
 			switch (ev.keystroke.ch) {
 			case MWKEY_TAB:		/* type into the date and time */
 				if (page == P_DATETIME)

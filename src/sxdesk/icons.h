@@ -869,6 +869,60 @@ static const char ic_print16[] =
 	"...kwkkkkkkwk..."
 	"...kkkkkkkkkk...";
 
+static const char ic_net16[] =
+	".......kkkkkkkkk"
+	".......klllllllk"
+	".......klCCCCClk"
+	".......klCCCCClk"
+	".......klCCCCClk"
+	"kkkkkkkkkllllllk"
+	"klllllllkkkkkkkk"
+	"klCCCCClkkkkkkk."
+	"klCCCCClkddddd.."
+	"klCCCCClk..k...."
+	"klllllllk..k...."
+	"kkkkkkkkk..k...."
+	".kkkkkkk...k...."
+	"..ddddd....k...."
+	"....kkkkkkkk...."
+	"................";
+
+static const char ic_netoff16[] =
+	".......kkkkkkkkk"
+	".......klllllllk"
+	".......kldddddlk"
+	".......kldddddlk"
+	".......kldddddlk"
+	"kkkkkkkkkllllllk"
+	"klllllllkkkkkkkk"
+	"kldddddlkkkkkkk."
+	"kldddddlRRddddRR"
+	"kldddddlkRRk.RR."
+	"klllllllk.RRRR.."
+	"kkkkkkkkk..RR..."
+	".kkkkkkk..RRRR.."
+	"..ddddd..RRk.RR."
+	"....kkkkRRkk..RR"
+	"................";
+
+static const char ic_info16[] =
+	"................"
+	"......kkkk......"
+	"....kkwwwwkk...."
+	"...kwwwBBwwwk..."
+	"..kwwwwBBwwwwk.."
+	"..kwwwwwwwwwwk.."
+	".kwwwwBBBwwwwwk."
+	".kwwwwwBBwwwwwk."
+	".kwwwwwBBwwwwwk."
+	".kwwwwwBBwwwwwk."
+	"..kwwwwBBwwwwk.."
+	"..kwwwwBBwwwwk.."
+	"...kwwBBBBwwk..."
+	"....kkwwwwkk...."
+	"......kkkk......"
+	"................";
+
 static const char ic_usb32[] =
 	"................................"
 	"................................"
