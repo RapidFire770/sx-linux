@@ -65,6 +65,8 @@ zoom level.
     - Done 2026-12-21 (PR 47): the overview box shows when the picture is bigger than the view: the whole picture in white, a blue outline for the part you see. A click moves the view there, a drag moves it along. Checked in the PC preview (every move compared with a full redraw) and in QEMU.
 - [x] Add a print to PDF file option to the print dialog so the user can still sort of print a document or image even if a printer isn't available from the server.
     - Done 2026-12-21 (PR 47): the Print window always lists "PDF file (on this laptop)", also when the server is off or not set up. It makes the PDF on the laptop, from text files and pictures, with a name you can change, the paper, layout and text size. `sxpdf FILE` does the same in the Terminal. Checked in the PC preview; the PDFs' text and pictures compared with the originals.
+- [ ] Files should let you use shift and click, shift and arrows or click and drag to select multiple files.
+- [ ] The terminal doesn't seem to read .bashrc or .profile files. When I try to make my common "ll" alias for "ls -lha" in .bashrc it does not work. Check into why.
 
 ## New Software:
 -- Built Into the OS --
