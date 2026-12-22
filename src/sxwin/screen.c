@@ -674,8 +674,12 @@ static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
 		const u8 *src = p->pl[pl] + (y0 - p->y) * p->bpr - p->bx;
 		if (headless) {
 			u8 *dst = mem[pl] + y0 * BPR;
+			int narrow = mid1 - mid0 < NARROW;
+			if (narrow)
+				copy_cols(dst + mid0, BPR, src + mid0, p->bpr,
+					mid1 - mid0, y1 - y0, 0);
 			for (r = y0; r < y1; r++, src += p->bpr, dst += BPR) {
-				if (mid1 > mid0)
+				if (!narrow)
 					copy8(dst + mid0, src + mid0, mid1 - mid0);
 				if (lm != 0xFF && lm)
 					dst[b0] = (dst[b0] & ~lm) | (src[b0] & lm);
@@ -693,8 +697,11 @@ static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
 			const u8 *s = src + mid0;
 			volatile u8 *d = vga + y0 * BPR + mid0;
 			int n = mid1 - mid0;
-			for (r = y0; r < y1; r++, s += p->bpr, d += BPR)
-				copy8((void *)d, s, n);
+			if (n < NARROW)
+				copy_cols((void *)d, BPR, s, p->bpr, n, y1 - y0, 0);
+			else
+				for (r = y0; r < y1; r++, s += p->bpr, d += BPR)
+					copy8((void *)d, s, n);
 		}
 		/* partial bytes: the bit mask keeps the other pixels (from
 		 * the latches, loaded by reading the byte first) */

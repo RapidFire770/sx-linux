@@ -1,0 +1,160 @@
+SX-Linux: the ALSA AdLib driver for the Book386's FM chip, for several programs
+
+snd-adlib drives the OPL3 at 0x388 and gives programs /dev/snd/hwC0D0
+(SNDRV_DM_FM_IOCTL_*), so the desktop, its programs and the Music Player
+don't write the chip's ports themselves and don't need root for it
+(src/sxdesk/sxopl.h). Changes:
+
+- port= is 0x388 when the kernel line doesn't say.
+- Upstream lets one program open the device at a time and resets the
+  chip when it closes. A desktop sound is a note that rings on while (or
+  after) its program goes on, also while the Music Player plays, so the
+  device can be open more than once, and a close only lets go of the
+  notes that program holds: notes that sustain until a key-off. The chip
+  would hold them through Shut Down and Restart, so this covers a player
+  that was killed too.
+- sxskip=snd keeps the driver from starting (patch 0003).
+
+diff --git a/include/sound/opl3.h b/include/sound/opl3.h
+--- a/include/sound/opl3.h
++++ b/include/sound/opl3.h
+@@ -321,6 +321,10 @@
+ 	unsigned char fm_mode;		/* OPL mode, see SNDRV_DM_FM_MODE_XXX */
+ 	unsigned char rhythm;		/* percussion mode flag */
+ 	unsigned char max_voices;	/* max number of voices */
++	/* SX-Linux: who started each voice's note, for snd_opl3_release() */
++	struct file *voice_owner[MAX_OPL3_VOICES];
++	unsigned char voice_key[MAX_OPL3_VOICES];	/* its KEYON_BLOCK register */
++	unsigned char voice_held[MAX_OPL3_VOICES];	/* bit per operator that sustains */
+ #if defined(CONFIG_SND_SEQUENCER) || defined(CONFIG_SND_SEQUENCER_MODULE)
+ #define SNDRV_OPL3_MODE_SYNTH 0		/* OSS - voices allocated by application */
+ #define SNDRV_OPL3_MODE_SEQ 1		/* ALSA - driver handles voice allocation */
+diff --git a/sound/drivers/opl3/opl3_synth.c b/sound/drivers/opl3/opl3_synth.c
+--- a/sound/drivers/opl3/opl3_synth.c
++++ b/sound/drivers/opl3/opl3_synth.c
+@@ -69,7 +69,8 @@
+ /*
+  * prototypes
+  */
+-static int snd_opl3_play_note(struct snd_opl3 * opl3, struct snd_dm_fm_note * note);
++static int snd_opl3_play_note(struct snd_opl3 * opl3, struct file * file,
++			      struct snd_dm_fm_note * note);
+ static int snd_opl3_set_voice(struct snd_opl3 * opl3, struct snd_dm_fm_voice * voice);
+ static int snd_opl3_set_params(struct snd_opl3 * opl3, struct snd_dm_fm_params * params);
+ static int snd_opl3_set_mode(struct snd_opl3 * opl3, int mode);
+@@ -78,7 +79,7 @@
+ /* ------------------------------ */
+ 
+ /*
+- * open the device exclusively
++ * open the device (SX-Linux: several programs may have it open)
+  */
+ int snd_opl3_open(struct snd_hwdep * hw, struct file *file)
+ {
+@@ -125,7 +126,7 @@
+ 			struct snd_dm_fm_note note;
+ 			if (copy_from_user(&note, argp, sizeof(struct snd_dm_fm_note)))
+ 				return -EFAULT;
+-			return snd_opl3_play_note(opl3, &note);
++			return snd_opl3_play_note(opl3, file, &note);
+ 		}
+ 
+ 	case SNDRV_DM_FM_IOCTL_SET_VOICE:
+@@ -178,12 +179,29 @@
+ 
+ /*
+  * close the device
++ *
++ * SX-Linux: only let go of the notes this program holds. A note whose
++ * operators don't sustain fades by itself, so it may ring on after the
++ * program ended, and the other programs' notes are theirs.
+  */
+ int snd_opl3_release(struct snd_hwdep * hw, struct file *file)
+ {
+ 	struct snd_opl3 *opl3 = hw->private_data;
++	int i;
+ 
+-	snd_opl3_reset(opl3);
++	for (i = 0; i < MAX_OPL3_VOICES; i++) {
++		unsigned short reg = i < MAX_OPL2_VOICES ?
++			OPL3_LEFT | (OPL3_REG_KEYON_BLOCK + i) :
++			OPL3_RIGHT | (OPL3_REG_KEYON_BLOCK + i - MAX_OPL2_VOICES);
++
++		if (opl3->voice_owner[i] != file)
++			continue;
++		opl3->voice_owner[i] = NULL;
++		if (opl3->voice_held[i] && (opl3->voice_key[i] & OPL3_KEYON_BIT)) {
++			opl3->voice_key[i] &= ~OPL3_KEYON_BIT;
++			opl3->command(opl3, reg, opl3->voice_key[i]);
++		}
++	}
+ 	return 0;
+ }
+ 
+@@ -397,7 +415,8 @@
+ 
+ EXPORT_SYMBOL(snd_opl3_reset);
+ 
+-static int snd_opl3_play_note(struct snd_opl3 * opl3, struct snd_dm_fm_note * note)
++static int snd_opl3_play_note(struct snd_opl3 * opl3, struct file * file,
++			      struct snd_dm_fm_note * note)
+ {
+ 	unsigned short reg_side;
+ 	unsigned char voice_offset;
+@@ -438,6 +457,8 @@
+ 
+ 	/* Set OPL3 KEYON_BLOCK register of requested voice */ 
+ 	opl3_reg = reg_side | (OPL3_REG_KEYON_BLOCK + voice_offset);
++	opl3->voice_owner[note->voice] = file;
++	opl3->voice_key[note->voice] = reg_val;
+ 	opl3->command(opl3, opl3_reg, reg_val);
+ 
+ 	return 0;
+@@ -491,6 +512,11 @@
+ 	/* Set harmonic or frequency multiplier */
+ 	reg_val |= voice->harmonic & OPL3_MULTIPLE_MASK;
+ 
++	if (voice->do_sustain)
++		opl3->voice_held[voice->voice] |= 1 << voice->op;
++	else
++		opl3->voice_held[voice->voice] &= ~(1 << voice->op);
++
+ 	/* Set OPL3 AM_VIB register of requested voice/operator */ 
+ 	opl3_reg = reg_side | (OPL3_REG_AM_VIB + op_offset);
+ 	opl3->command(opl3, opl3_reg, reg_val);
+diff --git a/sound/drivers/opl3/opl3_lib.c b/sound/drivers/opl3/opl3_lib.c
+--- a/sound/drivers/opl3/opl3_lib.c
++++ b/sound/drivers/opl3/opl3_lib.c
+@@ -499,7 +499,7 @@
+ 		return err;
+ 	}
+ 	hw->private_data = opl3;
+-	hw->exclusive = 1;
++	hw->exclusive = 0;	/* SX-Linux: see snd_opl3_release() */
+ #ifdef CONFIG_SND_OSSEMUL
+ 	if (device == 0) {
+ 		hw->oss_type = SNDRV_OSS_DEVICE_TYPE_DMFM;
+diff --git a/sound/isa/adlib.c b/sound/isa/adlib.c
+--- a/sound/isa/adlib.c
++++ b/sound/isa/adlib.c
+@@ -19,7 +19,10 @@
+ static int index[SNDRV_CARDS] = SNDRV_DEFAULT_IDX;
+ static char *id[SNDRV_CARDS] = SNDRV_DEFAULT_STR;
+ static bool enable[SNDRV_CARDS] = SNDRV_DEFAULT_ENABLE;
+-static long port[SNDRV_CARDS] = SNDRV_DEFAULT_PORT;
++/* SX-Linux: the Book386's FM chip, unless the kernel line says otherwise */
++static long port[SNDRV_CARDS] = {
++	[0] = 0x388, [1 ... (SNDRV_CARDS - 1)] = SNDRV_AUTO_PORT
++};
+ 
+ module_param_array(index, int, NULL, 0444);
+ MODULE_PARM_DESC(index, "Index value for " CRD_NAME " soundcard.");
+@@ -117,6 +120,8 @@
+ 
+ static int __init alsa_card_adlib_init(void)
+ {
++	if (sx_skipped("snd"))
++		return -ENODEV;
+ 	return isa_register_driver(&snd_adlib_driver, SNDRV_CARDS);
+ }
+ 

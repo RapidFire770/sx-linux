@@ -44,8 +44,9 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/nxedit/` | The Text Editor: SX-ELKS's (Microwindows' `nxedit` at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0006, 0008, 0009, 0015, 0018, 0024, 0025), built against `libnano-X.a`; SX-Linux changes under `#if SXLINUX` (16,000 lines, 64 cached lines, Print only when `sxprint` is there; Shift with the arrows, Home and End selects, through the same `sel_on`/`sel_line`/`sel_col` as a mouse drag; sxwin sends the Shift state in `modifiers`; Edit > Word Wrap, kept in `/etc/sxedit.wrap`: `wrap_split` breaks a line into rows after its last space, and the window's top is still always a line's start, so `scroll_y` and the scroll bar count lines while drawing, the cursor (`text_xy`), Up/Down/Home/End and the mouse (`text_pos`) work in rows; a key that changes the cursor line's number of rows redraws from that line down; a scroll (wheel, scroll bar, PgUp/PgDn, the cursor leaving the window) copies the rows that stay with `GrCopyArea` and draws only the new ones, `scroll_copy`, whose row bands start at the baseline less the font's ascent so descenders go along; with a selection it still redraws everything; lines up to 1,000 characters; tabs become spaces to the next 8th column on opening and each line that had one keeps a `tabs` flag in its `LineRef`, which Enter, joins and Tab (in a file with tabs) carry along, and Save writes spaces ending at a tab stop back as tabs on those lines (`put_tabbed`; two or more spaces only, so a one-space tab comes back as a space); CR LF files are saved CR LF; a line cut on opening (`doc_cut`) makes Save refuse with a message, Save As to another name is allowed; Open lists dot files; Edit > Markdown Preview is `mdview.c`, included by `nxedit.c`: `md_layout` turns the whole document into rows of styled pieces (headings, emphasis, code, links, lists, quotes, fenced code, rules, `|` table rows as they are) wrapped with the fonts' width tables, `md_draw` draws only the rows in the window, and the scroll bar goes through `sb_vis`/`sb_first`/`sb_total`). It keeps edited lines in a swap file `/tmp/NX<pid>.SWP`, so `/tmp` (2 MB) limits the size of a file it can open. |
 | `src/nxcalc/`, `src/nxmine/`, `src/nxtetris/` | Calculator, Minesweeper (Landmine) and Tetris: SX-ELKS's (Microwindows' demos at d2bbf97 with SX-ELKS's Microwindows patches 0003, 0008 and, for the Calculator, 0023), built against `libnano-X.a` like the Terminal; SX-Linux changes under `#if SXLINUX` (no `GrReqShmCmds`; Tetris gets the seven colours it uses from `nxcolors.h` and loses the handheld keys `MWKEY_CANCEL`/`MWKEY_APP1`). Tetris starts stopped: New Game (N) starts it. sxdesk already lists them. |
 | `src/sxview/` | The Image Viewer (`sxview [FILE]`): JPEG through ChaN's TJpgDec R0.03 (`tjpgd.c`, settings in `tjpgdcnf.h`; a copy from Bodmer/TJpg_Decoder with its byte-swap change taken out), which decodes 8x8 blocks into a callback and can scale by 1/2, 1/4 or 1/8 as it goes, without the whole picture in memory. A JPEG opens at the smallest reduction with at least 1/1.25 of a pixel per screen pixel at the fit zoom (`want_sc`), and is read again with more detail when a zoom or a bigger window asks for it (`more_detail`), never past what fits `BASE_MAX` (3 MB). Huffman decoding is most of a 1/8 read and can't be skipped (baseline JPEG): about 20-30 s for a 12 MP photo or a 300 dpi letter scan at 386SX speed (QEMU `-icount shift=7`), 35-45 s for the re-read. During a read `jpg_out` puts "N%  Esc stops" on the tool bar every 0.5 s and reads events (Esc stops, a resize waits in `pending_size`). Our changes to `tjpgd.c` (marked `SX-Linux`): grey JPEGs skip the colour sums and fill their empty colour blocks once; 1/8 skips storing the AC coefficients; 1/2 and 1/4 come straight from the coefficients (`block_idct4`: the mean of 2x2 squares is a 4-point IDCT of the coefficients folded at u and 8-u; `block_idct2`: for 4x4 squares only DC and odd coefficients count) instead of a full IDCT averaged afterwards, which cut a re-read 2-5 times; a subsampled colour block keeps twice the detail. 1/2 and 1/4 differ from upstream's output only where upstream clipped pixels before averaging (check a change by decoding with both versions and comparing). `sxview -T FILE [ZOOM%]` prints the read times without a window; run it under callgrind on an `-m32 -march=i386` build, or in QEMU with `-icount shift=7`. The other formats: PNG, BMP, GIF, PNM and progressive JPEG through `stb_image.h` (public domain), whole (up to `RAW_MAX`, 6 MB), then box-shrunk. Halved copies under the base (mipmaps) give the zoomed-out views. Grey pixels are ordered-dithered between the four greys (near-white snaps to white, or scanned paper looks speckled), colour ones to the nearest of the 16 after a Bayer offset; the dither is anchored to the picture, so a pan copies the screen (`GrCopyArea`) and draws only the new edges. Its own Open list (pictures and folders). Zoom steps (wheel, + and -, the zoom buttons) only change the tool bar's percentage at first; the picture is drawn for the last one once no step has come for 350 ms (`zpend`, `zoom_apply`), and any other event draws it first. It opens at 480 x 340, with tool bar buttons as wide as their labels, so the zoom and size text fits beside them. Print runs `sxprint FILE`. Files opens pictures with it and sxdesk's Image Viewer entry starts it. |
-| `src/sxsound/` | `sxsound` (SX-ELKS's): finds the FM chip, plays a chord or a desktop sound, `sxsound off` keys every note off (`rcK` runs it). |
-| `src/sxmusic/` | The Music Player (`sxmusic`), SX-ELKS's, a Store package (`music`) only: its `install` puts `app.txt`, `bin/` and `lib/` (the songs from `mksongs.py`, kept in git, and `icon32.txt`/`icon16.txt`) in `$(PKGDIR)/music`, not on the card. Plays through `sxopl.h` (`ioperm`, so as root). Song names up to 63 characters on SX-Linux (`/data` has long names). Files plays a `.mid` with `/data/bin/sxmusic`. |
+| `src/sxsound/` | `sxsound` (from SX-ELKS): says what FM chip the kernel found, plays three chords or a desktop sound, `sxsound off` keys every note off (`rcK` runs it). |
+| `src/sl/` | `sl`, the steam locomotive (Toyoda Masashi's 5.03, ELKS's copy, as in SX-ELKS's Store; `LICENSE`), to look at how the Terminal refreshes: every step redraws the whole train, sent in one write (`curses.h` is a small stand-in that never compares with the screen). 25 steps a second at most. `sl -t` prints the steps, time and steps a second it got, `sl -ft` without the 40 ms pause. |
+| `src/sxmusic/` | The Music Player (`sxmusic`), SX-ELKS's, a Store package (`music`) only: its `install` puts `app.txt`, `bin/` and `lib/` (the songs from `mksongs.py`, kept in git, and `icon32.txt`/`icon16.txt`) in `$(PKGDIR)/music`, not on the card. Plays through `sxopl.h`. Its version is `PKGVERSION` from `build.sh` (`pkg_version`: the time of the last commit to its sources, `src/sxwin` or `src/sxdesk/*.h`), since the Store offers an update only when the version differs: with a fixed 1.2, cards kept a player from before the user accounts, which could not open the chip's ports as a user (Josh, 2026-12-21). A new package must use it too. Song names up to 63 characters on SX-Linux (`/data` has long names). Files plays a `.mid` with `/data/bin/sxmusic`. |
 | `src/sxpkg/` | `sxpkg`, the package installer (from SX-ELKS): Store packages go to `/data/bin`, `/data/lib/<id>`, `/data/apps/<id>.app` (8.3 lower-case names, as on SX-ELKS); a `system=yes` package is the System Update, whose `sys/<path>` files replace `/<path>` (written beside, then renamed; names keep their case on SX-Linux) and whose `sys/boot/LINUX.NEW` becomes `/boot/LINUX` last, after the old kernel is copied to `/boot/LINUX.OLD` (FAT has no links; `boot: old` starts it). Files the same as the card's (the kernel against `/boot/LINUX`) are compared first and left alone (`same_body`), so only changed files are written. Version in `/etc/sxsys.ver`. Plain files only (older sxpkg programs refuse anything else, so the update can't carry links): `build.sh image` lists the root's symbolic links (BusyBox and Dropbear commands) in `/usr/share/sxsys/links.txt`, and `rcS` makes the missing ones once for each `/etc/sxsys.ver` (`/var/lib/sxlinks`), with shell built-ins and `/bin/busybox` only. |
 | `src/sudo/` | `sudo` (our own; BusyBox has none): the group `wheel` may run anything as root with its own password, good for 5 minutes per terminal session (`/run/sudo`); clean environment; logs to syslog. `-s`, `-i`, `-k`, `-n`. |
 | `src/inputattach/` | Makes the COM2 touchpad a Linux mouse (BusyBox 1.36 has no `inputattach`). |
@@ -154,7 +155,8 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   `poweroff` ends at "System halted"; the laptop is then switched off by
   hand. `rcK` runs `sxsound off` (`src/sxsound`, SX-ELKS's) after the
   TERM: the FM chip holds a note until it is keyed off, even through a
-  restart.
+  restart. (The kernel's driver also lets go of a program's notes when it
+  ends, see "The FM chip".)
 - The kernel restarts with `reboot=bios,warm`: a soft jump back into the
   BIOS, like DOS's Ctrl+Alt+Del. Every hard reset (keyboard controller,
   the M6117 watchdog, a triple fault) can leave this AMIBIOS hanging
@@ -178,7 +180,7 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
   tell after a boot whether the last restart hung.
 - `patches/linux/0003` adds `sxskip=` (floppy, parport, rtc, eisa,
   i8042, ne, fb, serial, ata2 = pata_legacy's 0x170/IRQ 15 probe; `usb`
-  from patch 0005) to keep drivers from starting, for when a driver is
+  from patch 0005, `snd` from 0006) to keep drivers from starting, for when a driver is
   suspected of trouble: type it after a label, e.g. `boot: sx sxskip=usb`.
 - Every kernel line has `console=ttyS0,115200 console=tty0`: kernel
   messages go to COM1 too, and `/dev/console` stays the screen (the last
@@ -208,10 +210,6 @@ password and the first user made on the first start.
 - The session: `sxlogin` forks, `initgroups`/`setgid`/`setuid`, a clean
   environment (HOME, USER, SHELL, PATH, TZ from `/etc/TZ`, the socket),
   and runs `sxdesk`, then waits; the window comes back when it ends.
-  Before that it calls `ioperm` for the FM chip: the I/O permission
-  bitmap is kept across fork, exec and setuid, so the user's desktop and
-  Music Player can play sounds. Only root may ask, so `SXOPL_PORTS=1`
-  tells `sxopl.h` the ports are open.
 - What a user's desktop needs root for goes through setuid programs,
   mode 4750 root:wheel, set by `rcS` at every start (a System Update or
   a restore writes them as plain files, and `strip` drops the bits):
@@ -227,6 +225,27 @@ password and the first user made on the first start.
   couldn't make its swap file, nor Files its clipboard).
 - Backup (as root) keeps each file's owner in the tar and the `/home`
   links, and puts both back.
+
+## The FM chip (ALSA)
+
+- The kernel's `snd-adlib` (`patches/linux/0006`; about 34 KB of kernel)
+  finds the OPL3 at 0x388 and gives `/dev/snd/hwC0D0`, made 0666 by
+  `rcS`. Programs use it through `src/sxdesk/sxopl.h` (`opl_start`,
+  `opl_voice`, `opl_key`, `snd_play`) with the `SNDRV_DM_FM_IOCTL_*`
+  ioctls of `<sound/asound_fm.h>`. Nothing on the card writes the
+  chip's ports itself.
+- The driver puts an OPL3 in its 18-voice mode at start-up, where a
+  voice is silent unless its left and right bits are set, and it only
+  sets them after `SET_MODE` 3: `opl_start` does that.
+- Our patch lets several programs open it at once (upstream: one, and a
+  close resets the chip) and, when one closes it or ends in any way,
+  keys off the notes it holds that would sustain. Notes that fade by
+  themselves (the desktop's sounds) ring on. The Music Player uses
+  voices 0-8, the desktop's sounds 9-17.
+- QEMU: `-audiodev wav,id=a0,path=F.wav -device adlib,audiodev=a0`. Its
+  chip is an OPL2 that looks like an OPL3, and voices 9-17 land on 0-8
+  there. The WAV's header is written only when QEMU ends: read the
+  samples after byte 44 (44.1 kHz, stereo, 16 bit).
 
 ## The display server (sxwin)
 
@@ -346,7 +365,10 @@ SX-ELKS programs port with small changes; the server underneath is new.
   the child ended too.
 - Drawing speed (`pic.c`), measured with callgrind on the i386 build:
   text is put together a row of the whole string at a time and written
-  plane by plane (about 500 instructions a character; it was 1600), and
+  plane by plane (`text_plane`: column by column, since most of a
+  terminal's text is short runs and the edges in a row's loop cost most
+  of them; about 250 instructions a character in runs of 8, it was 570
+  and 1600 before), and
   copies whose source and destination start at the same bit of a byte
   are worked out once for the block (`copy_rows`: edge masks and the
   run of whole bytes) and copied row by row with `copy8` (a scroll).
@@ -614,7 +636,7 @@ Confirmed on the laptop on 2026-12-15 (test card, `savelog`) and
 | Touchpad | Microsoft serial mouse on COM2 (`/dev/ttyS1`, IRQ 3), 1200 baud 7N1. `inputattach -ms /dev/ttyS1` makes it a Linux mouse, merged into `/dev/input/mice`. |
 | Serial | ttyS0 0x3F8 IRQ 4 and ttyS1 0x2F8 IRQ 3, both 16550A. |
 | Video | Cirrus GD542x on ISA. Linux 3.7's `cirrusfb` is PCI/Zorro only, so the desktop uses `vga16fb` (640x480, 16 colours, planar) plus the VGA registers directly. Laptop timings from `sxdemo bench`: a 320x224 window drag 27 ms a step (35 a second), a full-screen fill 77 ms, Start menu open 33 ms / close 18 ms. `sxwtest bench` through sxwin (2026-12-16): drag 37.6 ms a step, of which about 5 ms is the client's round trip (`GrMoveWindow` + `GrSync`; a drag by the title bar has none), full screen 99 ms, menu 20 / 21 ms. The panel places the picture by the line sync: with vga16fb's default timing it sat 16 pixels to the right (black bar at the left, right edge cut). sxwin and sxdemo now ask vga16fb for the BIOS's mode 12h timing (margins 32/32, sync 96; 32/11, sync 2): CRTC `5F 4F 4F 82 54 80 0B 3E ... EA 0C DF`. |
-| Sound | OPL3 FM at 0x388 (no driver yet; SX-ELKS's `sxopl.h` wrote the ports directly). |
+| Sound | OPL3 FM at 0x388: ALSA's `snd-adlib`, `/dev/snd/hwC0D0` (see "The FM chip"). Nothing else that plays: no PCM, no mixer. |
 | USB | CH375B at 0x260 (data 0x260, commands 0x261, bit 7 of 0x261 = its INT# line, polled, no IRQ). `patches/linux/0005` (`drivers/block/ch375.c`, from SX-ELKS's ELKS driver): `/dev/usba` exists only when the chip answers at boot; the first open (with nothing open) starts the stick and has the kernel read its GPT or MBR, so `/dev/usba1`.. appear only then. Open `/dev/usba` and keep it open while mounting a partition, as `sxusb.h` does. No stick: `ENOMEDIUM`. One sector per command, as on SX-ELKS. Once a stick was used, the chip gets `RESET_ALL` at restart and power off. Josh's stick is GPT with one FAT32 partition (`CONFIG_EFI_PARTITION`). A 4 GB FAT32 stick worked on the laptop, and Format USB Stick made one FAT32 in about a minute (Josh, 2026-12-18). The kernel has no exFAT (Linux got it in 5.7); NTFS would be read-only. |
 | Floppy | The BIOS needs drive A set to 1.44 MB; Linux finds an 82077 controller. |
 

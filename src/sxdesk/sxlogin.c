@@ -11,12 +11,9 @@
  * it, so the user's files don't fill the small root part.
  *
  * Then it asks for a user name and password, and starts the desktop
- * (sxdesk) as that user, with the FM chip's ports already open (ioperm
- * is kept across fork and exec, and only root may ask for it), so the
- * desktop's sounds and the Music Player work without root. When the
- * desktop ends, the sign-in window comes back. The desktop can't turn the
- * computer off as a user: it ends with SXDESK_POWEROFF or SXDESK_REBOOT
- * and this program, still root, does it.
+ * (sxdesk) as that user. When the desktop ends, the sign-in window comes
+ * back. The desktop can't turn the computer off as a user: it ends with
+ * SXDESK_POWEROFF or SXDESK_REBOOT and this program, still root, does it.
  *
  * Passwords are SHA-256 crypt with 1,000 rounds: the default 5,000 take
  * about 9 s on a 386SX/40, 1,000 about 3 s.
@@ -44,7 +41,6 @@
 #include <sys/wait.h>
 #include <sys/mount.h>
 #ifndef HOSTTEST
-#include <sys/io.h>
 #endif
 #include "nano-X.h"
 
@@ -65,7 +61,6 @@ static GR_GC_ID gc;
 #define SXDESK_POWEROFF	10	/* sxdesk's exit codes (sxdesk.c) */
 #define SXDESK_REBOOT	11
 
-#define OPL_PORT	0x388	/* the FM chip (sxopl.h) */
 #define FIRST_UID	1000
 #define USERS_GID	100
 #define WHEEL_GID	10
@@ -110,7 +105,6 @@ static char status[160];	/* a message under the fields */
 static int status_err;
 static struct button btn[3];
 static int nbtn;
-static int ports_ok;		/* ioperm for the FM chip worked */
 
 /* ---------- drawing ---------- */
 
@@ -735,8 +729,6 @@ static int run_session(const char *name)
 			setenv("SXWIN_SOCKET", s1, 1);
 		if (s2[0])
 			setenv("SXWIN_HEADLESS", s2, 1);
-		if (ports_ok)
-			setenv("SXOPL_PORTS", "1", 1);	/* sxopl.h: ioperm is done */
 #ifdef HOSTTEST
 		execl(BINDIR "sxmsg", "sxmsg", "Desktop", name, (char *)NULL);
 #else
@@ -933,10 +925,6 @@ int main(void)
 	openlog("sxlogin", 0, LOG_AUTH);
 	signal(SIGCHLD, SIG_DFL);
 	srand(time(NULL) ^ getpid());
-#ifndef HOSTTEST
-	/* the FM chip's ports, for the desktop's programs (see the top) */
-	ports_ok = ioperm(OPL_PORT, 2, 1) == 0;
-#endif
 	if (GrOpen() < 0) {
 		fprintf(stderr, "sxlogin: no display server\n");
 		return 1;

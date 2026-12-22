@@ -4,12 +4,15 @@
 # which build.sh sets and packs with tools/mkpkg.sh into the Store bundle.
 # The sample songs in songs/ come from mksongs.py and are kept in git.
 # On a PC: make CC=gcc CFLAGS=-O2 LDSTATIC= after building ../sxwin the
-# same way; sxmusic -t FILE.mid needs root (the sound chip's ports).
+# same way; sxmusic -t FILE.mid plays without a window (it needs the chip).
 CC ?= cc
 CFLAGS ?= -Os
 LDSTATIC ?= -static
 PKGDIR ?= pkg
-VERSION = 1.2
+# build.sh sets PKGVERSION to the time of the last change to the sources
+# (yymmdd.HHMM), so the Store offers an update whenever the program, or
+# what it is linked with, changed.
+PKGVERSION ?= 0
 
 SXWIN = ../sxwin
 DEFS = -DSXLINUX=1 -I$(SXWIN) -I../sxdesk
@@ -27,7 +30,7 @@ install: all
 	strip $(PKGDIR)/music/bin/sxmusic
 	install -m 644 songs/*.mid $(PKGDIR)/music/lib/
 	install -m 644 icon32.txt icon16.txt $(PKGDIR)/music/lib/
-	printf 'id=music\nname=Music Player\nversion=$(VERSION)\nrun=sxmusic\nterm=no\ncategory=sound\nabout=Plays MIDI songs (.mid) on the sound chip\n' \
+	printf 'id=music\nname=Music Player\nversion=$(PKGVERSION)\nrun=sxmusic\nterm=no\ncategory=sound\nabout=Plays MIDI songs (.mid) on the sound chip\n' \
 		> $(PKGDIR)/music/app.txt
 
 clean:

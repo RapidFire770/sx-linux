@@ -43,6 +43,8 @@ chown root:0 /usr/bin/sudo && chmod 4755 /usr/bin/sudo
 for f in sxmount sxset sxstore sxpkg sxbackup sxformat; do
 	[ -f /usr/bin/$f ] && chown root:10 /usr/bin/$f && chmod 4750 /usr/bin/$f
 done
+# The FM sound chip (ALSA's AdLib driver): every user may play sounds.
+[ -c /dev/snd/hwC0D0 ] && chmod 666 /dev/snd/hwC0D0
 hostname -F /etc/hostname
 ifconfig lo 127.0.0.1 up
 

@@ -1,6 +1,7 @@
 /*
  * sxmusic - the Music Player: plays MIDI files (.mid) on the Book386's FM
- * sound chip (OPL3, AdLib compatible, port 0x388).
+ * sound chip (OPL3, AdLib compatible), through the kernel's driver
+ * (sxopl.h).
  *
  * A Store package (id "music"), not part of the image: its Makefile and
  * build.sh pack it with a few sample songs in /data/lib/music. The window
@@ -19,7 +20,8 @@
  * The window's event wait has a timeout of exactly the time to the next
  * note, so nothing spins.
  *
- * The chip has 9 voices (OPL2 mode). Each MIDI note takes the free voice
+ * It uses 9 of the chip's voices (the desktop's sounds use the others, if
+ * it is an OPL3). Each MIDI note takes the free voice
  * that has been quiet longest, or the oldest playing one. Instruments are
  * the 16 General MIDI families (piano, organ, guitar, strings, ...), each
  * an FM sound made for this player, plus a few drum sounds for MIDI
@@ -230,7 +232,7 @@ static const char *midi_open(const char *path)
 
 /* ---------- the FM voices ---------- */
 
-/* m20 c20 m40 c40 m60 c60 m80 c80 me0 ce0 c0 (see the OPL2 data sheet) */
+/* registers in opl_voice()'s order */
 static const unsigned char patch[16 + 5][11] = {
 	{ 0x01, 0x01, 0x1b, 0x00, 0xf2, 0xf2, 0x54, 0x55, 0, 0, 0x06 }, /* piano */
 	{ 0x07, 0x01, 0x20, 0x00, 0xf5, 0xf3, 0x55, 0x55, 0, 0, 0x06 }, /* bells */
@@ -262,6 +264,7 @@ struct voice {
 	unsigned char note;	/* MIDI note it was started for */
 	unsigned char pitch;	/* the note it sounds (drums: fixed) */
 	signed char patch;	/* loaded patch, -1 none */
+	signed char att;	/* and the steps it was made softer by */
 	unsigned char level;	/* velocity x volume, 0..127 */
 	unsigned long age;
 };
@@ -271,38 +274,19 @@ static unsigned long vclock;
 static unsigned char prog[16], vol[16];
 static int bend[16];		/* -8192..8191 */
 
+/*
+ * Load patch p into voice v, as loud as the note: the patch's own level
+ * less up to 31 steps of 0.75 dB.
+ */
 static void set_patch(int v, int p)
 {
-	int m = opl_op[v];
-	const unsigned char *d = patch[p];
+	int att = (127 - vc[v].level) >> 2;
 
-	if (vc[v].patch == p)
+	if (vc[v].patch == p && vc[v].att == att)
 		return;
 	vc[v].patch = p;
-	opl_write(0x20 + m, d[0]);
-	opl_write(0x23 + m, d[1]);
-	opl_write(0x40 + m, d[2]);
-	opl_write(0x60 + m, d[4]);
-	opl_write(0x63 + m, d[5]);
-	opl_write(0x80 + m, d[6]);
-	opl_write(0x83 + m, d[7]);
-	opl_write(0xe0 + m, d[8]);
-	opl_write(0xe3 + m, d[9]);
-	opl_write(0xc0 + v, d[10] | 0x30);	/* both speakers on an OPL3 */
-}
-
-/* loudness: the patch's own level less up to 31 steps of 0.75 dB */
-static void set_level(int v)
-{
-	const unsigned char *d = patch[vc[v].patch];
-	int att = (127 - vc[v].level) >> 2, tl;
-
-	tl = (d[3] & 0x3f) + att;
-	opl_write(0x43 + opl_op[v], (d[3] & 0xc0) | (tl > 63 ? 63 : tl));
-	if (d[10] & 1) {	/* both operators are heard */
-		tl = (d[2] & 0x3f) + att;
-		opl_write(0x40 + opl_op[v], (d[2] & 0xc0) | (tl > 63 ? 63 : tl));
-	}
+	vc[v].att = att;
+	opl_voice(v, patch[p], att);
 }
 
 /* frequency of a note bent by b (-8192..8191 = -2..+2 semitones) */
@@ -332,8 +316,7 @@ static void set_freq(int v, int key)
 	}
 	if (block > 7)
 		block = 7;
-	opl_write(0xa0 + v, f & 0xff);
-	opl_write(0xb0 + v, (key ? 0x20 : 0) | (block << 2) | (f >> 8));
+	opl_key(v, f, block, key);
 }
 
 static void voice_off(int v)
@@ -351,7 +334,7 @@ static void all_off(void)
 
 	for (v = 0; v < 9; v++) {
 		voice_off(v);
-		opl_write(0xb0 + v, 0);
+		opl_key(v, 0, 0, 0);
 	}
 }
 
@@ -408,14 +391,13 @@ static void note_on(int ch, int note, int velo)
 		p = drum_for(note, &pitch);
 	else
 		p = prog[ch] >> 3;
-	opl_write(0xb0 + v, 0);		/* key off first, so it starts again */
-	set_patch(v, p);
+	opl_key(v, 0, 0, 0);		/* key off first, so it starts again */
 	vc[v].ch = ch;
 	vc[v].note = note;
 	vc[v].pitch = pitch;
 	vc[v].level = (long)velo * vol[ch] / 127;
 	vc[v].age = ++vclock;
-	set_level(v);
+	set_patch(v, p);
 	set_freq(v, 1);
 }
 
@@ -623,10 +605,10 @@ static long dry_to(long until_ms)
 }
 
 /*
- * However the player ends, its notes must stop: the chip holds a note
- * until it is told to let go, through Shut Down and Restart too. exit()
- * comes from the Nano-X library when the server goes (Shut Down closes
- * it first), so this runs from atexit() as well as from the signals.
+ * However the player ends, its notes must stop. The kernel lets go of
+ * them when the player's process is gone; this does it at once, from
+ * atexit() (exit() comes from the Nano-X library when the server goes)
+ * and from the signals.
  */
 static void quiet(void)
 {
@@ -650,7 +632,7 @@ static int text_play(const char *path)
 	long w;
 
 	if (!opl_start()) {
-		fprintf(stderr, "sxmusic: no FM sound chip at port 0x%x\n", OPL_PORT);
+		fprintf(stderr, "sxmusic: %s\n", opl_why());
 		return 1;
 	}
 	err = midi_open(path);
@@ -933,7 +915,7 @@ static void play(int i)
 	if (old >= 0)
 		draw_row(old);
 	if (!opl_start()) {
-		stop("No FM sound chip found (port 0x388).");
+		stop(opl_why());
 		return;
 	}
 	song_path(path, sizeof(path), i);

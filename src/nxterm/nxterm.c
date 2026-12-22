@@ -708,7 +708,7 @@ sh_expose(int x, int y, int w, int h)
 
 #if SXLINUX
 /* does cell (r, c) look on the window as it is in the copy? */
-static inline int
+static inline __attribute__((always_inline)) int
 sh_same(int r, int c)
 {
     if (sh_ch[r][c] != sh_sch[r][c])
@@ -717,6 +717,10 @@ sh_same(int r, int c)
         return (sh_at[r][c] >> 4) == (sh_sat[r][c] >> 4);
     return sh_at[r][c] == sh_sat[r][c];
 }
+
+/* four cells of a copy as one number */
+typedef unsigned int __attribute__((aligned(1), may_alias)) sh_u32;
+#define SH4(a, r, c)    (*(const sh_u32 *)&(a)[r][c])
 
 /*
  * Draw the cells that differ from what the window shows. Changed cells
@@ -732,10 +736,14 @@ sh_sync(void)
     if (view)                   /* history shown: set_view(0) syncs */
         return;
     for (r = 0; r < row; r++) {
-        if (!memcmp(sh_ch[r], sh_sch[r], col) &&
-            !memcmp(sh_at[r], sh_sat[r], col))
-            continue;
         for (c = 0; c < col;) {
+            /* four cells at a time where nothing changed (most of most
+             * rows): a compare for each cell was a fifth of the work */
+            while (c + 4 <= col && SH4(sh_ch, r, c) == SH4(sh_sch, r, c) &&
+                   SH4(sh_at, r, c) == SH4(sh_sat, r, c))
+                c += 4;
+            if (c >= col)
+                break;
             if (sh_same(r, c)) {
                 c++;
                 continue;

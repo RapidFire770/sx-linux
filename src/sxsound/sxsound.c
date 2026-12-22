@@ -12,8 +12,9 @@
  * The sounds and the chip code are in ../sxdesk/sxopl.h, shared with the
  * desktop. Exit status 1 when there is no chip.
  *
- * SX-ELKS's, unchanged. On SX-Linux it needs root (ioperm), and
- * /etc/init.d/rcK runs "sxsound off" after the programs are stopped.
+ * From SX-ELKS, through the kernel's driver instead of the chip's ports.
+ * The kernel lets go of a program's notes when it ends; rcK still runs
+ * "sxsound off" after the programs are stopped.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,35 +23,34 @@
 
 int main(int ac, char **av)
 {
-	int i, kind;
+	int i;
 
 	if (ac > 1 && !strcmp(av[1], "list")) {
 		for (i = 0; i < (int)(sizeof(snd_list) / sizeof(snd_list[0])); i++)
 			printf("%s\n", snd_list[i].name);
 		return 0;
 	}
-	kind = opl_detect();
-	if (!kind) {
-		printf("No FM sound chip found at port 0x%x.\n", OPL_PORT);
+	if (!opl_start()) {
+		printf("%s\n", opl_why());
 		return 1;
 	}
 	if (ac > 1 && !strcmp(av[1], "off")) {
-		opl_start();		/* all keys off */
+		for (i = 0; i < (opl_kind == 3 ? 18 : 9); i++)
+			opl_key(i, 0, 0, 0);
 		return 0;
 	}
 	if (ac > 1) {
 		snd_play_always(av[1]);
 		return 0;
 	}
-	printf("FM sound chip at port 0x%x: %s\n", OPL_PORT,
-	       kind == 3 ? "OPL3 (AdLib compatible)" : "OPL2 (AdLib)");
+	printf("FM sound chip (%s): %s\n", OPL_DEV,
+	       opl_kind == 3 ? "OPL3, 18 voices" : "OPL2, 9 voices");
 	printf("Desktop sounds are %s (%s).\n", snd_on() ? "on" : "off", SOUND_FILE);
-	opl_start();
-	opl_setup();
-	opl_note(60);			/* C major chord */
-	opl_note(64);
-	opl_note(67);
-	opl_note(72);
-	opl_sleep_ms(1500);		/* let it ring before the shell prompt */
+	for (i = 0; i < 9; i += 3) {	/* a C major chord, rising */
+		opl_note(60 + i / 3 * 12);
+		opl_note(64 + i / 3 * 12);
+		opl_note(67 + i / 3 * 12);
+		opl_sleep_ms(400);
+	}
 	return 0;
 }
