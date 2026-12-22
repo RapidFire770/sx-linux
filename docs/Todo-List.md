@@ -73,7 +73,8 @@ zoom level.
     - Done 2026-12-21 (PR 51): Shift+click selects from the last file you picked to the one you click; Shift with the arrows, PgUp, PgDn, Home or End does the same from the keyboard; a drag that starts beside or under the names selects the rows it passes, and scrolls when held above or below the list. Ctrl+click adds or takes away one. A drag from a name still moves or copies. Checked in QEMU, with copy, paste, delete and drag and drop of the selection.
 - [x] The terminal doesn't seem to read .bashrc or .profile files. When I try to make my common "ll" alias for "ls -lha" in .bashrc it does not work. Check into why.
     - Done 2026-12-21 (PR 51): two reasons. The shell (BusyBox's, not bash) was built without `alias`, and it never looks for `.bashrc` by itself (`.profile` was read, but an alias in it failed). Now `alias` is built in and every shell reads `.bashrc` in your home folder, after `.profile`. Checked in QEMU with `alias ll='ls -lha'` in `.bashrc`, in the Terminal and in a shell started from it.
-- [ ] Image viewers bottom right box when dragging to position the view point freezes up as the image tries to move at the same time. This box should move around first until the user releases their click then update the image position on the screen.
+- [ ] The image viewers bottom right preview box when dragging to position the view point freezes up for a few seconds as the image tries to move at the same time. This box should move around first until the user releases their click then update the image position on the screen.
+- [ ] The file manager when clicking to drag and highlight multiple files should draw the highlight box the same as highlighting icons on the desktop to keep visual consistency between how applications work.
 
 ## New Software:
 -- Built Into the OS --
