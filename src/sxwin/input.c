@@ -244,6 +244,7 @@ static void read_keys(void)
 				continue;
 			}
 			key(b[i] & 0x7F, !(b[i] & 0x80));
+			modifiers = mods();	/* the mouse's events say them too */
 		}
 }
 
@@ -269,6 +270,7 @@ static void read_vt(void)
 				/* another console wants the screen */
 				screen_suspend();
 				lshift = rshift = lctrl = rctrl = lalt = ralt = 0;
+				modifiers = mods();
 				ioctl(kfd, VT_RELDISP, 1);
 			} else {
 				ioctl(kfd, VT_RELDISP, VT_ACKACQ);
