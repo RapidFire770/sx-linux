@@ -1859,6 +1859,10 @@ esc0(unsigned char c)
         break;
 
     case 8:                    /* backspace */
+#if SXLINUX
+        sflush();               /* or what follows goes after the text
+                                 * before it instead of over it */
+#endif
         hide_cursor();
         if (--curx < 0)
             curx = 0;
