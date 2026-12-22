@@ -1,8 +1,10 @@
 # AGENTS.md
 
 Read this before changing SX-Linux, whether you are a person or an AI agent.
-`README.md` is the user manual. This file covers the layout, the build,
-testing, the hardware and the mistakes that already cost time.
+`README.md` is the user manual: what the system does today and how to use
+it, without milestones, benchmarks or internals. This file covers the
+layout, the build, testing, the hardware and the mistakes that already
+cost time.
 
 **Keep this file current.** When a change adds a directory, a tool, a build
 step, a rule, a hardware fact or a lesson learned the hard way, update
