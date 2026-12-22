@@ -12,7 +12,8 @@
  * 100%, the arrows, Page Up/Down, Home and End move, O opens, P prints.
  * When the picture is bigger than the view, an overview sits in the
  * bottom right corner: the whole picture in white and the part in view
- * as an outline. A click in it moves the view there, a drag moves along.
+ * as an outline. A click or a drag in it moves the outline, and the view
+ * goes there when the button comes up.
  *
  * Pictures: JPEGs go through TJpgDec (tjpgd.c), which decodes a block at
  * a time and can make the picture 2, 4 or 8 times smaller as it goes, so
@@ -83,6 +84,7 @@
 #define BTN_H		21
 #define OV_SIZE		96		/* the overview: its longer side */
 #define OV_PAD		6		/* and the panel around it */
+#define JUMP_ROWS	32		/* a view drawn anew is shown in such bands */
 #define C_OUTLINE	GR_RGB(0, 0, 255)
 #define ROW_H		16		/* the Open list */
 #define LIST_TOP	(TB_H + 22)
@@ -135,6 +137,8 @@ static int ov_on;		/* the picture doesn't fit the view */
 static int ov_x, ov_y;		/* the panel's corner in the view */
 static int ov_w, ov_h;		/* the white picture's size in it */
 static int ov_rx, ov_ry, ov_rw, ov_rh;	/* the outline as last drawn */
+static int ov_drag;		/* the outline is dragged; the view waits */
+static long ov_px, ov_py;	/* where it would take the view's corner */
 
 /* ---------- the Open list ---------- */
 
@@ -273,8 +277,9 @@ static void set_title(void)
 static const unsigned char bayer[4][4] = {
 	{ 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 }
 };
-static unsigned char glut[256][16];	/* grey, dither step -> colour */
+static unsigned char glut[16][256];	/* dither step, grey -> colour */
 static unsigned char clut[4096];	/* r>>4, g>>4, b>>4 -> colour */
+static unsigned char dlut[16][256];	/* dither step, r, g or b -> its 4 bits */
 
 static void make_luts(void)
 {
@@ -289,18 +294,18 @@ static void make_luts(void)
 		int k = u < 128 ? 0 : u < 192 ? 1 : 2;
 		int f = (u - gv[k]) * 16 / (gv[k + 1] - gv[k]);
 		for (t = 0; t < 16; t++)
-			glut[v][t] = f > t ? gc_[k + 1] : gc_[k];
+			glut[t][v] = f > t ? gc_[k + 1] : gc_[k];
 	}
 	for (i = 0; i < 4096; i++) {
 		int r = ((i >> 8) << 4) + 8, g = (((i >> 4) & 15) << 4) + 8;
 		int b = ((i & 15) << 4) + 8;
 		clut[i] = sx_pixel(GR_RGB(r, g, b));
 	}
-}
-
-static inline int clamp8(int v)
-{
-	return v < 0 ? 0 : v > 255 ? 255 : v;
+	for (t = 0; t < 16; t++)
+		for (v = 0; v < 256; v++) {
+			i = v + (t * 2 - 15) * 4;
+			dlut[t][v] = (i < 0 ? 0 : i > 255 ? 255 : i) >> 4;
+		}
 }
 
 /* ---------- loading ---------- */
@@ -674,24 +679,29 @@ static double fit_zoom(void)
 static long disp_w(void) { return (long)(img_w * zoom + 0.5); }
 static long disp_h(void) { return (long)(img_h * zoom + 0.5); }
 
-/* keep the corner in bounds; a picture smaller than the view sits in
- * its middle */
-static void clamp_pan(void)
+/* keep a corner in bounds; a picture smaller than the view sits in its
+ * middle */
+static void clamp_corner(long *x, long *y)
 {
 	long dw = disp_w(), dh = disp_h();
 
 	if (dw <= vw)
-		px = -(vw - dw) / 2;
-	else if (px < 0)
-		px = 0;
-	else if (px > dw - vw)
-		px = dw - vw;
+		*x = -(vw - dw) / 2;
+	else if (*x < 0)
+		*x = 0;
+	else if (*x > dw - vw)
+		*x = dw - vw;
 	if (dh <= vh)
-		py = -(vh - dh) / 2;
-	else if (py < 0)
-		py = 0;
-	else if (py > dh - vh)
-		py = dh - vh;
+		*y = -(vh - dh) / 2;
+	else if (*y < 0)
+		*y = 0;
+	else if (*y > dh - vh)
+		*y = dh - vh;
+}
+
+static void clamp_pan(void)
+{
+	clamp_corner(&px, &py);
 }
 
 /* the copy to sample: the smallest that still has a pixel per screen pixel */
@@ -704,25 +714,58 @@ static int pick_level(void)
 	return l;
 }
 
-/* view rows y0..y1, columns x0..x1 into fb */
+/* every 4th pixel of a row up to end, all with the same dither step t: on
+ * the 386 the table's address then stays in a register */
+static void render_grey(unsigned char *o, const int *cx, const int *end,
+			const unsigned char *row, int t)
+{
+	const unsigned char *g = glut[t];
+
+	for (; cx < end; cx += 4, o += 4)
+		*o = g[row[*cx]];
+}
+
+static void render_colour(unsigned char *o, const int *cx, const int *end,
+			  const unsigned char *row, int t)
+{
+	const unsigned char *d = dlut[t];
+
+	for (; cx < end; cx += 4, o += 4) {
+		const unsigned char *p = row + *cx;
+		unsigned c = p[0];
+		if (c == p[1] && c == p[2])
+			*o = glut[t][c];
+		else
+			*o = clut[(d[c] << 4 | d[p[1]]) << 4 | d[p[2]]];
+	}
+}
+
+/* view rows y0..y1, columns x0..x1 into fb. This is most of what a jump to
+ * another part of the picture costs: check a change with callgrind. */
 static void render(int x0, int y0, int x1, int y1)
 {
-	int l = pick_level(), x, y;
+	int l = pick_level(), x, y, xa, xb;
 	const struct level *L = &lv[l];
 	double s = base_s / (1 << l) / zoom;	/* level pixels per screen pixel */
 	long dw = disp_w(), dh = disp_h();
 
-	for (x = x0; x < x1; x++) {
-		long X = px + x;
-		int lx = (int)((X + 0.5) * s);
-		colx[x] = (X < 0 || X >= dw) ? -1 : lx >= L->w ? L->w - 1 : lx;
+	/* the columns that have picture in them */
+	xa = px < -x0 ? (int)-px : x0;
+	xb = px + x1 > dw ? (int)(dw - px) : x1;
+	if (xa > x1)
+		xa = x1;
+	if (xb < xa)
+		xb = xa;
+	for (x = xa; x < xb; x++) {
+		int lx = (int)((px + x + 0.5) * s);
+		colx[x] = (lx >= L->w ? L->w - 1 : lx) * bpp;
 	}
 	for (y = y0; y < y1; y++) {
 		long Y = py + y;
 		unsigned char *o = fb + (size_t)y * vw;
 		const unsigned char *bt = bayer[Y & 3];
 		const unsigned char *row;
-		int ly;
+		int ly, i;
 		if (Y < 0 || Y >= dh) {
 			memset(o + x0, BG_COLOUR, x1 - x0);
 			continue;
@@ -731,24 +774,11 @@ static void render(int x0, int y0, int x1, int y1)
 		if (ly >= L->h)
 			ly = L->h - 1;
 		row = L->px + (size_t)ly * L->w * bpp;
-		for (x = x0; x < x1; x++) {
-			int t = bt[(px + x) & 3], cx = colx[x];
-			if (cx < 0) {
-				o[x] = BG_COLOUR;
-			} else if (bpp == 1) {
-				o[x] = glut[row[cx]][t];
-			} else {
-				const unsigned char *p = row + cx * 3;
-				if (p[0] == p[1] && p[1] == p[2]) {
-					o[x] = glut[p[0]][t];
-				} else {
-					int d = (t * 2 - 15) * 4;
-					o[x] = clut[(clamp8(p[0] + d) >> 4) << 8 |
-						    (clamp8(p[1] + d) >> 4) << 4 |
-						    (clamp8(p[2] + d) >> 4)];
-				}
-			}
-		}
+		memset(o + x0, BG_COLOUR, xa - x0);
+		memset(o + xb, BG_COLOUR, x1 - xb);
+		for (i = xa; i < xa + 4; i++)
+			(bpp == 1 ? render_grey : render_colour)(o + i,
+				colx + i, colx + xb, row, bt[(px + i) & 3]);
 	}
 }
 
@@ -804,11 +834,11 @@ static void ov_outline(GR_COLOR col)
 	fill(col, x + ov_rw - 1, y + 1, 1, ov_rh - 2);
 }
 
-/* the outline to where the view is now */
+/* the outline to where the view is now, or where a drag would take it */
 static void ov_place(void)
 {
-	ov_side(px, vw, disp_w(), ov_w, &ov_rx, &ov_rw);
-	ov_side(py, vh, disp_h(), ov_h, &ov_ry, &ov_rh);
+	ov_side(ov_drag ? ov_px : px, vw, disp_w(), ov_w, &ov_rx, &ov_rw);
+	ov_side(ov_drag ? ov_py : py, vh, disp_h(), ov_h, &ov_ry, &ov_rh);
 }
 
 static void ov_draw(void)
@@ -826,7 +856,7 @@ static void ov_draw(void)
 	ov_outline(C_OUTLINE);
 }
 
-/* the view moved: only the outline changes */
+/* the view or the drag moved: only the outline changes */
 static void ov_move(void)
 {
 	int x = ov_rx, y = ov_ry;
@@ -988,9 +1018,14 @@ static void pan_to(long nx, long ny)
 	if (!dx && !dy)
 		return;
 	if (dx >= vw || -dx >= vw || dy >= vh || -dy >= vh) {
-		render(0, 0, vw, vh);
-		show_pic(0, 0, vw, vh);
+		/* all new, about a second's work: show it as it comes */
 		ov_move();
+		for (y = 0; y < vh; y += JUMP_ROWS) {
+			int y1 = y + JUMP_ROWS < vh ? y + JUMP_ROWS : vh;
+			render(0, y, vw, y1);
+			show_pic(0, y, vw, y1);
+			GrFlush();
+		}
 		return;
 	}
 	/* fb and the window: the part that is still in view */
@@ -1028,14 +1063,32 @@ static void pan_to(long nx, long ny)
 	ov_move();
 }
 
-/* the view's middle to the picture point under view point (x, y) of the
- * overview */
-static void ov_go(int x, int y)
+/*
+ * A press or drag in the overview, at view point (x, y): the outline's
+ * middle goes there at once. The picture follows only when the button comes
+ * up (ov_drop): drawing it takes the laptop a second or so, and doing that
+ * at every step of the drag left the outline behind the pointer.
+ */
+static void ov_aim(int x, int y)
 {
 	x -= ov_x + OV_PAD;
 	y -= ov_y + OV_PAD;
-	pan_to((long)((double)x * disp_w() / ov_w) - vw / 2,
-	       (long)((double)y * disp_h() / ov_h) - vh / 2);
+	ov_px = (long)((double)x * disp_w() / ov_w) - vw / 2;
+	ov_py = (long)((double)y * disp_h() / ov_h) - vh / 2;
+	clamp_corner(&ov_px, &ov_py);
+	ov_drag = 1;
+	ov_move();
+}
+
+/* the drag ends: the picture goes there, or the outline comes back */
+static void ov_drop(int go)
+{
+	if (!ov_drag)
+		return;
+	ov_drag = 0;
+	if (go)
+		pan_to(ov_px, ov_py);
+	ov_move();
 }
 
 /* a JPEG read smaller than the zoom wants: read it again with more
@@ -1653,6 +1706,7 @@ int main(int argc, char **argv)
 			int i, dbl;
 			GrSetFocus(win);
 			if (b->changebuttons & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
+				ov_drop(0);
 				int up = (b->changebuttons & GR_BUTTON_SCROLLUP) != 0;
 				if (listing) {
 					ltop += up ? -3 : 3;
@@ -1698,7 +1752,7 @@ int main(int argc, char **argv)
 				last_time = 0;	/* no double-click zoom here */
 				if (b->changebuttons & GR_BUTTON_L) {
 					dragging = 2;
-					ov_go(b->x, b->y - TB_H);
+					ov_aim(b->x, b->y - TB_H);
 				}
 				break;
 			}
@@ -1719,23 +1773,32 @@ int main(int argc, char **argv)
 		}
 		case GR_EVENT_TYPE_BUTTON_UP:
 			dragging = 0;
+			if (ov_drag)
+				ov_aim(ev.button.x, ev.button.y - TB_H);
+			ov_drop(1);
 			break;
 		case GR_EVENT_TYPE_MOUSE_MOTION:
 			/* only the last of a run of moves is drawn */
 			if (dragging && !(ev.mouse.buttons & GR_BUTTON_L))
 				dragging = 0;	/* its release went during a read */
-			if (dragging == 2 && GrQueueLength() == 0)
-				ov_go(ev.mouse.x, ev.mouse.y - TB_H);
-			else if (dragging && GrQueueLength() == 0)
+			if (!dragging)
+				ov_drop(1);
+			else if (dragging == 2 && !ov_drag)
+				;		/* Esc or another key ended it */
+			else if (dragging == 2 && GrQueueLength() == 0)
+				ov_aim(ev.mouse.x, ev.mouse.y - TB_H);
+			else if (dragging == 1 && GrQueueLength() == 0)
 				pan_to(drag_px - (ev.mouse.x - drag_x),
 				       drag_py - (ev.mouse.y - drag_y));
 			break;
 		case GR_EVENT_TYPE_KEY_DOWN:
+			ov_drop(0);
 			key(ev.keystroke.ch);
 			break;
 		case GR_EVENT_TYPE_UPDATE:
 			if (ev.update.wid == win && ev.update.utype == GR_UPDATE_SIZE &&
 			    (ev.update.width != win_w || ev.update.height != win_h)) {
+				ov_drop(0);
 				/* keep the middle of the view in the middle */
 				double cx = nlv ? (px + vw / 2.0) / zoom : 0;
 				double cy = nlv ? (py + vh / 2.0) / zoom : 0;

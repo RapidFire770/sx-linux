@@ -932,18 +932,44 @@ void pic_bitmap(struct pic *p, const struct rect *clip, int nclip, int x,
 	}
 }
 
+/* a colour number's four bits, one in each byte: plane 0's in the lowest */
+#define A1(c)	(((c) & 1u) | ((c) & 2u) << 7 | ((c) & 4u) << 14 | ((c) & 8u) << 21)
+static const unsigned area_bits[16] = {
+	A1(0), A1(1), A1(2), A1(3), A1(4), A1(5), A1(6), A1(7),
+	A1(8), A1(9), A1(10), A1(11), A1(12), A1(13), A1(14), A1(15),
+};
+#undef A1
+
+/* pixels lo to hi of one row, all in byte b of the planes */
+static void area_edge(struct pic *p, int at, int lo, int hi, const u8 *src)
+{
+	unsigned v = 0;
+	u8 m = 0;
+	int i;
+
+	for (i = lo; i < hi; i++) {
+		v |= area_bits[src[i] & 15] << (~i & 7);
+		m |= 0x80 >> (i & 7);
+	}
+	for (i = 0; i < 4; i++, v >>= 8)
+		p->pl[i][at] = (p->pl[i][at] & ~m) | (u8)v;
+}
+
 /*
  * A picture: w x h colour numbers (0-15), one byte each, row by row.
- * Eight pixels at a time become one byte in each plane.
+ * Eight pixels at a time become one byte in each plane: v holds the four
+ * bytes, and moves up one bit for each pixel. The Image Viewer sends its
+ * whole view this way, so every instruction here counts 150,000 times.
  */
 void pic_area(struct pic *p, const struct rect *clip, int nclip, int x,
 	int y, int w, int h, const unsigned char *pix)
 {
-	int k, r, b, i;
+	int k, r, i;
 
 	for (k = 0; k < nclip; k++) {
 		int cx0 = clip[k].x0, cx1 = clip[k].x1;
 		int cy0 = clip[k].y0, cy1 = clip[k].y1;
+		int b0, b1;
 		if (cx0 < x) cx0 = x;
 		if (cy0 < y) cy0 = y;
 		if (cx1 > x + w) cx1 = x + w;
@@ -954,25 +980,39 @@ void pic_area(struct pic *p, const struct rect *clip, int nclip, int x,
 		if (cy1 > p->h) cy1 = p->h;
 		if (cx0 >= cx1 || cy0 >= cy1)
 			continue;
+		b0 = (cx0 + 7) >> 3;		/* the whole bytes: b0 to b1 */
+		b1 = cx1 >> 3;
 		for (r = cy0; r < cy1; r++) {
-			const unsigned char *src = pix + (long)(r - y) * w - x;
+			const u8 *src = pix + (long)(r - y) * w - x, *s;
 			int off = r * p->bpr;
-			for (b = cx0 >> 3; b <= (cx1 - 1) >> 3; b++) {
-				int lo = b * 8 > cx0 ? b * 8 : cx0;
-				int hi = b * 8 + 8 < cx1 ? b * 8 + 8 : cx1;
-				u8 m = 0, v0 = 0, v1 = 0, v2 = 0, v3 = 0;
-				for (i = lo; i < hi; i++) {
-					u8 bit = 0x80 >> (i & 7), c = src[i];
-					m |= bit;
-					if (c & 1) v0 |= bit;
-					if (c & 2) v1 |= bit;
-					if (c & 4) v2 |= bit;
-					if (c & 8) v3 |= bit;
-				}
-				p->pl[0][off + b] = (p->pl[0][off + b] & ~m) | v0;
-				p->pl[1][off + b] = (p->pl[1][off + b] & ~m) | v1;
-				p->pl[2][off + b] = (p->pl[2][off + b] & ~m) | v2;
-				p->pl[3][off + b] = (p->pl[3][off + b] & ~m) | v3;
+			u8 *o0, *o1, *o2, *o3;
+
+			if (b0 > b1) {		/* all in one byte */
+				area_edge(p, off + b1, cx0, cx1, src);
+				continue;
+			}
+			if (cx0 < b0 * 8)
+				area_edge(p, off + b0 - 1, cx0, b0 * 8, src);
+			if (cx1 > b1 * 8)
+				area_edge(p, off + b1, b1 * 8, cx1, src);
+			o0 = p->pl[0] + off + b0;
+			o1 = p->pl[1] + off + b0;
+			o2 = p->pl[2] + off + b0;
+			o3 = p->pl[3] + off + b0;
+			s = src + b0 * 8;
+			for (i = b1 - b0; i > 0; i--, s += 8) {
+				unsigned v = area_bits[s[0] & 15];
+				v = v * 2 + area_bits[s[1] & 15];
+				v = v * 2 + area_bits[s[2] & 15];
+				v = v * 2 + area_bits[s[3] & 15];
+				v = v * 2 + area_bits[s[4] & 15];
+				v = v * 2 + area_bits[s[5] & 15];
+				v = v * 2 + area_bits[s[6] & 15];
+				v = v * 2 + area_bits[s[7] & 15];
+				*o0++ = v;
+				*o1++ = v >> 8;
+				*o2++ = v >> 16;
+				*o3++ = v >> 24;
 			}
 		}
 	}
