@@ -82,7 +82,8 @@ zoom level.
 -- Built Into the OS --
 - [ ] PDF reader - If a document is too large warn the user it cannot be opened.
 - [ ] Paint and image editor program
-- [ ] System monitor application. Shows processes, cpu and memory usage, disk usage. Allow the user to kill an application.
+- [x] System monitor application. Shows processes, cpu and memory usage, disk usage. Allow the user to kill an application.
+    - Done 2026-12-22 (PR 56): Start > System > System Monitor, or the button in the panel that the meters next to the clock open. Graphs for the processor and the memory, how full each disk is, and a list of what runs, with the window's title, the user, and the processor and memory it uses. A USB stick's free space is counted when you click it, since that takes a while. Click a heading to sort. End Program asks first, and a program that doesn't react can be stopped at once. A user can end their own programs only. Checked in QEMU.
 -- Installable from Software Store --
 - [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
 -- Other --
