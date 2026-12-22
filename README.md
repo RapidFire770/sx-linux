@@ -69,6 +69,11 @@ moved over to SX-Linux's own display server, `sxwin`:
   lines. Drag over text to select it; right-click for Copy and Paste.
   Its colours come from `/etc/nxterm.look` (`white`, `black` or `green`).
   Text programs typed in the Run box open in a Terminal.
+  The shell reads `.profile` and then `.bashrc` in your home folder, so
+  your own shortcuts go there: a line `alias ll='ls -lha'` in `.bashrc`
+  works in every Terminal you open after that. It is BusyBox's shell,
+  not bash, so a `.bashrc` copied from a PC may have lines it doesn't
+  know.
   Type `sl` to send a steam train across it (`sl -t` also says how many
   steps a second the Terminal kept up with; `sl -h` lists more).
 
@@ -81,10 +86,13 @@ moved over to SX-Linux's own display server, `sxwin`:
   Tar File, Extract Here), and the Trash (the desktop's Trash icon, or
   View > Trash) with Restore. Opening a file starts the program for it
   (text files open in the Text Editor); right-click > Print... prints
-  it. Drag a file by its name onto a folder, or into the other pane,
-  and Files asks whether to move or copy it there; drag one of several
-  marked files and they all go. A drag that starts beside the names
-  marks rows instead. View > USB Stick shows a USB stick as `/usb`: FAT and FAT32
+  it. To select several files, click the first and Shift+click the last,
+  hold Shift with the arrows (or PgUp, PgDn, Home, End), or drag over
+  the rows, starting beside or under the names; Ctrl+click adds or takes
+  away one, and Esc or a plain click ends it. Drag a file by its name
+  onto a folder, or into the other pane, and Files asks whether to move
+  or copy it there; drag one of several selected files and they all go.
+  View > USB Stick shows a USB stick as `/usb`: FAT and FAT32
   (long names too), and ext2, ext3 and ext4. An ext4 stick made by a
   newer Linux can often only be read, not changed; Files says so. View >
   Eject USB Stick says when it can come out. View > Format USB Stick...

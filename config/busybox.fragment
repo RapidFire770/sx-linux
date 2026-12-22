@@ -58,3 +58,7 @@ CONFIG_DELUSER=y
 CONFIG_DELGROUP=y
 CONFIG_CHPASSWD=y
 CONFIG_ID=y
+# the shell: alias (people keep "ll" and the like in ~/.bashrc), and [ as a
+# built-in, so that it costs no fork and exec
+CONFIG_ASH_ALIAS=y
+CONFIG_ASH_TEST=y

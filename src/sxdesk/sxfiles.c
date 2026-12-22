@@ -16,7 +16,8 @@
  * Keys: Up/Down/PgUp/PgDn/Home/End move, Enter opens, Backspace goes up,
  * Delete deletes, F2 renames, F5 refreshes, Tab switches panes,
  * Ctrl+C/X/V copy, cut and paste, Ctrl+T new tab, Ctrl+W close tab,
- * Space marks the file and moves on, Esc clears the marks,
+ * with Shift the keys that move select on the way, Space marks the file
+ * and moves on, Esc clears the marks,
  * Ctrl+L (or a click on the path) goes to a folder you type, a letter
  * jumps to the next name starting with it. (The ELKS keyboard driver has
  * no F-keys or PgUp/PgDn; those are in the menus too.)
@@ -28,14 +29,15 @@
  *
  * Drag and drop: drag a name onto a folder or into the other pane, and
  * a question offers Move, Copy or Cancel (dnd_motion, dnd_end). A drag
- * that starts beside the names marks rows instead.
+ * that starts beside or under the names marks rows instead.
  *
  * Copy and Move work on files and whole folders. Delete asks first.
- * Several can be selected (drag over the rows, click the icons, Space,
- * Edit > Select All) for Cut, Copy, Paste, Delete and the other pane. A
- * name that is already where they go asks: Yes, Yes to All, No, Cancel.
- * File > Make Tar File... packs the selection with /bin/tar; a .tar that
- * is not a program package unpacks (double-click or Extract Here).
+ * Several can be selected (Shift+click, Ctrl+click, Shift with the arrows,
+ * drag over the rows, click the icons, Space, Edit > Select All) for Cut,
+ * Copy, Paste, Delete and the other pane. A name that is already where
+ * they go asks: Yes, Yes to All, No, Cancel. File > Make Tar File...
+ * packs the selection with /bin/tar; a .tar that is not a program package
+ * unpacks (double-click or Extract Here).
  *
  *   sxfiles [folder]
  *   sxfiles Trash          the Trash (the desktop's Trash icon)
@@ -112,6 +114,8 @@ struct pane {
 	struct ent *e;
 	int n, sel, top;
 	int nmark;			/* entries marked: 0 = just sel */
+	int anchor;			/* where Shift selects from, while nmark */
+	int range;			/* marked with Shift or a drag, not one by one */
 	int full;			/* more than MAXENT: some not shown */
 	int x, w;			/* on screen */
 };
@@ -147,6 +151,7 @@ static int pkg_is;
 
 /* dragging over rows marks them: the pane and the row it started on */
 static int mark_pane = -1, mark_from, mark_to;
+static int mark_y, mark_out;		/* held above or below the list: it scrolls */
 
 /* double-click */
 static GR_TIMEOUT last_time;
@@ -1016,7 +1021,7 @@ static void select_row(int p, int i)
 		i = 0;
 	if (i >= pp->n)
 		i = pp->n - 1;
-	pp->sel = i;
+	pp->sel = pp->anchor = i;
 	scroll_to_sel(p);
 	status_msg[0] = '\0';
 	top = pp->top;
@@ -1028,11 +1033,15 @@ static void select_row(int p, int i)
 }
 
 /*
- * Several selected: entries carry a mark. The ELKS keyboard gives no
- * Ctrl or Shift state, so marks are made by dragging over rows, by a
- * click on a file's icon (it toggles), with Space (toggles and moves
- * down) or Edit > Select All. A plain click, or Esc, clears them; arrow
- * keys only move the cursor (a frame then) so Space can mark more.
+ * Several selected: entries carry a mark. Shift with a click or with the
+ * keys that move the cursor marks everything from the anchor (the last
+ * row picked without Shift) to there, Ctrl+click one more or one less.
+ * The ELKS keyboard gives no Ctrl or Shift state, so marks are also made
+ * by dragging over rows, by a click on a file's icon (it toggles), with
+ * Space (toggles and moves down) or Edit > Select All. A plain click, or
+ * Esc, clears them. An arrow key without Shift clears the marks of Shift
+ * or a drag; among marks made one by one it only moves the cursor (a
+ * frame then), so Space can mark more.
  */
 static int can_mark(struct pane *pp, int i)
 {
@@ -1047,7 +1056,7 @@ static void unmark(int p)
 
 	if (!pp->nmark)
 		return;
-	pp->nmark = 0;
+	pp->nmark = pp->range = 0;
 	for (i = 0; i < pp->n; i++)
 		if (pp->e[i].mark) {
 			pp->e[i].mark = 0;
@@ -1070,33 +1079,56 @@ static void mark_toggle(int p, int i)
 	}
 	pp->e[i].mark = !pp->e[i].mark;
 	pp->nmark += pp->e[i].mark ? 1 : -1;
-	pp->sel = i;
+	pp->sel = pp->anchor = i;
+	pp->range = 0;
 	status_msg[0] = '\0';
 	draw_row(p, old);
 	draw_row(p, i);
 	draw_status();
 }
 
-/* mark rows a to b (a drag), and only those; the cursor goes to b */
+/* mark rows a to b (a drag, Shift), and only those; the cursor goes to b.
+   A drag from under the last name has a = n, a row that isn't there. */
 static void mark_range(int p, int a, int b)
 {
 	struct pane *pp = &panes[p];
-	int i, m, lo = a < b ? a : b, hi = a < b ? b : a, old = pp->sel, was = pp->nmark;
+	int i, m, lo = a < b ? a : b, hi = a < b ? b : a, old = pp->sel;
 
 	pp->nmark = 0;
+	pp->range = 1;
 	for (i = lo; i <= hi; i++)
 		pp->nmark += can_mark(pp, i);
 	pp->sel = b;
 	for (i = 0; i < pp->n; i++) {
 		m = i >= lo && i <= hi && can_mark(pp, i);
-		if (m != pp->e[i].mark || (!was != !pp->nmark)) {
+		if (m != pp->e[i].mark || i == old || i == b) {
 			pp->e[i].mark = m;
 			draw_row(p, i);
 		}
 	}
-	draw_row(p, old);
-	draw_row(p, b);
 	draw_status();
+}
+
+/* Shift: mark from the anchor to row i, and show that row */
+static void select_to(int p, int i)
+{
+	struct pane *pp = &panes[p];
+	int oldtop = pp->top, top;
+
+	if (!pp->n)
+		return;
+	if (i >= pp->n)
+		i = pp->n - 1;
+	if (i < 0)
+		i = 0;
+	if (!pp->nmark)
+		pp->anchor = pp->sel;
+	status_msg[0] = '\0';
+	mark_range(p, pp->anchor, i);
+	scroll_to_sel(p);
+	top = pp->top;
+	pp->top = oldtop;
+	set_top(p, top);
 }
 
 static void mark_all(int p)
@@ -1104,7 +1136,7 @@ static void mark_all(int p)
 	struct pane *pp = &panes[p];
 	int i;
 
-	pp->nmark = 0;
+	pp->nmark = pp->range = 0;
 	for (i = 0; i < pp->n; i++) {
 		pp->e[i].mark = can_mark(pp, i);
 		pp->nmark += pp->e[i].mark;
@@ -3391,8 +3423,14 @@ static void button_down(GR_EVENT_BUTTON *e)
 	if (row >= 0) {
 		struct pane *pp = &panes[p];
 
-		if (!right && x < pp->x + 24 && can_mark(pp, row)) {
-			mark_toggle(p, row);	/* a click on the icon: one more or less */
+		if (!right && (e->modifiers & MWKMOD_SHIFT)) {
+			select_to(p, row);
+			last_row = -1;
+			return;
+		}
+		if (!right && ((e->modifiers & MWKMOD_CTRL) || x < pp->x + 24) &&
+		    can_mark(pp, row)) {
+			mark_toggle(p, row);	/* or the icon: one more or less */
 			last_row = -1;
 			return;
 		}
@@ -3414,7 +3452,7 @@ static void button_down(GR_EVENT_BUTTON *e)
 		if (on_name && pp->nmark > 1 && pp->e[row].mark) {
 			/* a drag of all the marked ones */
 			int old = pp->sel;
-			pp->sel = row;
+			pp->sel = pp->anchor = row;
 			draw_row(p, old);
 			draw_row(p, row);
 		} else {
@@ -3430,6 +3468,7 @@ static void button_down(GR_EVENT_BUTTON *e)
 		} else if (!right) {	/* a drag from beside it marks rows */
 			mark_pane = p;
 			mark_from = mark_to = row;
+			mark_out = 0;
 			GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
 		}
 		last_row = row;
@@ -3452,8 +3491,15 @@ static void button_down(GR_EVENT_BUTTON *e)
 		m_open(trash_space_menu, NITEMS(trash_space_menu), x, y, -1);
 	else if (right)
 		m_open(space_menu, NITEMS(space_menu), x, y, -1);
-	else
+	else {
 		unmark(p);
+		if (row == -1 && panes[p].n) {	/* a drag from under the names, too */
+			mark_pane = p;
+			mark_from = mark_to = panes[p].n;
+			mark_out = 0;
+			GrSelectEvents(win, WIN_EVENTS | GR_EVENT_MASK_MOUSE_MOTION);
+		}
+	}
 }
 
 /* ---------- drag and drop ---------- */
@@ -3555,8 +3601,10 @@ static void dnd_end(void)
 
 	dnd_pane = -1;
 	GrSelectEvents(win, WIN_EVENTS);
-	if (!dnd_on)
+	if (!dnd_on) {			/* just a click: only this one now */
+		unmark(p);
 		return;
+	}
 	dnd_on = 0;
 	dnd_frames();
 	if (dnd_tp < 0)
@@ -3614,11 +3662,13 @@ static void dnd_cancel(void)
 }
 
 /* the mouse moved while a drag over rows is on */
-static void mark_drag(int x, int y)
+static void mark_drag(int y)
 {
 	struct pane *pp = &panes[mark_pane];
 	int rows = list_rows(), ly = LIST_Y + HEAD_H + 2, r;
 
+	mark_y = y;
+	mark_out = y < ly || y >= ly + rows * ROW_H;
 	if (y < ly) {			/* above or below the list: scroll */
 		scroll(mark_pane, -1);
 		r = pp->top;
@@ -3627,23 +3677,40 @@ static void mark_drag(int x, int y)
 		r = pp->top + rows - 1;
 	} else
 		r = pp->top + (y - ly) / ROW_H;
-	if (r >= pp->n)
-		r = pp->n - 1;
+	if (r >= pp->n)			/* below the last name */
+		r = mark_from == pp->n ? pp->n : pp->n - 1;
 	if (r < 0 || r == mark_to)
 		return;
 	mark_to = r;
+	if (r == pp->n) {		/* back where it started: none */
+		unmark(mark_pane);
+		return;
+	}
 	if (r == mark_from && pp->nmark <= 1) {
 		unmark(mark_pane);
 		select_row(mark_pane, r);
 		return;
 	}
+	pp->anchor = mark_from < pp->n ? mark_from : pp->n - 1;
 	mark_range(mark_pane, mark_from, r);
 	last_row = -1;			/* a drag is no double-click */
 }
 
 /* ---------- keys ---------- */
 
-static void key_down(int ch)
+/* the cursor to row i of the active pane, with Shift marking on the way */
+static void cursor_to(int i, int shift)
+{
+	if (shift) {
+		select_to(act, i);
+		return;
+	}
+	if (panes[act].range)
+		unmark(act);
+	select_row(act, i);
+}
+
+static void key_down(int ch, int shift)
 {
 	struct pane *pp = &panes[act];
 	int rows = list_rows(), i, k, c;
@@ -3667,12 +3734,12 @@ static void key_down(int ch)
 			mark_toggle(act, pp->sel);
 		select_row(act, pp->sel + 1);
 		return;
-	case MWKEY_UP:       select_row(act, pp->sel - 1); return;
-	case MWKEY_DOWN:     select_row(act, pp->sel + 1); return;
-	case MWKEY_PAGEUP:   select_row(act, pp->sel - rows + 1); return;
-	case MWKEY_PAGEDOWN: select_row(act, pp->sel + rows - 1); return;
-	case MWKEY_HOME:     select_row(act, 0); return;
-	case MWKEY_END:      select_row(act, pp->n - 1); return;
+	case MWKEY_UP:       cursor_to(pp->sel - 1, shift); return;
+	case MWKEY_DOWN:     cursor_to(pp->sel + 1, shift); return;
+	case MWKEY_PAGEUP:   cursor_to(pp->sel - rows + 1, shift); return;
+	case MWKEY_PAGEDOWN: cursor_to(pp->sel + rows - 1, shift); return;
+	case MWKEY_HOME:     cursor_to(0, shift); return;
+	case MWKEY_END:      cursor_to(pp->n - 1, shift); return;
 	case MWKEY_ENTER: case '\n':
 		command(C_OPEN);
 		return;
@@ -3796,6 +3863,8 @@ int main(int argc, char **argv)
 	for (;;) {
 		if (rep_pane >= 0)	/* a scroll arrow held: wait, then repeat */
 			GrGetNextEventTimeout(&ev, rep_count ? 50L : 350L);
+		else if (mark_pane >= 0 && mark_out)
+			GrGetNextEventTimeout(&ev, 50L);
 		else if (ex_on)		/* exposures: paint once they have all come */
 			GrGetNextEventTimeout(&ev, EXPOSE_WAIT);
 		else
@@ -3805,7 +3874,8 @@ int main(int argc, char **argv)
 			if (rep_pane >= 0) {
 				rep_count++;
 				scroll(rep_pane, rep_by);
-			}
+			} else if (mark_pane >= 0 && mark_out)
+				mark_drag(mark_y);
 			expose_paint(draw_all);
 			break;
 		case GR_EVENT_TYPE_EXPOSURE:
@@ -3846,7 +3916,7 @@ int main(int argc, char **argv)
 			else if (drag_pane >= 0)
 				thumb_drag(ev.mouse.y);
 			else if (mark_pane >= 0 && ev.mouse.wid == win)
-				mark_drag(ev.mouse.x, ev.mouse.y);
+				mark_drag(ev.mouse.y);
 			else if (menu && ev.mouse.wid == menu) {
 				int i = m_hit(ev.mouse.y);
 
@@ -3854,7 +3924,8 @@ int main(int argc, char **argv)
 			}
 			break;
 		case GR_EVENT_TYPE_KEY_DOWN:
-			key_down(ev.keystroke.ch);
+			key_down(ev.keystroke.ch,
+			         (ev.keystroke.modifiers & MWKMOD_SHIFT) != 0);
 			break;
 		case GR_EVENT_TYPE_UPDATE:
 			if (ev.update.wid == win && ev.update.utype == GR_UPDATE_SIZE &&
