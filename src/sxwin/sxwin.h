@@ -147,6 +147,7 @@ int pic_get(struct pic *p, int x, int y);
 /* screen.c */
 extern int headless;
 int screen_open(void);
+void screen_child(void);
 void screen_close(void);
 void screen_suspend(void);
 void screen_resume(void);
@@ -170,6 +171,7 @@ extern int ptr_x, ptr_y;
 
 /* win.c */
 extern struct win *root, *focus;
+extern long win_serial;
 extern int buttons;
 extern GR_KEYMOD modifiers;
 struct win *find_win(GR_WINDOW_ID id);

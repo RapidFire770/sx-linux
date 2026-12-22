@@ -1161,16 +1161,26 @@ static int cal_sys;
 #define C_GREEN		GR_RGB(0, 255, 0)
 #define C_YELLOW	GR_RGB(255, 255, 0)
 
-static void draw_meters(void)
+/* all: with their frames; else only the columns that changed since */
+static void draw_meters(int all)
 {
+	static signed char shown[(METER_W - 2) / 2 + 1];
 	int x = tray_x + 6, i, k, hgt;
 
-	box3d(bar, x, METER_Y, METER_W, METER_H, C_DKGRAY, C_WHITE);
+	if (all) {
+		memset(shown, -1, sizeof(shown));
+		box3d(bar, x, METER_Y, METER_W, METER_H, C_DKGRAY, C_WHITE);
+		box3d(bar, x + METER_W + 3, METER_Y, METER_W, METER_H,
+			C_DKGRAY, C_WHITE);
+	}
 	for (i = 0; i < (METER_W - 2) / 2; i++) {
 		k = cpu_n - (METER_W - 2) / 2 + i;
 		hgt = k >= 0 ? (cpu_hist[k] * (METER_H - 2) + 50) / 100 : 0;
 		if (k >= 0 && cpu_hist[k] && !hgt)
 			hgt = 1;	/* anything at all shows */
+		if (hgt == shown[i])
+			continue;
+		shown[i] = hgt;
 		fill(bar, C_BLACK, x + 1 + 2 * i, METER_Y + 1, 2,
 			METER_H - 2 - hgt);
 		if (hgt)
@@ -1178,9 +1188,11 @@ static void draw_meters(void)
 				METER_Y + METER_H - 1 - hgt, 2, hgt);
 	}
 	x += METER_W + 3;
-	box3d(bar, x, METER_Y, METER_W, METER_H, C_DKGRAY, C_WHITE);
 	hgt = mem_valid && mem_total ? (int)((unsigned long)(mem_total -
 		mem_free) * (METER_H - 2) / mem_total) : 0;
+	if (hgt == shown[i])
+		return;
+	shown[i] = hgt;
 	fill(bar, C_BLACK, x + 1, METER_Y + 1, METER_W - 2, METER_H - 2 - hgt);
 	if (hgt)
 		fill(bar, C_YELLOW, x + 1, METER_Y + METER_H - 1 - hgt,
@@ -1248,7 +1260,7 @@ static void draw_tray(void)
 	box3d(bar, tray_x, START_Y, tray_w, START_H, C_DKGRAY, C_WHITE);
 	text(bar, C_BLACK, tray_x + 9 + METERS_W, START_Y + 4, buf);
 #ifdef SXLINUX
-	draw_meters();
+	draw_meters(1);
 	draw_net_icon();
 #endif
 }
@@ -4104,8 +4116,24 @@ int main(int argc, char **argv)
 			reload_settings();
 		if (ev.type != GR_EVENT_TYPE_TIMEOUT && ev.type != GR_EVENT_TYPE_NONE)
 			handle(&ev);
-		else if (!hover_pending)
-			update_tasks(0);	/* focus or minimize changed? */
+		else if (!hover_pending) {
+			/* focus or minimize changed? */
+#ifdef SXLINUX
+			static long seen = -1;
+			long n = SxWindowSerial();
+
+			/*
+			 * Asking about every window took 25 ms of the
+			 * laptop's time twice a second, a hitch in
+			 * whatever else was moving.
+			 */
+			if (n != seen)
+				update_tasks(0);
+			seen = n;
+#else
+			update_tasks(0);
+#endif
+		}
 		hover_run();
 
 		now = time(NULL);
@@ -4121,7 +4149,7 @@ int main(int argc, char **argv)
 				update_memory();
 				draw_sys(0);
 			}
-			draw_meters();
+			draw_meters(0);
 		}
 		if (now >= next_net) {
 			if (update_net())

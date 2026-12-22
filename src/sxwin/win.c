@@ -25,6 +25,7 @@
 #include "common.h"
 
 struct win *root, *focus;
+long win_serial;			/* grows when any window changes */
 int buttons;			/* buttons held now */
 GR_KEYMOD modifiers;
 
@@ -486,6 +487,7 @@ void destroy_win(struct win *w)
 	struct grab **gp, *g;
 	struct evsel *e;
 
+	win_serial++;
 	if (w == root)
 		return;
 	while (w->child)
@@ -533,6 +535,7 @@ void map_win(struct win *w)
 {
 	struct win *t;
 
+	win_serial++;
 	if (w == root || w->mapped)
 		return;
 	/* a program's top-level window gets a frame when first shown */
@@ -568,6 +571,7 @@ void unmap_win(struct win *w)
 	struct win *t;
 	struct rect o;
 
+	win_serial++;
 	if (w == root || !w->mapped)
 		return;
 	o = outer(w);
@@ -594,6 +598,7 @@ void raise_win(struct win *w)
 {
 	struct win *p;
 
+	win_serial++;
 	if (w->frame)
 		w = w->frame;
 	p = w->parent;
@@ -629,6 +634,7 @@ void lower_win(struct win *w)
 {
 	struct win *p, **pp, *s;
 
+	win_serial++;
 	if (w->frame)
 		w = w->frame;
 	p = w->parent;
@@ -675,6 +681,7 @@ void move_win(struct win *w, int x, int y)
 {
 	struct rect old;
 
+	win_serial++;
 	if (w == root)
 		return;
 	if (w->frame) {
@@ -701,6 +708,7 @@ void resize_win(struct win *w, int wd, int ht)
 {
 	struct rect old;
 
+	win_serial++;
 	if (w == root || wd <= 0 || ht <= 0 || wd > 4096 || ht > 4096)
 		return;
 	if (w->frame && w->frame->client == w && w->frame->w - w->w + wd > 0) {
@@ -740,6 +748,7 @@ void reparent_win(struct win *w, struct win *np, int x, int y)
 {
 	int was_mapped = w->mapped;
 
+	win_serial++;
 	if (w == root || inside(np, w))
 		return;
 	if (was_mapped)
@@ -763,6 +772,7 @@ void set_focus(struct win *w)
 {
 	struct win *old = focus;
 
+	win_serial++;
 	if (!w)
 		w = root;
 	if (w != root && (!realized(w) || w->inputonly))

@@ -380,6 +380,7 @@ static void set_frame(struct win *f, int x, int y, int w, int h)
 	int dw = w - f->w, dh = h - f->h;
 
 	if (x != f->x || y != f->y) {
+		win_serial++;
 		damage(f->x, f->y, f->x + f->w, f->y + f->h);
 		f->x = x;
 		f->y = y;

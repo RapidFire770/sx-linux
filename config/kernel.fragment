@@ -43,3 +43,9 @@ CONFIG_SND_ADLIB=y
 # CONFIG_SND_SEQUENCER is not set
 # CONFIG_SND_MIXER_OSS is not set
 # CONFIG_SND_PCM_OSS is not set
+# The clock interrupt 100 times a second, not 250: each one is about 2,700
+# instructions, so at 250 the clock alone took a sixth of the 386SX's time.
+# Sleeps and time-outs are now in steps of 10 ms.
+CONFIG_HZ_100=y
+# CONFIG_HZ_250 is not set
+CONFIG_HZ=100

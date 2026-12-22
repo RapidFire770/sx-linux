@@ -2,7 +2,7 @@
  * screen.c: putting pictures on the screen.
  *
  * The screen is vga16fb's 640x480 16 colour planar mode, written
- * directly with the VGA's registers (ioperm), as src/sxdemo measured:
+ * directly with the VGA's registers (iopl), as src/sxdemo measured:
  * - paint(): each damaged pixel is written once, from the top-most
  *   window there (sxdemo's region split), planes that are the same in one
  *   pass, whole bytes as dwords and the partial bytes at window edges
@@ -124,6 +124,14 @@ static void restore_palette(void)
 	ioctl(fbfd, FBIOPUTCMAP, &cm);
 }
 
+/* In a program the server starts, before its exec: the right to use the
+ * ports isn't for it, and this kernel hands it on. */
+void screen_child(void)
+{
+	if (!headless)
+		iopl(0);
+}
+
 static int fb_open(void);
 static void ptr_hide(void);
 
@@ -137,8 +145,13 @@ int screen_open(void)
 				return -1;
 		return 0;
 	}
-	if (ioperm(0x3C0, 0x20, 1) < 0) {
-		perror("sxwin: ioperm (run as root)");
+	/*
+	 * iopl() instead of ioperm(): the 386 checks ioperm()'s map of
+	 * ports at each port write, 25 clocks instead of 5, and Linux
+	 * copies the map at each switch between programs.
+	 */
+	if (iopl(3) < 0) {
+		perror("sxwin: iopl (run as root)");
 		return -1;
 	}
 	if (fb_open() < 0)

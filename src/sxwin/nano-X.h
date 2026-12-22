@@ -22,6 +22,8 @@
  *   requests (sxwtest bench).
  * - SxFrame() and SxFrameWait(): a program that draws without a break
  *   says where one picture ends and the next begins (see lib.c).
+ * - SxWindowSerial() is another number once any window was opened,
+ *   closed, moved, raised, renamed or given the focus (the taskbar).
  * - SxTitleFont(1) draws title bars in the large bold SystemBold font
  *   (Settings), SxTitleFont(0) in System, drawn twice (bold).
  * - Fonts: "System", "SystemFixed", "SystemBold" (14x16) and "Fixed8x16"
@@ -670,6 +672,7 @@ void		SxScreenShot(const char *path);
 void		SxPaintSync(void);
 void		SxFrame(void);
 void		SxFrameWait(void);
+long		SxWindowSerial(void);
 void		SxMerge(int on);
 void		SxServerStats(long *paint, long *reqs);
 void		SxTitleFont(int large);

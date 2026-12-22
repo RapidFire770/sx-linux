@@ -30,24 +30,78 @@ static int LINES = 25, COLS = 80;
 static struct termios tty_old;
 static int tty_ok;
 
+/*
+ * The step so far. Characters go straight in here and the terminal gets
+ * them as they are (OPOST off): with printf(), putchar() and the
+ * terminal's own look at every character for newlines, the train took a
+ * quarter of the laptop's time, which the Terminal then didn't have.
+ */
+static char out[8192];			/* more than a whole step */
+static int out_n;
+
+static void refresh(void)
+{
+	int i, n;
+
+	for (i = 0; i < out_n; i += n)
+		if ((n = write(1, out + i, out_n - i)) <= 0)
+			break;
+	out_n = 0;
+}
+
+static inline void addch(int ch)
+{
+	if (out_n == sizeof(out))
+		refresh();
+	out[out_n++] = ch;
+}
+
+static void outs(const char *s)
+{
+	while (*s)
+		addch(*s++);
+}
+
+static void outnum(int n)
+{
+	if (n > 9)
+		outnum(n / 10);
+	addch('0' + n % 10);
+}
+
+static void mvcur(int oy, int ox, int y, int x)
+{
+	(void)oy;
+	(void)ox;
+	outs("\033[");
+	outnum(y < 0 ? 0 : y + 1);
+	addch(';');
+	outnum(x < 0 ? 0 : x + 1);
+	addch('H');
+}
+
+static void mvaddch(int y, int x, int ch)
+{
+	mvcur(0, 0, y, x);
+	addch(ch);
+}
+
 /* also from atexit: the cursor and the keys' echo come back */
 static void tty_restore(void)
 {
 	if (!tty_ok)
 		return;
 	tty_ok = 0;
-	fputs("\033[?25h", stdout);
-	fflush(stdout);
+	outs("\033[?25h");
+	refresh();
 	tcsetattr(1, TCSAFLUSH, &tty_old);	/* drops what was typed */
 }
 
 static void initscr(void)
 {
-	static char buf[8192];		/* more than a whole step */
 	struct winsize ws;
 	struct termios t;
 
-	setvbuf(stdout, buf, _IOFBF, sizeof(buf));
 	if (ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
 		COLS = ws.ws_col;
 		LINES = ws.ws_row;
@@ -55,45 +109,25 @@ static void initscr(void)
 	if (tcgetattr(1, &tty_old) == 0) {
 		t = tty_old;
 		t.c_lflag &= ~(ICANON | ECHO);
+		t.c_oflag &= ~OPOST;
 		tcsetattr(1, TCSADRAIN, &t);
 		tty_ok = 1;
 		atexit(tty_restore);
 	}
-	fputs("\033[H\033[2J", stdout);
+	outs("\033[H\033[2J");
 }
 
 static void curs_set(int on)
 {
-	printf("\033[?25%c", on ? 'h' : 'l');
-}
-
-static void mvcur(int oy, int ox, int y, int x)
-{
-	(void)oy;
-	(void)ox;
-	printf("\033[%d;%dH", y + 1, x + 1);
+	outs(on ? "\033[?25h" : "\033[?25l");
 }
 
 static void endwin(void)
 {
+	refresh();
 	tty_restore();
 	putchar('\n');
 	fflush(stdout);
-}
-
-static void refresh(void)
-{
-	fflush(stdout);
-}
-
-static void addch(int ch)
-{
-	putchar(ch);
-}
-
-static void mvaddch(int y, int x, int ch)
-{
-	printf("\033[%d;%dH%c", y + 1, x + 1, ch);
 }
 
 #endif

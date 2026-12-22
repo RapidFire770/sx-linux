@@ -55,7 +55,7 @@ new file mode 100644
 index 00000000..b43586c5
 --- /dev/null
 +++ b/drivers/block/ch375.c
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,423 @@
 +/*
 + * SX-Linux: USB stick driver for the CH375B USB host chip.
 + *
@@ -164,8 +164,10 @@ index 00000000..b43586c5
 +/*
 + * Wait for INT#, then return its status; -1 after ms milliseconds. A
 + * sector moves in 8 pieces, each a wait of microseconds, so the first
-+ * 2 ms are polled without sleeping; longer waits (the stick starting)
-+ * sleep between looks.
++ * 2 ms are polled without sleeping. The next 10 ms or so (a stick busy
++ * writing) are polled too, but other programs run in between: a sleep
++ * lasts one or two clock ticks, 10 to 20 ms. Longer waits (the stick
++ * starting) sleep between looks.
 + */
 +static int wait_int(unsigned int ms)
 +{
@@ -179,10 +181,14 @@ index 00000000..b43586c5
 +		}
 +		if (time_after(jiffies, end))
 +			return -1;
-+		if (++n < 2000)
++		if (++n < 2000) {
 +			udelay(1);
-+		else
++		} else if (n < 3000) {
++			cond_resched();
++			udelay(10);
++		} else {
 +			msleep(1);
++		}
 +	}
 +}
 +
