@@ -4,9 +4,9 @@
  * The screen is vga16fb's 640x480 16 colour planar mode, written
  * directly with the VGA's registers (ioperm), as src/sxdemo measured:
  * - paint(): each damaged pixel is written once, from the top-most
- *   window there (sxdemo's region split), a plane at a time, whole bytes
- *   with memcpy and the partial bytes at window edges through the VGA bit
- *   mask, which keeps the other pixels of the byte.
+ *   window there (sxdemo's region split), planes that are the same in one
+ *   pass, whole bytes as dwords and the partial bytes at window edges
+ *   through the VGA bit mask, which keeps the other pixels of the byte.
  * - move_top(): a moving window is copied inside video memory with the
  *   latches (write mode 1: one byte read and written moves 8 pixels in
  *   all 4 planes), then only the strips it uncovered are painted.
@@ -516,140 +516,39 @@ void scr_outline(int x, int y, int w, int h)
 
 /* ---- copying pictures to the screen ---- */
 
+/*
+ * Planes that are the same are written with one pass: the VGA's map mask
+ * takes several planes at once. In black, dark grey, light grey and white
+ * planes 0-2 are the same, in black and white all four, and most of the
+ * screen is that: windows, text, the Terminal. Finding out is a compare
+ * in main memory (stops at the first difference), about a third of what
+ * the write it saves takes on the laptop's bus. SXWIN_MERGE=0 or
+ * SxMerge(0) (sxwtest bench) writes plane by plane.
+ */
+static int merge_on = -1;
+
+/* on, off, or (-1) as SXWIN_MERGE says */
+void screen_set_merge(int on)
+{
+	merge_on = on < 0 ? -1 : on != 0;
+}
+
+/* rows of n whole bytes into one plane of the screen */
+static void copy_mid(u8 *d, const u8 *s, int sstep, int n, int rows)
+{
+	if (n < NARROW)
+		copy_cols(d, BPR, s, sstep, n, rows, 0);
+	else
+		copy_run(d, BPR, s, sstep, n, rows);
+}
+
 /* screen rectangle [x0,x1) x [y0,y1) from picture p, which covers it */
-/*
- * Plain-coloured runs. Each byte of a picture written plane by plane
- * costs four VGA writes, and on the laptop's ISA bus those writes are
- * most of the time a paint takes (a whole screen is about 90 ms). Where
- * 32 or more pixels in a row are all one colour (a window's background,
- * the desktop, the empty part of a line of text), the VGA's set/reset
- * writes that colour to all four planes with one write per byte. Those
- * runs are written that way, row by row, then
- * the mixed bytes in between plane by plane, so the registers change a
- * few times per paint rather than at every run.
- *
- * It is OFF unless SXWIN_SOLID=1: on the laptop (sxwtest bench, Josh,
- * 2026-12-19) it was slower, a whole screen 138 ms against 120 plane by
- * plane and a screen of text 173 against 119. Finding the runs costs
- * more CPU there than the saved bus cycles give back; the VGA writes are
- * cheaper than the 1.4 us a cycle sxdemo's numbers suggested.
- */
-static int solid_on = -1;
-static struct mrun {
-	short y, b0, b1;
-} mruns[SH * (BPR / 4 + 2)];
-
-static inline uint32_t ld32(const u8 *s)
-{
-	uint32_t v;
-
-	memcpy(&v, s, 4);
-	return v;
-}
-
-/* one solid run: colour c on bytes [i,j) of screen row y */
-static void put_solid(int y, int i, int j, int c, int *sr, int *cur)
-{
-	int pl;
-
-	if (headless) {
-		for (pl = 0; pl < 4; pl++)
-			memset(mem[pl] + y * BPR + i, (c >> pl) & 1 ? 0xFF : 0,
-			       j - i);
-		return;
-	}
-	if (!*sr) {
-		mapmask(0xF);
-		gc(1, 0xF);	/* set/reset on all planes */
-		*sr = 1;
-	}
-	if (c != *cur) {
-		gc(0, c);
-		*cur = c;
-	}
-	/* the data doesn't matter: set/reset gives the colour */
-	memset((void *)(vga + y * BPR + i), 0xFF, j - i);
-}
-
-/*
- * The whole bytes [b0,b1) of rows [y0,y1) from picture p. A 386SX runs
- * this loop for every byte painted, so it looks at four bytes (32
- * pixels) of each plane at a time: a run starts where all four planes
- * are all 0 or all 1 there, and goes on while the next four bytes of
- * each plane are the same.
- */
-static void blit_mid(struct pic *p, int y0, int y1, int b0, int b1)
-{
-	int y, i, j, n = 0, k, pl, sr = 0, cur = -1;
-
-	for (y = y0; y < y1; y++) {
-		const u8 *s0, *s1, *s2, *s3;
-		int m = -1;		/* start of the mixed run, if any */
-		int off = (y - p->y) * p->bpr - p->bx;
-
-		s0 = p->pl[0] + off;
-		s1 = p->pl[1] + off;
-		s2 = p->pl[2] + off;
-		s3 = p->pl[3] + off;
-		for (i = b0; i + 4 <= b1; ) {
-			uint32_t a = ld32(s0 + i), b = ld32(s1 + i),
-				 c = ld32(s2 + i), d = ld32(s3 + i);
-
-			/* each plane all 0 (x + 1 = 1) or all 1 (x + 1 = 0) */
-			if (((a + 1) | (b + 1) | (c + 1) | (d + 1)) > 1) {
-				if (m < 0)
-					m = i;
-				i += 4;
-				continue;
-			}
-			for (j = i + 4; j + 4 <= b1 && ld32(s0 + j) == a &&
-			     ld32(s1 + j) == b && ld32(s2 + j) == c &&
-			     ld32(s3 + j) == d; j += 4)
-				;
-			if (j + 4 > b1)	/* the last bytes of the row */
-				while (j < b1 && s0[j] == (u8)a && s1[j] == (u8)b &&
-				       s2[j] == (u8)c && s3[j] == (u8)d)
-					j++;
-			if (m >= 0) {
-				mruns[n++] = (struct mrun){ y, m, i };
-				m = -1;
-			}
-			put_solid(y, i, j, (a & 1) | (b & 1) << 1 |
-				  (c & 1) << 2 | (d & 1) << 3, &sr, &cur);
-			i = j;
-		}
-		if (i < b1 && m < 0)
-			m = i;
-		if (m >= 0)
-			mruns[n++] = (struct mrun){ y, m, b1 };
-	}
-	if (sr)
-		gc(1, 0);
-	for (pl = 0; pl < 4; pl++) {
-		const u8 *src = p->pl[pl] - p->y * p->bpr - p->bx;
-		if (!headless)
-			mapmask(1 << pl);
-		for (k = 0; k < n; k++) {
-			struct mrun *r = &mruns[k];
-			u8 *d = headless ? mem[pl] + r->y * BPR :
-				(u8 *)(vga + r->y * BPR);
-			memcpy(d + r->b0, src + r->y * p->bpr + r->b0,
-			       r->b1 - r->b0);
-		}
-	}
-}
-
-/* on, off, or (-1) as SXWIN_SOLID says */
-void screen_set_solid(int on)
-{
-	solid_on = on < 0 ? -1 : on != 0;
-}
-
 static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
 {
 	int b0 = x0 >> 3, b1 = (x1 - 1) >> 3, pl, r;
 	u8 lm = 0xFF >> (x0 & 7), rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
 	int mid0 = b0, mid1 = b1 + 1;	/* bytes copied whole */
+	int todo = 0xF;			/* planes not yet written */
 
 	if (lm != 0xFF)
 		mid0++;
@@ -664,44 +563,49 @@ static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
 			lm = 0;
 		}
 	}
-	if (solid_on < 0)
-		solid_on = getenv("SXWIN_SOLID") && *getenv("SXWIN_SOLID") == '1';
-	if (solid_on && mid1 > mid0) {
-		blit_mid(p, y0, y1, mid0, mid1);
-		mid1 = mid0;	/* done: only the partial bytes are left */
-	}
+	if (merge_on < 0)
+		merge_on = !(getenv("SXWIN_MERGE") && *getenv("SXWIN_MERGE") == '0');
 	for (pl = 0; pl < 4; pl++) {
 		const u8 *src = p->pl[pl] + (y0 - p->y) * p->bpr - p->bx;
-		if (headless) {
-			u8 *dst = mem[pl] + y0 * BPR;
-			int narrow = mid1 - mid0 < NARROW;
-			if (narrow)
-				copy_cols(dst + mid0, BPR, src + mid0, p->bpr,
-					mid1 - mid0, y1 - y0, 0);
-			for (r = y0; r < y1; r++, src += p->bpr, dst += BPR) {
-				if (!narrow)
-					copy8(dst + mid0, src + mid0, mid1 - mid0);
-				if (lm != 0xFF && lm)
-					dst[b0] = (dst[b0] & ~lm) | (src[b0] & lm);
-				if (rm != 0xFF && rm)
-					dst[b1] = (dst[b1] & ~rm) | (src[b1] & rm);
-			}
+		int mask = 1 << pl, q;
+
+		if (!(todo & mask))	/* written with an earlier one */
 			continue;
+		if (merge_on && b1 - b0 >= 3)	/* or finding out costs more */
+			for (q = pl + 1; q < 4; q++)
+				if ((todo & (1 << q)) &&
+				    same_run(src + b0, src + b0 +
+					     (p->pl[q] - p->pl[pl]), p->bpr,
+					     b1 + 1 - b0, y1 - y0))
+					mask |= 1 << q;
+		todo &= ~mask;
+		if (headless) for (q = pl; q < 4; q++) {
+			u8 *dst = mem[q] + y0 * BPR;
+			const u8 *s = src;
+			if (!(mask & (1 << q)))
+				continue;
+			if (mid1 > mid0)
+				copy_mid(dst + mid0, src + mid0, p->bpr,
+					 mid1 - mid0, y1 - y0);
+			if (mid0 == b0 && mid1 > b1)
+				continue;	/* no partial bytes */
+			for (r = y0; r < y1; r++, s += p->bpr, dst += BPR) {
+				if (lm != 0xFF && lm)
+					dst[b0] = (dst[b0] & ~lm) | (s[b0] & lm);
+				if (rm != 0xFF && rm)
+					dst[b1] = (dst[b1] & ~rm) | (s[b1] & rm);
+			}
 		}
-		mapmask(1 << pl);
+		if (headless)
+			continue;
+		mapmask(mask);
 		if (mid1 > mid0 && mid0 == 0 && mid1 == BPR && p->bpr == BPR) {
 			/* whole screen rows, picture rows as long: the band is
 			 * one run in both, so one copy */
 			copy8((void *)(vga + y0 * BPR), src, (y1 - y0) * BPR);
 		} else if (mid1 > mid0) {
-			const u8 *s = src + mid0;
-			volatile u8 *d = vga + y0 * BPR + mid0;
-			int n = mid1 - mid0;
-			if (n < NARROW)
-				copy_cols((void *)d, BPR, s, p->bpr, n, y1 - y0, 0);
-			else
-				for (r = y0; r < y1; r++, s += p->bpr, d += BPR)
-					copy8((void *)d, s, n);
+			copy_mid((void *)(vga + y0 * BPR + mid0), src + mid0,
+				 p->bpr, mid1 - mid0, y1 - y0);
 		}
 		/* partial bytes: the bit mask keeps the other pixels (from
 		 * the latches, loaded by reading the byte first) */
@@ -737,15 +641,18 @@ static void blit_band(struct pic *p, int x0, int y0, int x1, int y1)
  * plane by plane over a whole window, the screen showed each plane's
  * half-way colours for several frames (tens of milliseconds on the
  * laptop), which looked smeary. A band costs a few more port writes.
+ * Narrow strips (a scroll's edges) go in one: nothing to see, and the
+ * bands were most of their work.
  */
 #define BAND	16
+#define STRIP	32	/* pixels */
 
 static void blit(struct pic *p, int x0, int y0, int x1, int y1)
 {
-	int y;
+	int y, band = x1 - x0 <= STRIP ? y1 - y0 : BAND;
 
-	for (y = y0; y < y1; y += BAND)
-		blit_band(p, x0, y, x1, y + BAND < y1 ? y + BAND : y1);
+	for (y = y0; y < y1; y += band)
+		blit_band(p, x0, y, x1, y + band < y1 ? y + band : y1);
 }
 
 /*
@@ -786,9 +693,24 @@ static void paint(int x0, int y0, int x1, int y1, struct win *w)
 	blit(&root->pic, x0, y0, x1, y1);
 }
 
-void damage(int x0, int y0, int x1, int y1)
+static int area(int x0, int y0, int x1, int y1)
 {
-	int i;
+	return ((x1 - x0) >> 3) * (y1 - y0);
+}
+
+/*
+ * [x0,x1) x [y0,y1) has to be painted. Rectangles are kept to whole
+ * bytes, because the partial bytes at the sides are the slow ones (a read,
+ * a write and four register writes each), and one that is near another
+ * is joined with it when that adds no more than JOIN bytes a plane: a
+ * rectangle has its own costs, about as much as painting that many. The
+ * pictures have every pixel, so painting more than asked is never wrong.
+ */
+#define JOIN	300
+
+static void damage_exact(int x0, int y0, int x1, int y1)
+{
+	int i, a;
 
 	if (x0 < 0) x0 = 0;
 	if (y0 < 0) y0 = 0;
@@ -796,13 +718,15 @@ void damage(int x0, int y0, int x1, int y1)
 	if (y1 > SH) y1 = SH;
 	if (x0 >= x1 || y0 >= y1)
 		return;
-	for (i = 0; i < ndmg; i++) {
+	a = area(x0, y0, x1, y1);
+	for (i = ndmg - 1; i >= 0; i--) {	/* the last one is the likely one */
 		struct rect *d = &dmg[i];
-		/* inside one we have, or the same rows/columns next to it */
-		if (x0 >= d->x0 && x1 <= d->x1 && y0 >= d->y0 && y1 <= d->y1)
-			return;
-		if (x0 <= d->x0 && x1 >= d->x1 && y0 <= d->y0 && y1 >= d->y1) {
-			*d = (struct rect){ x0, y0, x1, y1 };
+		int ux0 = x0 < d->x0 ? x0 : d->x0, uy0 = y0 < d->y0 ? y0 : d->y0;
+		int ux1 = x1 > d->x1 ? x1 : d->x1, uy1 = y1 > d->y1 ? y1 : d->y1;
+
+		if (area(ux0, uy0, ux1, uy1) <= a + JOIN +
+		    area(d->x0, d->y0, d->x1, d->y1)) {
+			*d = (struct rect){ ux0, uy0, ux1, uy1 };
 			return;
 		}
 	}
@@ -818,6 +742,12 @@ void damage(int x0, int y0, int x1, int y1)
 		ndmg = 1;
 	}
 	dmg[ndmg++] = (struct rect){ x0, y0, x1, y1 };
+}
+
+void damage(int x0, int y0, int x1, int y1)
+{
+	if (x0 < x1)
+		damage_exact(x0 & ~7, y0, (x1 + 7) & ~7, y1);
 }
 
 /* paint what changed and put the pointer where the mouse is */
@@ -1012,9 +942,10 @@ int scroll_ok(struct win *t, const struct rect *s, const struct rect *d)
 	return !a ? 0 : 1;	/* t not among the root's children: no */
 }
 
-void scroll_copy(const struct rect *s, const struct rect *d)
+void scroll_copy(struct win *t, const struct rect *s, const struct rect *d)
 {
 	int b0 = (d->x0 + 7) >> 3, b1 = d->x1 >> 3;
+	int left = d->x0 & ~7, right = (d->x1 + 7) & ~7;
 	struct rect u;
 
 	u.x0 = s->x0 < d->x0 ? s->x0 : d->x0;
@@ -1027,11 +958,17 @@ void scroll_copy(const struct rect *s, const struct rect *d)
 	}
 	latch_copy(b0 + ((s->x0 - d->x0) >> 3), s->y0, b0, d->y0, b1 - b0,
 		   d->y1 - d->y0);
-	/* the partial bytes at the sides come from the picture */
+	/* the partial bytes at the sides come from the picture, as whole
+	 * bytes unless those reach past the window's edge: then they would
+	 * be painted in two parts, each a slow partial one */
+	if (left < t->x - t->border)
+		left = d->x0;
+	if (right > t->x + t->w + t->border)
+		right = d->x1;
 	if (d->x0 < b0 * 8)
-		damage(d->x0, d->y0, b0 * 8, d->y1);
+		damage_exact(left, d->y0, b0 * 8, d->y1);
 	if (d->x1 > b1 * 8)
-		damage(b1 * 8, d->y0, d->x1, d->y1);
+		damage_exact(b1 * 8, d->y0, right, d->y1);
 }
 
 /* ---- screen shots ---- */

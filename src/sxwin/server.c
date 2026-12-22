@@ -91,6 +91,23 @@ static long now_us(void)
 static long st_paint, st_req, st_paint_in_req;
 static int in_req;
 
+/* when the last paint was done, and how long it took (ms): SX_FRAME */
+static long paint_end, paint_took;
+
+static void put(struct client *c, int type, const void *data, size_t n);
+
+/* the frames programs wait for are on the screen (or not in sight) */
+static void answer_frames(void)
+{
+	struct client *c;
+
+	for (c = clients; c; c = c->next)
+		if (c->framed) {
+			c->framed = 0;
+			put(c, SX_PAINTED, NULL, 0);
+		}
+}
+
 static void paint_now(void)
 {
 	long t = now_us();
@@ -98,11 +115,14 @@ static void paint_now(void)
 
 	screen_update();
 	t = now_us() - t;
+	paint_end = now_ms();
+	paint_took = t < 50000 ? t / 1000 : 50;
 	st_paint += t;
 	if (in_req)
 		st_paint_in_req += t;
 	for (c = clients; c; c = c->next)
 		c->drew = 0;
+	answer_frames();
 }
 
 /* ---- sending to programs ---- */
@@ -443,11 +463,10 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 	case SX_TEXT: {
 		const char *s = (const char *)(d + 1);
 		const struct sxfont *f = sx_font(d->font);
-		int k, w = 0;
+		int w;
 		if (len < sizeof(*d) + (size_t)a[2])
 			return;
-		for (k = 0; k < a[2]; k++)
-			w += sx_charwidth(f, (unsigned char)s[k]);
+		w = sx_textwidth(f, s, a[2]);
 		pic_text(p, clip, n, ox + a[0], oy + a[1], s, a[2], d->font, d->fg,
 			 d->bg, d->usebg, d->mode);
 		if (a[3])	/* bold: again, one pixel to the right */
@@ -517,7 +536,7 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 		}
 		pic_copy(p, clip, n, ox + a[0], oy + a[1], &st->pic, sx, sy, a[2], a[3]);
 		if (onscreen) {
-			scroll_copy(&s, &dr);
+			scroll_copy(t, &s, &dr);
 			return;
 		}
 		bb = (struct rect){ ox + a[0], oy + a[1], ox + a[0] + a[2], oy + a[1] + a[3] };
@@ -537,6 +556,8 @@ static void do_draw(struct client *c, struct sx_draw *d, size_t len)
 	drawn(t, bb.x0, bb.y0, bb.x1, bb.y1);
 }
 
+static int frame_ready(struct client *me, long t);
+
 static void handle(struct client *c, struct sx_hdr *h)
 {
 	struct sx_req *r = (struct sx_req *)h;
@@ -544,7 +565,7 @@ static void handle(struct client *c, struct sx_hdr *h)
 	struct win *w = NULL;
 
 	c->idle = 0;
-	if (h->type != SX_IDLE)
+	if (h->type != SX_IDLE && h->type != SX_FRAME)
 		c->drew = 1;
 	if (h->type >= SX_POINTS && h->type <= SX_AREA) {
 		if (len >= sizeof(struct sx_draw))
@@ -553,7 +574,7 @@ static void handle(struct client *c, struct sx_hdr *h)
 	}
 	if (len < sizeof(*r))
 		return;
-	if (h->type == SX_IDLE) {
+	if (h->type == SX_IDLE || h->type == SX_FRAME) {
 		/*
 		 * Idle only if it had read every event sent to it: a new
 		 * window's exposure may be on its way, and painting before
@@ -563,6 +584,13 @@ static void handle(struct client *c, struct sx_hdr *h)
 		c->idle = r->id == c->nev;
 		if (c->exposing && (int32_t)(r->id - c->expose_at) >= 0)
 			c->exposing = 0;
+		if (h->type == SX_IDLE)
+			return;
+		c->framed = 1;
+		if (!screen_pending())
+			answer_frames();
+		else if (frame_ready(c, now_ms()))
+			paint_now();
 		return;
 	}
 	if (h->type != SX_NEWWIN && h->type != SX_HELLO)
@@ -696,8 +724,8 @@ static void handle(struct client *c, struct sx_hdr *h)
 			reply(c, st, sizeof(st));
 			break;
 		}
-		if (r->a[0] == 2)	/* SxSolid (sxwtest bench) */
-			screen_set_solid(r->a[1]);
+		if (r->a[0] == 2)	/* SxMerge (sxwtest bench) */
+			screen_set_merge(r->a[1]);
 		else if (r->a[0])	/* SxPaintSync: paint first */
 			paint_now();
 		reply(c, NULL, 0);
@@ -768,6 +796,13 @@ static void new_client(void)
  *   said it is waiting for events (SX_IDLE, sent by the library before
  *   it blocks): its drawing is done, so a key or a click shows without
  *   the 20 ms (30 with the kernel's 10 ms ticks) of waiting;
+ * - at once too when a program that goes on drawing says that a frame is
+ *   complete (SX_FRAME: the Terminal, for each piece of output), and it
+ *   gets its SX_PAINTED then. But the screen rests for as long as the
+ *   last paint took (50 ms at most), so painting leaves time to work, and
+ *   what a program draws faster than that goes into fewer frames. By
+ *   the rules above alone, an animation in the Terminal was painted
+ *   every 320 ms on the laptop, several of its steps at a time;
  * - the pointer moves at once in every round.
  */
 #define SLICE_MS	40
@@ -797,15 +832,33 @@ static long expose_until(long t)
 	return until;
 }
 
-/* has every program that drew since the last paint finished drawing? */
-static int all_waiting(void)
+/* has every program (but `me`) that drew since the last paint finished? */
+static int all_waiting(struct client *me)
 {
 	struct client *c;
 
 	for (c = clients; c; c = c->next)
-		if (!c->dead && (c->busy || c->inlen || (c->drew && !c->idle)))
+		if (!c->dead && c != me &&
+		    (c->busy || c->inlen || (c->drew && !c->idle)))
 			return 0;
 	return 1;
+}
+
+/* may a frame of program `me` (0: whichever is waiting) be painted? */
+static int frame_ready(struct client *me, long t)
+{
+	return t - paint_end >= paint_took && !expose_until(t) &&
+	       all_waiting(me);
+}
+
+static int frame_waiting(void)
+{
+	struct client *c;
+
+	for (c = clients; c; c = c->next)
+		if (c->framed && !c->dead)
+			return 1;
+	return 0;
 }
 
 /* handle whole requests until the deadline; returns how many */
@@ -1042,6 +1095,9 @@ int main(int argc, char **argv)
 				due = last_data + PAINT_IDLE_MS;
 				if (due > dmg_since + PAINT_MAX_MS)
 					due = dmg_since + PAINT_MAX_MS;
+				if (frame_waiting() && all_waiting(NULL) &&
+				    due > paint_end + paint_took)
+					due = paint_end + paint_took;
 			}
 			timeout = due - tn;
 			if (timeout < 0)
@@ -1082,9 +1138,10 @@ int main(int argc, char **argv)
 		t = now_ms();
 		if (did)
 			last_data = t;
-		if (!screen_pending())
+		if (!screen_pending()) {
 			dmg_since = 0;
-		else if (!dmg_since)
+			answer_frames();	/* another console is shown */
+		} else if (!dmg_since)
 			dmg_since = t;
 		busy = 0;
 		{
@@ -1096,7 +1153,9 @@ int main(int argc, char **argv)
 			/* a window is being drawn: wait for it (see above) */
 			screen_pointer();
 		} else if (screen_pending() &&
-		    ((!busy && (all_waiting() || t - last_data >= PAINT_IDLE_MS)) ||
+		    ((!busy && ((frame_waiting() ? frame_ready(NULL, t) :
+				 all_waiting(NULL)) ||
+				t - last_data >= PAINT_IDLE_MS)) ||
 		     t - dmg_since >= PAINT_MAX_MS)) {
 			paint_now();
 			dmg_since = 0;

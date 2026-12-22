@@ -89,6 +89,7 @@ void GrFlush(void)
 
 static int sent_since_idle;	/* requests since the last SX_IDLE */
 static uint32_t events_read;	/* events from the server, for SX_IDLE */
+static int frame_out;		/* an SX_FRAME without its SX_PAINTED yet */
 
 /* room for a request of n bytes at the end of the buffer */
 static void *req(int type, size_t n)
@@ -192,6 +193,8 @@ static int read_some(int block)
 			reply[rl] = 0;
 			replylen = rl;
 			have_reply = 1;
+		} else if (h->type == SX_PAINTED) {
+			frame_out = 0;
 		}
 		off += h->len;
 	}
@@ -1233,8 +1236,34 @@ void SxServerStats(long *paint, long *reqs)
 	*reqs = st ? st[1] : 0;
 }
 
-/* plain-coloured runs in one VGA write on (1) or off (0), to compare */
-void SxSolid(int on)
+/*
+ * For a program that draws again and again without waiting for events in
+ * between (the Terminal, while a program writes to it). SxFrame() says
+ * that what it has drawn so far is complete: the server paints it, and
+ * SxFrameWait() returns when it has. In between the program can do
+ * something else, but not draw, or the screen gets half of the next
+ * frame. Without them the server only knows that more keeps coming, and
+ * paints when its longest wait is over (PAINT_MAX_MS).
+ */
+void SxFrame(void)
+{
+	if (sock < 0 || !sent_since_idle)
+		return;		/* the server knows already */
+	SxFrameWait();
+	simple(SX_FRAME, events_read);
+	GrFlush();
+	sent_since_idle = 0;
+	frame_out = 1;
+}
+
+void SxFrameWait(void)
+{
+	while (sock >= 0 && frame_out)
+		read_some(1);
+}
+
+/* equal planes written in one pass (1) or each by itself (0), to compare */
+void SxMerge(int on)
 {
 	struct sx_req *r = simple(SX_SYNC, 0);
 

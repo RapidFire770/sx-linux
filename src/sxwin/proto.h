@@ -30,7 +30,9 @@ struct sx_hdr {
 };
 
 /* server to program */
-enum { SX_EVENT = 1, SX_REPLY };
+enum { SX_EVENT = 1, SX_REPLY,
+	SX_PAINTED	/* the screen shows the frame (SX_FRAME) */
+};
 
 /* program to server */
 enum {
@@ -78,6 +80,8 @@ enum {
 	SX_TITLEFONT,	/* a[0] 1: title bars in SystemBold */
 	SX_IDLE,	/* the program waits for events: its drawing is done;
 			   id = how many events it has read */
+	SX_FRAME,	/* the program goes on, but its drawing so far belongs
+			   on the screen -> SX_PAINTED; id as for SX_IDLE */
 	SX_NREQ
 };
 

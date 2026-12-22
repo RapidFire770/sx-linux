@@ -243,8 +243,8 @@ static void bench_pass(GR_WINDOW_ID desk, GR_WINDOW_ID tdesk,
 
 /*
  * The same measurements as sxdemo bench, through the server, twice:
- * with plain-coloured runs written in one VGA write a byte (sxwin's
- * way) and with every byte written plane by plane, to compare.
+ * with planes that are the same written in one pass (sxwin's way) and
+ * with each plane written by itself, to compare.
  */
 static int bench(void)
 {
@@ -282,12 +282,12 @@ static int bench(void)
 		GrText(tdesk, gc, 4, i * 13, "drwxr-xr-x  2 root root  4096 Dec 19 "
 		       "01:44 sxwin benchmark text line", -1, GR_TFTOP);
 	for (i = 0; i < 2; i++) {
-		SxSolid(!i);
+		SxMerge(!i);
 		bench_pass(desk, tdesk, files, menu, r[i], st[i]);
 	}
-	SxSolid(-1);		/* back to the server's own setting */
+	SxMerge(-1);		/* back to the server's own setting */
 	printf("sxwin benchmark (640x480, 16 colours, through the server)\n");
-	printf("                 set/reset  plane by plane\n");
+	printf("                    sxwin  plane by plane\n");
 	printf("  Drag (clear):   %6.1f  %6.1f  ms a step\n", r[0][0], r[1][0]);
 	printf("    fastest       %6.1f  %6.1f\n", r[0][1], r[1][1]);
 	printf("    slowest       %6.1f  %6.1f\n", r[0][2], r[1][2]);
@@ -295,9 +295,9 @@ static int bench(void)
 	printf("  Screen of text: %6.1f  %6.1f\n", r[0][4], r[1][4]);
 	printf("  Menu open:      %6.1f  %6.1f\n", r[0][5], r[1][5]);
 	printf("  Menu close:     %6.1f  %6.1f\n", r[0][6], r[1][6]);
-	/* plane by plane: what the server spent of it, the rest is the
-	 * kernel, the round trips and other programs */
-	printf("Plane by plane, of which the server spent (ms):\n");
+	/* what the server spent of it, the rest is the kernel, the round
+	 * trips and other programs */
+	printf("The first column, of which the server spent (ms):\n");
 	printf("                 painting  requests  rest\n");
 	{
 		static const char *nm[7] = { "Drag step", "", "", "Whole screen",
@@ -306,8 +306,8 @@ static int bench(void)
 		for (k = 0; k < 7; k++)
 			if (*nm[k])
 				printf("  %-15s %6.1f  %8.1f  %6.1f\n", nm[k],
-				       st[1][k][0], st[1][k][1],
-				       r[1][k] - st[1][k][0] - st[1][k][1]);
+				       st[0][k][0], st[0][k][1],
+				       r[0][k] - st[0][k][0] - st[0][k][1]);
 	}
 	GrDestroyWindow(menu);
 	GrDestroyWindow(files);
