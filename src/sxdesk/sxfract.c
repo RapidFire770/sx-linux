@@ -360,7 +360,12 @@ static int compute(GR_EVENT *ev)
 #endif
 		rows_done = r + 1;
 		draw_row(r);
+#ifdef SXLINUX
+		SxFrame();		/* the row shows while the next one */
+		GrCheckNextEvent(ev);	/* is worked out: no waiting */
+#else
 		GrGetNextEventTimeout(ev, 1L);
+#endif
 		if (ev->type == GR_EVENT_TYPE_EXPOSURE) {
 			if (ev->exposure.y >= PH * 2 - 1 || ev->exposure.y + ev->exposure.height > PH * 2)
 				draw_bar();
