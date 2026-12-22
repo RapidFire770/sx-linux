@@ -5,6 +5,8 @@ into a computer with a Windows 95 style desktop, its own programs, and a
 connection to your home network. It starts from the CF card by itself and
 needs no DOS.
 
+![The SX-Linux desktop, with Files and a Terminal open](docs/images/desktop.png)
+
 What you get:
 
 - **A real desktop**: icons, a taskbar, a Start menu, and windows you can

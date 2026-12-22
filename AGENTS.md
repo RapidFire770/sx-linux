@@ -64,6 +64,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `tests/qemu-run.py` | Boots a kernel in QEMU with an HMP monitor (keys, mouse, screenshots). |
 | `tests/fake-escl.py` | A pretend eSCL scanner (Pillow): a glass and, with `--feeder N`, a document feeder with N pages; `--busy` answers 503. For `store-server.py --scan http://127.0.0.1:8399/eSCL`. |
 | `tests/ch375/` | A CH375B model for QEMU (`ch375.c`, an ISA device backed by a raw stick image) and `build-qemu.sh`, which builds a QEMU with it and with `tests/m6117/` (the M6117 chipset's watchdog). Both from SX-ELKS. Stock QEMU has no CH375, so this is how the USB driver is tested. |
+| `docs/` | `Todo-List.md`, and `images/` with the README's screenshot: the nightly in QEMU, taken with the monitor's `screendump` (640x480, a PNG of 16 colours), with a made-up user. Take a new one when the desktop's look changes. |
 | `.github/workflows/build.yml` | CI: builds the image on every push that changes something besides documentation (`paths-ignore`: `**.md` and `docs/**`, so README, AGENTS.md and `docs/Todo-List.md` edits don't use Actions minutes; Actions > build > Run workflow builds by hand) and keeps `sx-linux.img.gz` and `sx-linux-store.tar.gz` as the run's artifacts (a branch's Store packages can be tried with `store-server.py --github file://...`); on `main` publishes `sx-linux.img.gz`, `LINUX` and `sx-linux-store.tar.gz` (the System Update) to the `nightly` release. |
 | `work/`, `out/` | Build tree and output. Git-ignored. |
 
