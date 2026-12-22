@@ -413,6 +413,14 @@ SX-ELKS programs port with small changes; the server underneath is new.
   keeps a program's requests until it waits for events, so the server
   hears nothing while a menu is drawn, and the 20 ms rule painted the
   Start menu as an empty grey box before its items on the laptop.
+  A program that goes on drawing without ever waiting says where one
+  picture ends with `SxFrame()` (`SX_FRAME`): the server paints it right
+  there, before the requests of the next one, and answers `SX_PAINTED`;
+  the program calls `SxFrameWait()` before it draws again, so it never
+  runs ahead. The screen rests as long as the last paint took (50 ms at
+  most) between two frames. Without it the Terminal was never idle while
+  a program wrote to it, so the server painted only by the 100 ms rule,
+  every 320 ms at the laptop's speed: `sl` showed 42 of its 163 steps.
 - The library's socket is close-on-exec: a program started by another
   (Files starting the Text Editor) kept its parent's connection open,
   so the parent's windows stayed on the screen after it ended, until
@@ -421,11 +429,15 @@ SX-ELKS programs port with small changes; the server underneath is new.
   text is put together a row of the whole string at a time and written
   plane by plane (`text_plane`: column by column, since most of a
   terminal's text is short runs and the edges in a row's loop cost most
-  of them; about 250 instructions a character in runs of 8, it was 570
-  and 1600 before), and
+  of them; planes 0-2 in one go when both colours are black, white or a
+  grey, `copy_cols3`). The Terminal's 6-pixel font goes together four
+  characters at a time from tables of ready-shifted glyphs (`g6_text`:
+  four characters are three whole bytes). About 80 instructions a
+  character in all; it was 250 on 2026-12-21, 570 and 1600 before. And
   copies whose source and destination start at the same bit of a byte
   are worked out once for the block (`copy_rows`: edge masks and the
-  run of whole bytes) and copied row by row with `copy8` (a scroll).
+  run of whole bytes), then each column of edge bytes and the run
+  between them copied from top to bottom (a scroll).
   A glyph row that fits in two bytes (any glyph up to 9 pixels wide)
   is put together without a 32-bit shift. Check new drawing code the
   same way: a 386SX runs roughly 3-5 million instructions a second. A
@@ -442,7 +454,9 @@ SX-ELKS programs port with small changes; the server underneath is new.
   (`STROPS` in its Makefile), since under `-Os` gcc puts `memcpy` and
   `memset` of unknown size inline as `rep movsb` / `rep stosb`, a byte
   at a time; and the hot paths (painting rows, fills, text) use
-  `fill8`/`copy8` from `fast.h`, inline `rep stosl` / `movsl`, because a
+  `fill8`/`copy8` from `fast.h`, or for many equal rows `fill_run`,
+  `copy_run` and `same_run`, which work out once how a row splits into
+  bytes and dwords: inline `rep stosl` / `movsl` / `cmpsl`, because a
   call to musl's costs as much as a short run (a menu row is about 20
   bytes a plane). Painting ran at 0.78 us a byte on the laptop with byte
   copies, 0.66 with musl's (whole screen 112 and 95 ms of painting,
@@ -451,7 +465,7 @@ SX-ELKS programs port with small changes; the server underneath is new.
   server's objects except `latch_copy`'s, which must read bytes.
   musl's backwards `memmove` is `rep movsb` too.
 - Drawing into pictures (`pic.c`): `fill_rect` fills a rectangle plane
-  by plane with masked edge bytes and `fill8` between them, and `put8`
+  by plane with masked edge bytes and `fill_run` between them, and `put8`
   (and `put8fb`, foreground and background bits in one pass, for
   bitmaps and text) has a branch-free path for `GR_MODE_COPY`. A Start
   menu open and close was about 1.9 million instructions in the server
@@ -460,18 +474,24 @@ SX-ELKS programs port with small changes; the server underneath is new.
   twice); measure the same way after a change. In QEMU the per-process
   CPU times (`/proc/PID/stat`) didn't follow these changes, so don't
   judge drawing speed there.
-- Painting (`blit` in `screen.c`): plane by plane, in bands of 16 rows
-  (all four planes of a band before the next: plane by plane over a
-  whole window showed each plane's half-way colours for several frames,
-  which looked smeary on the laptop). `blit_mid` can instead write runs
-  of 32 or more pixels of one colour with the VGA's set/reset, one write
-  a byte for all four planes, but it is off unless `SXWIN_SOLID=1`: on
-  the laptop it was slower (whole screen 138 ms, a screen of text 173
-  against 119), because finding the runs costs more CPU than the saved
-  VGA writes give back. `sxwtest bench` prints both ways, then how much
-  of each step the server spent painting and handling requests
-  (`SxServerStats`; the rest is the kernel, round trips and other
-  programs); check any change there with it on the laptop, not in QEMU.
+- Painting (`blit` in `screen.c`): in bands of 16 rows, all four planes
+  of a band before the next (plane by plane over a whole window showed
+  each plane's half-way colours for several frames, which looked smeary
+  on the laptop). Planes that are the same in the band are written in
+  one pass through the map mask: 0-2 in black, white and the greys, all
+  four in black and white. `same_run` finds out in main memory, about
+  0.08 us a byte against the 0.3 of the write it saves.
+  (`SXWIN_MERGE=0` turns it off.) An earlier way, runs of 32 or more
+  pixels of one colour through the VGA's set/reset, was slower than
+  plane by plane on the laptop (whole screen 138 ms against 120): looking
+  for the runs cost more CPU than the saved writes gave back.
+  `damage()` rounds to whole bytes, since a partial byte is a read, a
+  write and four port writes, and joins rectangles that are near each
+  other. `sxwtest bench` prints both ways, with and without the merged
+  planes, then how much of each step the server spent painting and
+  handling requests (`SxServerStats`; the rest is the kernel, round
+  trips and other programs); check any change there with it on the
+  laptop, not in QEMU.
 - The laptop's bus (`sxdemo bus`, 2026-12-19): 16-bit transfers work
   (SR08 bit 6 clear); a video byte costs 0.27 us written as words or
   dwords, 0.51 as bytes, 0.9-1.3 read; `memcpy` from RAM 0.30, a latch
@@ -523,7 +543,15 @@ Pitfalls:
   a big erase (`top`'s clear-and-rewrite, `clear`, an editor) it waits up
   to 150 ms for the rest while more keeps coming within 20 ms, so the
   window never shows the erased screen. After 8 scrolls in one piece
-  only the copy scrolls (jump scroll). Under sxwin it never asks the
+  only the copy scrolls (jump scroll). Steps of an animation that arrive
+  in one piece are shown one by one: text about to replace other text of
+  the same frame (`sh_replaces`, with a frame number for each cell) sends
+  what is there first (`sh_step`), one in 30 ms on average at most, so a
+  fast counter isn't slowed down. A long piece (2 KB or more) is held for
+  10 ms before its end is drawn (`sh_held`): the pty holds about 4 KB, so
+  its end is in the middle of a step. Check with `sl` in QEMU at
+  `-icount shift=8`, about the laptop's speed: every step in sight,
+  60-140 ms apart. Under sxwin it never asks the
   server whether it is covered (`term_covered`): each question was a
   round trip. Before its first drawing it waits up to 250 ms for the
   shell's prompt (`first_output`), so the window appears once with its
@@ -592,7 +620,7 @@ Nothing is done until it has been seen working.
      accelerates; take a `shot:` to see where the pointer is before a
      `btn:1`. `sxwtest bench` gives the drag, full-screen, text-screen
      and menu timings to compare with the laptop, twice: sxwin's way and
-     with every byte written plane by plane (`SxSolid`). It waits for
+     with every byte written plane by plane (`SxMerge(0)`). It waits for
      each paint with `SxPaintSync`: `GrSync` returns before the paint,
      which comes after 20 ms without requests, so bench numbers from
      before 2026-12-19 left the paint out after the pacing came in.

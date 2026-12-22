@@ -102,10 +102,11 @@
 #define HIST_BYTES 8192
 #define KBDBUF 1024
 #elif SXLINUX
-/* the same window sizes (106x34 fills the screen), more history */
+/* the same window sizes (106x34 fills the screen; MAXCOL is a multiple of
+ * 4 for sh_sync), more history */
 #define stdcol 80
 #define stdrow 25
-#define MAXCOL 106
+#define MAXCOL 108
 #define MAXROW 34
 #define HIST_LINES 1000
 #define HIST_BYTES 65536
@@ -301,6 +302,58 @@ static int sh_pending;          /* the copy may differ from the window */
 static int sh_erased;           /* cells erased in this piece of output */
 static void sh_sync(void);
 
+/*
+ * SX-Linux: the steps of an animation (sl, a progress line). When the
+ * program is faster than the drawing, one piece of output holds several,
+ * and drawing only the last of them made the picture jump. So text that
+ * is about to replace other text of the same piece shows what is there
+ * first. sh_fr says in which frame a cell was written; frame numbers go
+ * from 1 to 255 and round again, 0 is long ago.
+ */
+/*
+ * One step in FRAME_MS on average is shown and the rest left out, so that
+ * a counter that runs through hundreds of numbers a second is not slowed
+ * down; but FRAME_BURST in a row may come sooner, as two steps that were
+ * waiting in the pty do.
+ */
+#define FRAME_MS    30
+#define FRAME_BURST 4
+static unsigned char sh_fr[MAXROW][MAXCOL];
+static unsigned char sh_frow[MAXROW];   /* the same for the row: any cell */
+static unsigned char sh_frame;
+static long sh_next;            /* no step is shown before this time (ms) */
+static void printn(const unsigned char *s, int n);
+static void sh_step(void);
+
+/* start a frame: nothing is written in it yet */
+static void
+sh_newframe(void)
+{
+    if (++sh_frame == 0) {
+        memset(sh_fr, 0, sizeof(sh_fr));
+        memset(sh_frow, 0, sizeof(sh_frow));
+        sh_frame = 1;
+    }
+}
+
+/* n characters s for (r, c): does other text of this frame stand there?
+ * A blank doesn't count: a program that erases first is still at it. */
+static int
+sh_replaces(int r, int c, unsigned char *s, int n)
+{
+    unsigned char *f = &sh_fr[r][c], *o = &sh_ch[r][c];
+
+    if (sh_frow[r] != sh_frame)
+        return 0;
+    while (n-- > 0) {
+        if (*f++ == sh_frame && *o != *s && *o != ' ')
+            return 1;
+        o++;
+        s++;
+    }
+    return 0;
+}
+
 /* the window now shows cells c0..c1-1 of row r as they are in the copy */
 static void
 sh_shown(int r, int c0, int c1)
@@ -380,6 +433,12 @@ sh_text(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, void *str, int n,
     }
     if (r >= 0 && r < MAXROW && c >= 0 && c < MAXCOL) {
         i = c + n > MAXCOL ? MAXCOL - c : n;
+        if (sh_defer) {
+            if (sh_replaces(r, c, s, i))
+                sh_step();
+            sh_frow[r] = sh_frame;
+            memset(&sh_fr[r][c], sh_frame, i);
+        }
         memcpy(&sh_ch[r][c], s, i);
         memset(&sh_at[r][c], sh_colour(sh_fg) | (sh_colour(sh_bg) << 4), i);
     }
@@ -722,36 +781,48 @@ sh_same(int r, int c)
 typedef unsigned int __attribute__((aligned(1), may_alias)) sh_u32;
 #define SH4(a, r, c)    (*(const sh_u32 *)&(a)[r][c])
 
+/* is a block of four cells the same in the copy and on the window? */
+#define SH4_SAME(r, c)  (SH4(sh_ch, r, c) == SH4(sh_sch, r, c) && \
+                         SH4(sh_at, r, c) == SH4(sh_sat, r, c))
+#define JOIN    16              /* cells */
+
 /*
  * Draw the cells that differ from what the window shows. Changed cells
- * close together go in one GrText (each request has its own cost), cut
- * where the colours change.
+ * up to JOIN cells apart go in one GrText: a request costs the display
+ * server and this program about as much as drawing twenty characters
+ * more. It is cut only where the colours change.
  */
 static void
 sh_sync(void)
 {
-    int     r, c, e, last, k;
+    int     r, c, e, n, k;
 
     sh_pending = 0;
     if (view)                   /* history shown: set_view(0) syncs */
         return;
     for (r = 0; r < row; r++) {
         for (c = 0; c < col;) {
-            /* four cells at a time where nothing changed (most of most
-             * rows): a compare for each cell was a fifth of the work */
-            while (c + 4 <= col && SH4(sh_ch, r, c) == SH4(sh_sch, r, c) &&
-                   SH4(sh_at, r, c) == SH4(sh_sat, r, c))
+            /* the changed piece, first in blocks of four cells (MAXCOL
+             * is a multiple of 4), then to the cell */
+            while (c < col && SH4_SAME(r, c))
                 c += 4;
             if (c >= col)
                 break;
-            if (sh_same(r, c)) {
+            for (e = n = c + 4; n < col && n < e + JOIN; n += 4)
+                if (!SH4_SAME(r, n))
+                    e = n + 4;
+            if (e > col)
+                e = col;
+            /* a blank in another text colour looks the same: noted, or
+             * every later call would stop at it again */
+            while (c < e && sh_same(r, c)) {
+                sh_sat[r][c] = sh_at[r][c];
                 c++;
-                continue;
             }
-            for (last = c, e = c + 1; e < col && e - last <= 4; e++)
-                if (!sh_same(r, e))
-                    last = e;
-            e = last + 1;
+            while (e > c && sh_same(r, e - 1)) {
+                e--;
+                sh_sat[r][e] = sh_at[r][e];
+            }
             for (; c < e; c = k) {
                 unsigned char at = sh_at[r][c];
 
@@ -763,6 +834,7 @@ sh_sync(void)
                        GR_TFTOP);
                 sh_shown(r, c, k);
             }
+            c = n;
         }
     }
     GrSetGCForeground(gc1, sh_fg);
@@ -776,6 +848,63 @@ ms_now(void)
 
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000L + t.tv_nsec / 1000000;
+}
+
+static void
+sh_shown_at(long now)
+{
+    if (sh_next < now - (FRAME_BURST - 1) * FRAME_MS)
+        sh_next = now - (FRAME_BURST - 1) * FRAME_MS;
+    sh_next += FRAME_MS;
+}
+
+/*
+ * The text so far is a whole step (see sh_replaces): on the screen with
+ * it, unless the last one is only just there, or most of the screen was
+ * erased or scrolled in this piece (then what matters is the end of it).
+ */
+static void
+sh_step(void)
+{
+    long    now;
+
+    sh_newframe();
+    if (batch_scrolls || view || sh_erased >= row * col / 4)
+        return;
+    now = ms_now();
+    if (now < sh_next)
+        return;
+    sh_shown_at(now);
+    SxFrameWait();
+    sh_sync();
+    SxFrame();
+}
+
+/*
+ * The end of a piece of output: draw what it changed. Output that scrolls
+ * is a flood: the display server decides how often that is painted.
+ *
+ * A long piece that doesn't scroll (HOLD_MIN) probably goes on: the pty
+ * holds about 4 KB, and its writer has to wait for this program to read
+ * them. Its end is then in the middle of a step, and drawing it there
+ * showed half of the next step for a moment. So it is held: if no more
+ * comes within HOLD_MS, or something else happens, sh_release() draws it.
+ */
+#define HOLD_MIN    2048
+#define HOLD_MS     10L
+static int sh_held;
+static void sb_draw(int force);
+
+static void
+sh_release(void)
+{
+    sh_held = 0;
+    SxFrameWait();
+    sh_sync();
+    sb_draw(0);
+    if (!batch_scrolls)
+        SxFrame();
+    sh_shown_at(ms_now());
 }
 
 /*
@@ -817,7 +946,7 @@ first_output(void)
 {
     struct pollfd p;
     char    b[512];
-    int     n, i;
+    int     n;
 
     p.fd = termfd;
     p.events = POLLIN;
@@ -830,8 +959,7 @@ first_output(void)
     do {
         if ((n = read(termfd, b, sizeof(b))) <= 0)
             break;
-        for (i = 0; i < n; i++)
-            printc(b[i]);
+        printn((unsigned char *)b, n);
     } while (poll(&p, 1, 20) > 0);
     sflush();
     batch_scrolls = 0;
@@ -1851,6 +1979,76 @@ printc(unsigned char c)
     }
 }
 
+#if SXLINUX
+/* ESC [ row ; column H at s: do it and return its length, or 0 if this is
+ * not one, or not all of it is there */
+static int
+cursor_to(const unsigned char *s, int n)
+{
+    int     v[2], i = 2, k;
+
+    if (n < 6 || s[1] != '[')
+        return 0;
+    for (k = 0; k < 2; k++) {
+        if (i >= n || s[i] < '0' || s[i] > '9')
+            return 0;
+        v[k] = s[i++] - '0';
+        if (i < n && s[i] >= '0' && s[i] <= '9')
+            v[k] = v[k] * 10 + s[i++] - '0';
+        if (i >= n || s[i++] != (k ? 'H' : ';'))
+            return 0;
+    }
+    sflush();
+    wrapnext = 0;
+    pos_yaxis(v[0] ? v[0] - 1 : 0);
+    pos_xaxis(v[1] ? v[1] - 1 : 0);
+    return i;
+}
+
+/*
+ * A piece of output. Runs of plain characters and cursor moves are nearly
+ * all of what a full-screen program writes, and printc() takes them a
+ * character at a time through the states of an escape sequence, which was
+ * a third of the Terminal's work. All the rest still goes there, with the
+ * character for the last column, which may wrap.
+ */
+static void
+printn(const unsigned char *s, int n)
+{
+    int     k, m;
+
+    while (n > 0) {
+        if (escstate == 0 && !wrapnext && *s >= ' ' && *s != 127) {
+            m = col - 1 - curx;
+            if (m > n)
+                m = n;
+            for (k = 0; k < m && s[k] >= ' ' && s[k] != 127; k++)
+                continue;
+            if (k > 0) {
+                if (sbufcnt + k > LINEBUF)
+                    sflush();
+                if (!sbufcnt) {
+                    sbufx = curx;
+                    sbufy = cury;
+                }
+                memcpy(sbuf + sbufcnt, s, k);
+                sbufcnt += k;
+                curx += k;
+                s += k;
+                n -= k;
+                continue;
+            }
+        } else if (escstate == 0 && *s == 27 && (k = cursor_to(s, n)) > 0) {
+            s += k;
+            n -= k;
+            continue;
+        }
+        printc(*s++);
+        n--;
+    }
+}
+#endif
+
 void
 init(void)
 {
@@ -2450,6 +2648,16 @@ term(void)
         write(termfd, "\r", 1);
     }
     while (42) {
+#if SXLINUX
+        if (sh_held) {          /* more output first, if it comes soon */
+            GrGetNextEventTimeout(&wevent, HOLD_MS);
+            if (wevent.type != GR_EVENT_TYPE_FDINPUT)
+                sh_release();
+            if (wevent.type == GR_EVENT_TYPE_TIMEOUT)
+                continue;
+            goto got_event;
+        }
+#endif
         if (havefocus && !view)
             draw_cursor();
 
@@ -2458,6 +2666,9 @@ term(void)
         else
             GrGetNextEvent(&wevent);
 
+#if SXLINUX
+got_event:
+#endif
         switch (wevent.type) {
         case GR_EVENT_TYPE_CLOSE_REQ:
             GrClose();
@@ -2593,11 +2804,12 @@ term(void)
                  */
                 sh_erased = 0;
                 sh_since = 0;
+                if (!sh_held)
+                    sh_newframe();
                 for (bufflen = 0;;) {
-                    for (l = 0; l < in; l++)
-                        printc(buf[l]);
+                    printn((unsigned char *)buf, in);
                     bufflen += in;
-                    if (bufflen >= 32768)
+                    if (bufflen >= (batch_scrolls ? 32768 : 4096))
                         break;
                     if ((in = read(termfd, buf, sizeof(buf))) <= 0 &&
                         !more_output())
@@ -2612,16 +2824,19 @@ term(void)
 #endif
                 sflush();
 #if SXLINUX
-                batch_scrolls = 0;
                 sh_defer = 0;
-                sh_sync();
+                if (bufflen >= HOLD_MIN && !batch_scrolls)
+                    sh_held = 1;
+                else
+                    sh_release();
+                batch_scrolls = 0;
 #else
                 if (sh_dirty) {         /* scrolled while covered */
                     sh_dirty = 0;
                     sh_expose(0, 0, winw, winh);
                 }
-#endif
                 sb_draw(0);
+#endif
             }
             break;
         case GR_EVENT_TYPE_TIMEOUT:
