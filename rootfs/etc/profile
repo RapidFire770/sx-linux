@@ -9,4 +9,7 @@ PS1='\u@book386:\w\$ '
 # (read, a shell built-in: a $(cat) costs a fork and an exec on the 386,
 # every time a Terminal opens)
 [ -s /etc/TZ ] && { read -r TZ < /etc/TZ; export TZ; }
+# Every interactive shell reads this file too (this one after ~/.profile):
+# BusyBox's shell doesn't look for ~/.bashrc by itself.
+export ENV=$HOME/.bashrc
 cd
