@@ -848,10 +848,12 @@ static void load_settings(void)
 
 	/* the time zone, which Settings may have changed in /bootopts */
 	{
-		static char tz[24];
-		load_tz(word, sizeof(word));
-		if (word[0]) {
-			snprintf(tz, sizeof(tz), "TZ=%s", word);
+		static char tz[TZ_SIZE + 3];
+		char zone[TZ_SIZE];
+
+		load_tz(zone, sizeof(zone));
+		if (zone[0]) {
+			snprintf(tz, sizeof(tz), "TZ=%s", zone);
 			putenv(tz);
 			tzset();
 		}

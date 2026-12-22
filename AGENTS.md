@@ -164,7 +164,10 @@ keep `/boot` there. Linux reads the whole card through `pata_legacy`.
 - The clock is UTC. `/etc/TZ` (a POSIX TZ string, read by `profile`) sets
   the local time for the shell and the desktop. Settings writes it (e.g.
   `EST5`, `EDT4` with its summer time box) and leaves UTC alone when the
-  zone changes; SX-ELKS moved UTC instead, to keep the clock face.
+  zone changes; SX-ELKS moved UTC instead, to keep the clock face. A
+  zone with rules, written by hand (`EST5EDT,M3.2.0,M11.1.0`), works
+  too: read it into `TZ_SIZE` bytes (`sxconf.h`), since one cut short
+  is still a valid zone, but an hour off for part of the year.
 - The shell is BusyBox's ash. A login shell (the Terminal, ssh, a text
   console) reads `/etc/profile`, `~/.profile` and then the file named in
   `ENV`; another interactive shell only that one. It never looks for
