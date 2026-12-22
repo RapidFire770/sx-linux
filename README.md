@@ -263,7 +263,7 @@ You can end your own programs. For the system's, an administrator types
 | Mouse | Use the touchpad, the PS/2 mouse or both (from the next restart), and whether dragging a window shows an outline or the whole window. |
 | Date & Time | The date, time and time zone, and setting the clock from the internet. |
 | Network | An address from the router (DHCP), or one you type yourself. |
-| System | Shows the version, the hardware and the free space. |
+| System | Shows the version, the hardware and the free space. For a USB stick it shows the size; System Monitor can count its free space |
 
 These settings are for everyone who uses the laptop. Your desktop icons and
 your settings in Files and the Text Editor are your own.

@@ -1628,14 +1628,12 @@ static void file_choices(void)
 
 static int open_file(const char *arg)
 {
-	struct statfs fs;
-
 	if (!realpath(arg, path) || stat(path, &fst) < 0) {
 		fprintf(stderr, "sxusers: %s: %s\n", arg, strerror(errno));
 		return -1;
 	}
 	fmode = fst.st_mode & 0777;
-	fat = statfs(path, &fs) == 0 && fs.f_type == FAT_MAGIC;
+	fat = on_fat(&fst);
 	if (fat)
 		strcpy(status, "It is on a FAT disk, which keeps no permissions.");
 	else if (!file_mine())

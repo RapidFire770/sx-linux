@@ -36,6 +36,7 @@ struct disk {
 	char path[24];
 	char type[12];
 	unsigned long total, avail;	/* in KB */
+	int uncounted;			/* avail isn't known */
 };
 
 /* the first line of a file, without its end; "" if it can't be read */
@@ -213,7 +214,29 @@ static int info_get(struct info *v, int max)
 	return n;
 }
 
-/* the file systems on the card and on sticks, from /proc/mounts */
+/* the size of a disk or a partition ("/dev/usba1") in KB, 0 if unknown */
+static unsigned long info_part_kb(const char *dev)
+{
+	FILE *f = fopen("/proc/partitions", "r");
+	char line[96], name[32];
+	unsigned long kb = 0, k;
+
+	if (!f)
+		return 0;
+	while (!kb && fgets(line, sizeof(line), f))
+		if (sscanf(line, "%*u %*u %lu %31s", &k, name) == 2 &&
+		    !strncmp(dev, "/dev/", 5) && !strcmp(dev + 5, name))
+			kb = k;
+	fclose(f);
+	return kb;
+}
+
+/*
+ * The file systems on the card and on sticks, from /proc/mounts. A FAT
+ * stick's free space isn't asked for: the kernel then reads the stick's
+ * whole FAT first, which can take a minute on this USB chip. System
+ * Monitor counts it when asked to.
+ */
 static int info_disks(struct disk *v, int max)
 {
 	FILE *f = fopen("/proc/mounts", "r");
@@ -224,14 +247,20 @@ static int info_disks(struct disk *v, int max)
 	if (!f)
 		return 0;
 	while (n < max && fgets(line, sizeof(line), f)) {
-		if (sscanf(line, "%63s %63s %15s", dev, path, type) != 3)
+		if (sscanf(line, "%63s %63s %15s", dev, path, type) != 3 || dev[0] != '/')
 			continue;
-		if (dev[0] != '/' || statvfs(path, &s) < 0 || !s.f_blocks)
+		v[n].uncounted = !strncmp(path, "/usb", 4) && !strcmp(type, "vfat");
+		if (v[n].uncounted) {
+			v[n].total = info_part_kb(dev);
+			v[n].avail = 0;
+		} else if (statvfs(path, &s) < 0 || !s.f_blocks) {
 			continue;
+		} else {
+			v[n].total = (unsigned long)((double)s.f_blocks * s.f_frsize / 1024);
+			v[n].avail = (unsigned long)((double)s.f_bavail * s.f_frsize / 1024);
+		}
 		snprintf(v[n].path, sizeof(v[n].path), "%s", path);
 		snprintf(v[n].type, sizeof(v[n].type), "%s", type);
-		v[n].total = (unsigned long)((double)s.f_blocks * s.f_frsize / 1024);
-		v[n].avail = (unsigned long)((double)s.f_bavail * s.f_frsize / 1024);
 		n++;
 	}
 	fclose(f);

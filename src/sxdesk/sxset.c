@@ -2279,6 +2279,12 @@ static void draw_system_page(void)
 	n = info_disks(d, DISK_MAX);
 	for (i = 0; i < n && y + 14 < PANEL_Y + PANEL_H; i++, y += 17) {
 		text(C_DKGRAY, 20, y, d[i].path);
+		if (d[i].uncounted) {
+			snprintf(buf, sizeof(buf), "%s. System Monitor can count its free space",
+				 info_size(d[i].total, a, sizeof(a)));
+			text(C_BLACK, SI_VX, y, buf);
+			continue;
+		}
 		/* in use, in the selection's colour, and free */
 		w = d[i].total ? (int)((double)(d[i].total - d[i].avail) *
 				       (SI_BAR_W - 2) / d[i].total + 0.5) : 0;
