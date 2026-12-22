@@ -77,6 +77,7 @@ zoom level.
     - Done 2026-12-22 (PR 53): the box follows the pointer by itself, and the picture goes there when you let go. Esc brings the box back. Drawing the picture also takes less than half the work it did, so it follows sooner, and so do zooming and scrolling in it. Checked in QEMU.
 - [x] The file manager when clicking to drag and highlight multiple files should draw the highlight box the same as highlighting icons on the desktop to keep visual consistency between how applications work.
     - Done 2026-12-22 (PR 53): the same box as on the desktop, drawn over the rows it selects. It scrolls along when you hold it above or below the list, and stays in its own half with two panes. Checked in QEMU.
+- [ ] Backups should be specific to each user of the laptop. Non admin accounts only backup their settings and home directory and admins can backup everything they can now or choose just specific parts to backup. A user should only see their backups on the server.
 
 ## New Software:
 -- Built Into the OS --
