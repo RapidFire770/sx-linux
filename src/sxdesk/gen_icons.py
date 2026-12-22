@@ -337,6 +337,31 @@ def info16():
     return i
 
 
+def users16():
+    """two people, the one behind in blue"""
+    i = Icon(16)
+    i.oval('y', 8, 1, 13, 6, outline='k')
+    i.fill('b', 7, 9, 14, 13)
+    i.box('k', 6, 8, 15, 14)
+    i.oval('y', 2, 3, 7, 8, outline='k')
+    i.fill('R', 1, 11, 8, 14)
+    i.box('k', 0, 10, 9, 15)
+    return i
+
+
+def users32():
+    i = Icon(32)
+    i.oval('y', 17, 2, 26, 12, outline='k')
+    i.fill('b', 14, 16, 29, 26)
+    i.box('k', 13, 15, 30, 27)
+    i.line('B', 14, 16, 29, 16)
+    i.oval('y', 5, 6, 14, 16, outline='k')
+    i.fill('r', 2, 20, 17, 30)
+    i.box('k', 1, 19, 18, 31)
+    i.line('R', 2, 20, 17, 20)
+    return i
+
+
 def shutdown16():
     i = monitor16('b')
     # moon
@@ -852,6 +877,7 @@ ICONS = [
     ('backup32', backup32), ('backup16', backup16),
     ('scan32', scan32), ('scan16', scan16), ('print16', print16),
     ('net16', net16), ('netoff16', netoff16), ('info16', info16),
+    ('users32', users32), ('users16', users16),
     ('usb32', usb32), ('usb16', usb16),
     ('clock32', clock32), ('world32', world32), ('tetris32', tetris32),
     ('app32', app32),

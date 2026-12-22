@@ -142,6 +142,9 @@ static const struct {
 	{ CAT_SYSTEM,      { "Terminal",     ic_terminal16, A_RUN,   0, "nxterm" } },
 	{ CAT_SYSTEM,      { "Store",        ic_store16,    A_RUN,   0, "sxstore" } },
 	{ CAT_SYSTEM,      { "Backup",       ic_backup16,   A_RUN,   0, "sxbackup" } },
+#ifdef SXLINUX
+	{ CAT_SYSTEM,      { "User Accounts", ic_users16,   A_RUN,   0, "sxusers" } },
+#endif
 };
 
 /* each opens the Settings program (sxset) at one of its pages */
@@ -247,7 +250,11 @@ static struct mitem start_menu[NCAT + NITEMS(start_tail)];
 static int nstart;
 
 /* desktop right-click > Add Icon: the programs that have no icon yet */
+#ifdef SXLINUX
+#define NKNOWN		16
+#else
 #define NKNOWN		15
+#endif
 static struct mitem add_menu[NKNOWN + MAXAPPS];
 
 static struct {
@@ -289,6 +296,9 @@ static const struct dicon known_icons[NKNOWN] = {
 	{ "Backup",       ic_backup32,   ic_backup16,   A_RUN,   "sxbackup" },
 	{ "Scan",         ic_scan32,     ic_scan16,     A_RUN,   "sxscan" },
 	{ "USB Stick",    ic_usb32,      ic_usb16,      A_USB,   NULL },
+#ifdef SXLINUX
+	{ "User Accounts", ic_users32,   ic_users16,    A_RUN,   "sxusers" },
+#endif
 };
 #define NDEFAULT	8
 #define ICONS_FILE	user_file("sxdesk.icons")	/* see sxuser.h */
@@ -1189,6 +1199,8 @@ static int net_misses;
 
 static void draw_net_icon(void)
 {
+	if (!tray_w)			/* the tray isn't laid out yet */
+		return;
 	draw_art(bar, tray_x + NET_X, METER_Y, 16, net_on ? ic_net16 : ic_netoff16);
 }
 
@@ -1281,6 +1293,10 @@ static const struct {
 	{ "Settings",    ic_settings16 },
 	{ "Format USB Stick", ic_usb16 },
 	{ "Help",        ic_help16 },
+#ifdef SXLINUX
+	{ "User Accounts", ic_users16 },
+	{ "Permissions", ic_users16 },
+#endif
 };
 
 static int is_ours(GR_WINDOW_ID w);

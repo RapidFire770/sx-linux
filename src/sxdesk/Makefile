@@ -2,10 +2,10 @@
 # its message box, sxfiles, Files, sxset, Settings, sxfract, the
 # Fractal demo of the 387, sxstore, the Store, sxbackup, Backup, and
 # sxprint, Print. They came from SX-ELKS (src/sxdesk there); sxformat,
-# Format USB Stick, sxscan, Scan, sxlogin, the sign-in window, and
-# sxmount, the USB stick for users, are new on SX-Linux. All use the
-# Nano-X style library of ../sxwin, which build.sh builds first. build.sh
-# passes CC (musl-gcc), CFLAGS and DESTDIR.
+# Format USB Stick, sxscan, Scan, sxlogin, the sign-in window, sxusers,
+# User Accounts, and sxmount, the USB stick for users, are new on
+# SX-Linux. All use the Nano-X style library of ../sxwin, which build.sh
+# builds first. build.sh passes CC (musl-gcc), CFLAGS and DESTDIR.
 # icons.h is made by gen_icons.py and the wallpapers by mkwall.py and
 # mkart.py (Pillow); all are kept in git, so the build needs no Python.
 # On a PC: make CC=gcc CFLAGS=-O2 LDSTATIC= after building ../sxwin the
@@ -24,7 +24,7 @@ LIBS = $(SXWIN)/libnano-X.a
 WALLPAPERS = earth.sxw mountains.sxw logo.sxw
 
 all: sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup sxprint sxformat sxscan \
-	sxlogin sxmount
+	sxlogin sxmount sxusers
 
 sxdesk: sxdesk.c icons.h sxconf.h sxcpu.h sxcat.h sxopl.h sxfield.h sxuser.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxdesk.c $(LIBS)
@@ -56,25 +56,30 @@ sxscan: sxscan.c sxnet.h sxpaint.h sxchoice.h $(LIBS)
 sxformat: sxformat.c sxfield.h sxpaint.h sxradio.h sxusb.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxformat.c $(LIBS)
 
-sxlogin: sxlogin.c sxfield.h $(LIBS)
+sxlogin: sxlogin.c sxacct.h sxfield.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxlogin.c $(LIBS) $(CRYPT)
+
+sxusers: sxusers.c sxacct.h sxfield.h sxpaint.h sxradio.h sxscroll.h sxchoice.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxusers.c $(LIBS) $(CRYPT)
 
 sxmount: sxmount.c sxusb.h
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxmount.c
 
 # rcS makes sxmount, sxset, sxstore, sxbackup and sxformat setuid root for
-# the group wheel (mode 4750) at every start: see AGENTS.md, User accounts.
+# the group wheel (mode 4750), and sxusers for everybody (4755), at every
+# start: see AGENTS.md, User accounts.
 install: all
 	install -d $(DESTDIR)/usr/bin $(DESTDIR)/usr/share/sxdesk
 	install -m 755 sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup sxprint sxformat sxscan \
-		sxlogin sxmount $(DESTDIR)/usr/bin/
+		sxlogin sxmount sxusers $(DESTDIR)/usr/bin/
 	strip $(DESTDIR)/usr/bin/sxdesk $(DESTDIR)/usr/bin/sxmsg \
 		$(DESTDIR)/usr/bin/sxfiles $(DESTDIR)/usr/bin/sxset $(DESTDIR)/usr/bin/sxfract \
 		$(DESTDIR)/usr/bin/sxstore $(DESTDIR)/usr/bin/sxbackup \
 		$(DESTDIR)/usr/bin/sxprint $(DESTDIR)/usr/bin/sxformat $(DESTDIR)/usr/bin/sxscan \
-		$(DESTDIR)/usr/bin/sxlogin $(DESTDIR)/usr/bin/sxmount
+		$(DESTDIR)/usr/bin/sxlogin $(DESTDIR)/usr/bin/sxmount \
+		$(DESTDIR)/usr/bin/sxusers
 	install -m 644 $(WALLPAPERS) $(DESTDIR)/usr/share/sxdesk/
 
 clean:
 	rm -f sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup sxprint sxformat sxscan \
-		sxlogin sxmount
+		sxlogin sxmount sxusers

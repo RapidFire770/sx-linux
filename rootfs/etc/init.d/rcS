@@ -43,6 +43,13 @@ chown root:0 /usr/bin/sudo && chmod 4755 /usr/bin/sudo
 for f in sxmount sxset sxstore sxpkg sxbackup sxformat; do
 	[ -f /usr/bin/$f ] && chown root:10 /usr/bin/$f && chmod 4750 /usr/bin/$f
 done
+# User Accounts: everybody, for their own password and files (it asks
+# who runs it, and works as root only for what that user may do).
+[ -f /usr/bin/sxusers ] && chown root:0 /usr/bin/sxusers && chmod 4755 /usr/bin/sxusers
+# A user can't make a link to a file that isn't theirs, or have root
+# follow theirs in /tmp.
+echo 1 > /proc/sys/fs/protected_hardlinks
+echo 1 > /proc/sys/fs/protected_symlinks
 # The FM sound chip (ALSA's AdLib driver): every user may play sounds.
 [ -c /dev/snd/hwC0D0 ] && chmod 666 /dev/snd/hwC0D0
 hostname -F /etc/hostname

@@ -1845,7 +1845,7 @@ enum {
 	C_PROPS, C_MKDIR, C_NEWFILE, C_REFRESH, C_TERM, C_COPYOTHER, C_MOVEOTHER,
 	C_NEWTAB, C_CLOSETAB, C_TWO, C_GOTO, C_INSTALL, C_CLOSE,
 	C_TRASH, C_RESTORE, C_PURGE, C_EMPTY, C_HOME, C_SETHOME, C_USB, C_EJECT,
-	C_FORMAT,
+	C_FORMAT, C_PERMS,
 	C_SELALL, C_MKTAR, C_EXTRACT, C_SEP
 };
 
@@ -2691,6 +2691,12 @@ static void command(int c)
 		status_msg[0] = '\0';
 		refresh();
 		break;
+#if SXLINUX
+	case C_PERMS:
+		if (sel_path(path) == 0)
+			run("sxusers", path);
+		break;
+#endif
 	case C_TERM: {
 		char cmd[PATHLEN + 8];
 
@@ -2886,6 +2892,9 @@ static const struct mitem file_menu[] = {
 	{ NULL,             NULL,     C_SEP },
 	{ "Rename",         "F2",     C_RENAME },
 	{ "Delete",         "Del",    C_DELETE },
+#if SXLINUX
+	{ "Permissions...", NULL,     C_PERMS },
+#endif
 	{ "Properties",     NULL,     C_PROPS },
 	{ NULL,             NULL,     C_SEP },
 	{ "Make Tar File...", NULL,   C_MKTAR },
@@ -2934,6 +2943,9 @@ static const struct mitem item_menu[] = {
 	{ "Rename",         NULL,     C_RENAME },
 	{ NULL,             NULL,     C_SEP },
 	{ "Make Tar File...", NULL,   C_MKTAR },
+#if SXLINUX
+	{ "Permissions...", NULL,     C_PERMS },
+#endif
 	{ "Properties",     NULL,     C_PROPS },
 };
 /* right-click on a .tar: a package installs, other files unpack */
@@ -2949,6 +2961,9 @@ static const struct mitem tar_menu[] = {
 	{ "Delete",         NULL,     C_DELETE },
 	{ "Rename",         NULL,     C_RENAME },
 	{ NULL,             NULL,     C_SEP },
+#if SXLINUX
+	{ "Permissions...", NULL,     C_PERMS },
+#endif
 	{ "Properties",     NULL,     C_PROPS },
 };
 static const struct mitem space_menu[] = {
@@ -2997,6 +3012,8 @@ static int item_on(const struct mitem *it)
 		return usb_present();
 	case C_FORMAT:
 		return usb_present() && have_prog("sxformat");
+	case C_PERMS:
+		return have && have_prog("sxusers");
 	case C_RENAME: case C_PROPS:
 		return have;
 #else
