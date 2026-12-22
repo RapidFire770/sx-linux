@@ -100,6 +100,7 @@ struct client {
 	int busy;		/* whole requests left over from a time slice */
 	int drew;		/* sent requests since the last paint */
 	int idle;		/* and then said it waits for events (SX_IDLE) */
+	int framed;		/* waits for SX_PAINTED (SX_FRAME) */
 	uint32_t nev;		/* events sent to it, which SX_IDLE counts too */
 	int exposing;		/* sent an exposure it has not drawn yet */
 	uint32_t expose_at;	/* nev of that exposure */
@@ -160,11 +161,11 @@ void screen_shot(const char *path);
 void scr_outline(int x, int y, int w, int h);	/* XOR, call twice */
 /* pointer shapes: the arrow, and the resize arrows over a window's edge */
 enum { PTR_ARROW, PTR_WE, PTR_NS, PTR_NWSE, PTR_NESW, PTR_COUNT };
-void screen_set_solid(int on);
+void screen_set_merge(int on);
 void screen_set_pointer(int shape);
 int move_top(struct win *t, int nx, int ny);	/* latch copy if it can */
 int scroll_ok(struct win *t, const struct rect *s, const struct rect *d);
-void scroll_copy(const struct rect *s, const struct rect *d);
+void scroll_copy(struct win *t, const struct rect *s, const struct rect *d);
 extern int ptr_x, ptr_y;
 
 /* win.c */

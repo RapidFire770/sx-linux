@@ -90,4 +90,15 @@ static inline int sx_charwidth(const struct sxfont *f, int ch)
 	return f->width ? f->width[g] : f->maxwidth;
 }
 
+static inline int sx_textwidth(const struct sxfont *f, const char *s, int n)
+{
+	int w = 0;
+
+	if (!f->width)
+		return n > 0 ? n * f->maxwidth : 0;
+	while (n-- > 0)
+		w += sx_charwidth(f, (unsigned char)*s++);
+	return w;
+}
+
 #endif

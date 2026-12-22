@@ -41,7 +41,8 @@ int pic_alloc(struct pic *p, int sx, int sy, int w, int h)
 	p->y = sy;
 	p->bpr = floor8(sx + w - 1) - p->bx + 1;
 	p->h = h;
-	n = (size_t)p->bpr * h;
+	/* the planes one after the other, each at a multiple of 4 */
+	n = ((size_t)p->bpr * h + 3) & ~(size_t)3;
 	b = calloc(4 * n + 4, 1);	/* +4: row copies may read a byte past */
 	if (!b) {
 		memset(p, 0, sizeof(*p));
@@ -131,6 +132,17 @@ static void copy_bits(u8 *dst, int db, const u8 *src, int sb, int n, u8 *tmp)
 	dst[b1] = (dst[b1] & ~rm) | (rs & rm);
 }
 
+/* the bits m of a byte column, from s XORed with x */
+static void edge_col(u8 *d, int dstep, const u8 *s, int sstep, int rows,
+	u8 m, u8 x)
+{
+	do {
+		*d ^= (*d ^ *s ^ x) & m;
+		d += dstep;
+		s += sstep;
+	} while (--rows);
+}
+
 /*
  * pic_copy's usual case, a scroll: source and destination start at the
  * same bit of a byte, so each row is its two edge bytes and a run of
@@ -143,6 +155,7 @@ static void copy_rows(struct pic *dst, int dx, int dy, const struct pic *src,
 	int b0 = dx >> 3, b1 = (dx + n - 1) >> 3, mid = b1 - b0 - 1, r, pl;
 	int so = (sx >> 3) - b0;	/* src byte = dst byte + so */
 	int same = src == dst && sy == dy;
+	int cols = src != dst || (!so && !same);	/* see below */
 	u8 lm = 0xFF >> (dx & 7), rm = (u8)(0xFF << (7 - ((dx + n - 1) & 7)));
 
 	if (b0 == b1) {
@@ -165,14 +178,25 @@ static void copy_rows(struct pic *dst, int dx, int dy, const struct pic *src,
 		const u8 *s = src->pl[pl] + (up ? sy + h - 1 : sy) * src->bpr + so;
 		int dstep = up ? -dst->bpr : dst->bpr;
 		int sstep = up ? -src->bpr : src->bpr;
+		if (cols) {
+			/* a scroll straight up or down, or out of another
+			 * picture: no byte goes to another column, so each
+			 * column of partial bytes and the run between them
+			 * can go one after the other (row by row, all three
+			 * in the loop, was 140 instructions a row) */
+			if (lm)
+				edge_col(d + b0, dstep, s + b0, sstep, h, lm, 0);
+			if (rm)
+				edge_col(d + b1, dstep, s + b1, sstep, h, rm, 0);
+			if (mid > 0)
+				copy_run(d + b0 + 1, dstep, s + b0 + 1, sstep,
+					 mid, h);
+			continue;
+		}
 		for (r = 0; r < h; r++, d += dstep, s += sstep) {
 			u8 ls = lm ? s[b0] : 0, rs = rm ? s[b1] : 0;
-			if (mid > 0) {
-				if (same)
-					memmove(d + b0 + 1, s + b0 + 1, mid);
-				else
-					copy8(d + b0 + 1, s + b0 + 1, mid);
-			}
+			if (mid > 0)
+				memmove(d + b0 + 1, s + b0 + 1, mid);
 			if (lm)
 				d[b0] = (d[b0] & ~lm) | (ls & lm);
 			if (rm)
@@ -292,6 +316,21 @@ static inline void put8fb(struct pic *p, int off, u8 mf, int fg, u8 mb,
 	}
 }
 
+/* set (on) or clear the bits m in a column of bytes */
+static void fill_edge(u8 *d, int step, u8 m, int on, int rows)
+{
+	if (on)
+		do {
+			*d |= m;
+			d += step;
+		} while (--rows);
+	else
+		do {
+			*d &= ~m;
+			d += step;
+		} while (--rows);
+}
+
 /*
  * Rows [y0,y1) of columns [x0,x1), already clipped, plane by plane: the
  * edge bytes through a mask, the bytes between them filled whole. A
@@ -326,26 +365,22 @@ static void fill_rect(struct pic *p, int x0, int y0, int x1, int y1,
 		}
 		if (!op)
 			continue;
+		if (op != 3) {
+			fill_edge(row, p->bpr, lm, op == 1, y1 - y0);
+			if (b1 > b0)
+				fill_edge(row + b1 - b0, p->bpr, rm, op == 1,
+					  y1 - y0);
+			if (n > 0)
+				fill_run(row + 1, p->bpr, op == 1 ? 0xFF : 0, n,
+					 y1 - y0);
+			continue;
+		}
 		for (r = y0; r < y1; r++, row += p->bpr) {
-			if (op == 1) {
-				row[0] |= lm;
-				if (b1 > b0) {
-					fill8(row + 1, 0xFF, n);
-					row[b1 - b0] |= rm;
-				}
-			} else if (op == 2) {
-				row[0] &= ~lm;
-				if (b1 > b0) {
-					fill8(row + 1, 0, n);
-					row[b1 - b0] &= ~rm;
-				}
-			} else {
-				row[0] ^= lm;
-				if (b1 > b0) {
-					for (i = 1; i <= n; i++)
-						row[i] ^= 0xFF;
-					row[b1 - b0] ^= rm;
-				}
+			row[0] ^= lm;
+			if (b1 > b0) {
+				for (i = 1; i <= n; i++)
+					row[i] ^= 0xFF;
+				row[b1 - b0] ^= rm;
 			}
 		}
 	}
@@ -478,17 +513,6 @@ static void put16(struct pic *p, int x, int y, unsigned bits, int valid,
 	}
 }
 
-/* the bits m of a byte column, from the text's rows XORed with x */
-static void edge_col(u8 *d, int dstep, const u8 *s, int sstep, int rows,
-	u8 m, u8 x)
-{
-	do {
-		*d ^= (*d ^ *s ^ x) & m;
-		d += dstep;
-		s += sstep;
-	} while (--rows);
-}
-
 /* set (on) or clear the text's bits, the rest of the pixels stay */
 static void ink_cols(u8 *d, int dstep, const u8 *s, int sstep, int n,
 	int rows, u8 m, int on)
@@ -531,6 +555,156 @@ static void ink_cols(u8 *d, int dstep, const u8 *s, int sstep, int n,
 }
 
 /*
+ * The Terminal's font, 6 pixels wide, goes together four characters at a
+ * time: they are 24 bits, three whole bytes, so each of the four always
+ * starts at the same bits of a 32-bit word, and a word of the row is four
+ * words from tables ORed together (about 20 instructions a character,
+ * against 150 for shifting each glyph's rows into place). A group starts
+ * at an even pixel or an odd one: tables for each, whose glyphs are made
+ * when first used, so only the pages of characters that appear are ever
+ * touched. The rows go G6_STEP bytes apart, a number the compiler knows.
+ */
+#define G6_W	6
+#define G6_H	13
+#define G6_STEP	96			/* room for 120 characters */
+
+static uint32_t g6[2][4][256][G6_H];	/* rows, as the bytes in memory */
+static const uint32_t *g6_tab[2][4][256];	/* 0: not made yet */
+static const uint32_t g6_none[G6_H];
+
+static const uint32_t *g6_make(const struct sxfont *f, int odd, int slot,
+	int ch)
+{
+	uint32_t *t = g6[odd][slot][ch];
+	const unsigned short *gb = f->bits + sx_glyph(f, ch) * G6_H;
+	int r;
+
+	for (r = 0; r < G6_H; r++) {
+		uint32_t v = (uint32_t)(gb[r] & 0xFC00) << 16 >>
+			     (odd + slot * G6_W);
+		u8 *b = (u8 *)&t[r];
+		b[0] = v >> 24;
+		b[1] = v >> 16;
+		b[2] = v >> 8;
+		b[3] = v;
+	}
+	return g6_tab[odd][slot][ch] = t;
+}
+
+/* for each row of a glyph */
+#define G6_ROWS(ROW) do { ROW(0); ROW(1); ROW(2); ROW(3); ROW(4); ROW(5); \
+		ROW(6); ROW(7); ROW(8); ROW(9); ROW(10); ROW(11); ROW(12); \
+	} while (0)
+
+/*
+ * The rows of n characters into b (what was in it doesn't matter; it has
+ * 2 bytes free before it and 4 after the text), the first at bit `bit`
+ * (0-7).
+ */
+static void g6_text(u8 *b, int bit, const char *str, int n,
+	const struct sxfont *f)
+{
+	int odd = bit & 1, slot = (8 - (bit & 6)) >> 1 & 3, i;
+	const u8 *s = (const u8 *)str;
+	const uint32_t *(*tab)[256] = g6_tab[odd];
+	const uint32_t *t[4] = { g6_none, g6_none, g6_none, g6_none };
+
+	/* the group the first character is in may start before it */
+	b += (bit - odd - slot * G6_W) >> 3;
+	if (odd)
+		for (i = 0; i < G6_H; i++)
+			b[i * G6_STEP] = 0;
+	for (; n > 0; b += 3, slot = 0) {
+		const uint32_t *t0, *t1, *t2, *t3;
+
+		if (slot || n < 4) {		/* the first and the last */
+			t[0] = t[1] = t[2] = t[3] = g6_none;
+			for (; slot < 4 && n > 0; slot++, n--, s++)
+				if (!(t[slot] = tab[slot][*s]))
+					t[slot] = g6_make(f, odd, slot, *s);
+			t0 = t[0];
+			t1 = t[1];
+			t2 = t[2];
+			t3 = t[3];
+		} else {
+			if (!(t0 = tab[0][s[0]]))
+				t0 = g6_make(f, odd, 0, s[0]);
+			if (!(t1 = tab[1][s[1]]))
+				t1 = g6_make(f, odd, 1, s[1]);
+			if (!(t2 = tab[2][s[2]]))
+				t2 = g6_make(f, odd, 2, s[2]);
+			if (!(t3 = tab[3][s[3]]))
+				t3 = g6_make(f, odd, 3, s[3]);
+			s += 4;
+			n -= 4;
+		}
+		/* 24 bits from an odd one on reach into a fourth byte, the
+		 * next group's first */
+#define EVEN(r)	*(uint32_u *)(b + (r) * G6_STEP) = \
+			t0[r] | t1[r] | t2[r] | t3[r]
+#define ODD(r)	*(uint32_u *)(b + (r) * G6_STEP) = b[(r) * G6_STEP] | \
+			t0[r] | t1[r] | t2[r] | t3[r]
+		if (odd)
+			G6_ROWS(ODD);
+		else
+			G6_ROWS(EVEN);
+#undef EVEN
+#undef ODD
+	}
+}
+
+/*
+ * copy_cols into three planes at once, `off` bytes apart: grey text on
+ * black, or black on grey, is the same in planes 0-2, and reading the rows
+ * and counting them once for all three is less than half of the work.
+ */
+static void copy_cols3(u8 *d, size_t off, int dstep, const u8 *s, int sstep,
+	int n, int rows, uint32_t x)
+{
+#define COLUMN(type) do { \
+		u8 *q = d; \
+		const u8 *p = s; \
+		int r = rows; \
+		do { \
+			type v = *(const type *)p ^ x; \
+			*(type *)q = v; \
+			*(type *)(q + off) = v; \
+			*(type *)(q + 2 * off) = v; \
+			q += dstep; \
+			p += sstep; \
+		} while (--r); \
+		d += sizeof(type); \
+		s += sizeof(type); \
+		n -= sizeof(type); \
+	} while (0)
+
+	if (n > 0 && ((uintptr_t)d & 1))
+		COLUMN(u8);
+	/* the Terminal's rows (g6_text), all of them: no counting */
+	if (sstep == G6_STEP && rows == G6_H)
+		for (; n >= 4; d += 4, s += 4, n -= 4) {
+			u8 *q = d;
+#define ROW(r)	do { \
+				uint32_t v = *(const uint32_u *) \
+					(s + (r) * G6_STEP) ^ x; \
+				*(uint32_u *)q = v; \
+				*(uint32_u *)(q + off) = v; \
+				*(uint32_u *)(q + 2 * off) = v; \
+				q += dstep; \
+			} while (0)
+			G6_ROWS(ROW);
+#undef ROW
+		}
+	while (n >= 4)
+		COLUMN(uint32_u);
+	if (n >= 2)
+		COLUMN(uint16_u);
+	if (n > 0)
+		COLUMN(u8);
+#undef COLUMN
+}
+
+/*
  * One plane of a string's rows (s) into the picture (d): byte column e0
  * through mask lm, the whole bytes [b0, b1), and column e1 through rm
  * (a mask of 0xFF: the column is one of the whole ones). The plane shows
@@ -540,8 +714,11 @@ static void ink_cols(u8 *d, int dstep, const u8 *s, int sstep, int n,
  * Column by column: most of a terminal's text is runs of a few
  * characters, and row by row with the edges in the row's loop was three
  * quarters of drawing them (callgrind with the train, 2026-12-21).
+ *
+ * three: not 0, and planes at d, d + three and d + 2 * three all show the
+ * same.
  */
-static void text_plane(u8 *d, int dstep, const u8 *s, int sstep, int rows,
+static void text_plane(u8 *d, size_t three, int dstep, const u8 *s, int sstep, int rows,
 	int e0, u8 lm, int b0, int b1, int e1, u8 rm, int on, int bon,
 	int usebg)
 {
@@ -549,6 +726,17 @@ static void text_plane(u8 *d, int dstep, const u8 *s, int sstep, int rows,
 	uint32_t x = bon ? 0xFFFFFFFFu : 0;
 	static const u8 none[4];
 
+	if (three && usebg && on != bon && b1 > b0) {
+		copy_cols3(d + b0, three, dstep, s + b0, sstep, n, rows, x);
+		b1 = b0;	/* only the edges are left */
+		n = 0;
+	}
+	if (three) {
+		for (r = 0; r < 3; r++)
+			text_plane(d + r * three, 0, dstep, s, sstep, rows, e0,
+				lm, b0, b1, e1, rm, on, bon, usebg);
+		return;
+	}
 	if (!usebg) {
 		if (lm != 0xFF)
 			ink_cols(d + e0, dstep, s + e0, sstep, 1, rows, lm, on);
@@ -563,8 +751,7 @@ static void text_plane(u8 *d, int dstep, const u8 *s, int sstep, int rows,
 		if (rm != 0xFF && e1 != e0)
 			edge_col(d + e1, dstep, none, 0, rows, rm, x);
 		if (n > 0)
-			for (r = 0; r < rows; r++)
-				fill8(d + r * dstep + b0, x, n);
+			fill_run(d + b0, dstep, x, n, rows);
 		return;
 	}
 	if (lm != 0xFF)
@@ -584,20 +771,27 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 	int x, int y, const char *s, int n, const struct sxfont *f, int fg,
 	int bg, int usebg, int mode)
 {
-	int i, k, r, w = 0, nb, pl, h = f->height;
-	u8 stackbuf[2048], *buf;
+	int i, k, r, w, nb, pl, h = f->height, three;
+	int six = !f->width && f->maxwidth == G6_W && h == G6_H;
+	u8 stackbuf[2048], *mem, *buf;
 
-	for (i = 0; i < n; i++)
-		w += sx_charwidth(f, (unsigned char)s[i]);
+	w = sx_textwidth(f, s, n);
 	if (w <= 0)
 		return 1;
-	nb = ((x & 7) + w + 7) / 8 + 3;
-	if ((size_t)nb * f->height <= sizeof(stackbuf))
-		buf = stackbuf;
-	else if (!(buf = malloc((size_t)nb * f->height)))
+	/* 4 bytes before (g6_text uses 2) and 3 or 4 after */
+	nb = (((x & 7) + w + 7) / 8 + 4 + 3) & ~3;
+	six = six && nb <= G6_STEP;
+	if (six)
+		nb = G6_STEP;
+	if ((size_t)nb * h + 4 <= sizeof(stackbuf))
+		mem = stackbuf;
+	else if (!(mem = malloc((size_t)nb * h + 4)))
 		return 0;
-	memset(buf, 0, (size_t)nb * f->height);
-	{
+	buf = mem + 4;
+	if (six) {
+		g6_text(buf, x & 7, s, n, f);
+	} else {
+		fill8(mem, 0, nb * h + 4);
 		int pos = x & 7;
 		for (i = 0; i < n; i++) {
 			int ch = (unsigned char)s[i];
@@ -659,14 +853,18 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 			if (lm != 0xFF)
 				b0++;
 		}
-		for (pl = 0; pl < 4; pl++)
-			text_plane(p->pl[pl] + y0 * p->bpr, p->bpr,
+		/* colours 0, 7, 8 and 15 are the same in planes 0-2 */
+		three = ((fg & 7) == 0 || (fg & 7) == 7) &&
+			((bg & 7) == 0 || (bg & 7) == 7);
+		for (pl = 0; pl < 4; pl += pl == 0 && three ? 3 : 1)
+			text_plane(p->pl[pl] + y0 * p->bpr,
+				pl == 0 && three ? p->pl[1] - p->pl[0] : 0, p->bpr,
 				buf + (y0 - y) * nb - (x >> 3), nb, y1 - y0,
 				x0 >> 3, lm, b0, b1, (x1 - 1) >> 3, rm,
 				(fg >> pl) & 1, (bg >> pl) & 1, usebg);
 	}
-	if (buf != stackbuf)
-		free(buf);
+	if (mem != stackbuf)
+		free(mem);
 	return 1;
 }
 
