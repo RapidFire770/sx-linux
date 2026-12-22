@@ -38,6 +38,9 @@
 #define TITLE_FILE	"/etc/sxdesk.title"	/* "large": bold title bars */
 #define NETTIME_FILE	"/etc/sxdesk.nettime"
 #define BOOTOPTS	"/bootopts"
+#define TZ_SIZE		80	/* room for a zone with its summer time rules,
+				   e.g. EST5EDT,M3.2.0,M11.1.0: cut short, it
+				   still works but is an hour off in winter */
 #ifdef SXLINUX
 #define TZ_FILE		"/etc/TZ"
 #define MOUSE_FILE	"/etc/sxdesk.mouse"
@@ -94,7 +97,7 @@ static const struct theme themes[] = {
 /* first word of a small file into buf, if there is one */
 static void load_word(const char *path, char *buf, int size)
 {
-	char tmp[16];
+	char tmp[TZ_SIZE];
 	int fd = open(path, O_RDONLY), n, i;
 
 	if (fd < 0)

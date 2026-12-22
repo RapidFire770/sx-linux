@@ -395,7 +395,7 @@ static int read_mouse(void)
 /* which zone the TZ= in /bootopts is; UTC when there is none */
 static void load_zone(void)
 {
-	char tz[24], name[8];
+	char tz[TZ_SIZE], name[8];
 	int i, n, k;
 
 	cur.zone = ZONE_UTC;
@@ -405,7 +405,7 @@ static void load_zone(void)
 		return;
 	{
 		/* show times in it, whoever started us */
-		static char env[28];
+		static char env[TZ_SIZE + 3];
 		snprintf(env, sizeof(env), "TZ=%s", tz);
 		putenv(env);
 		tzset();
@@ -585,10 +585,24 @@ static int run_wait(const char *path, const char *a1, const char *a2)
 /* set the clock to the date and time fields, in the chosen zone */
 static void set_clock(void)
 {
+#ifdef SXLINUX
+	/* the C library knows when a zone with rules has summer time */
+	struct tm tm;
+
+	memset(&tm, 0, sizeof(tm));
+	tm.tm_year = dt_year - 1900;
+	tm.tm_mon = dt_mon;
+	tm.tm_mday = dt_day;
+	tm.tm_hour = dt_hour;
+	tm.tm_min = dt_min;
+	tm.tm_isdst = -1;
+	set_system_time(mktime(&tm));
+#else
 	int east = zones[cur.zone].east + (cur.dst ? 1 : 0);
 
 	set_system_time(days_from_civil(dt_year, dt_mon + 1, dt_day) * 86400L +
 		dt_hour * 3600L + dt_min * 60L - east * 3600L);
+#endif
 }
 
 static void load(void)
