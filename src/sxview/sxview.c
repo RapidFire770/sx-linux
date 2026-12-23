@@ -40,11 +40,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <unistd.h>
-#include <dirent.h>
 #include <signal.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -73,25 +70,11 @@
 #define BASE_MAX	(3L << 20)	/* bytes for the biggest copy */
 #define RAW_MAX		(6L << 20)	/* stb_image: the whole picture */
 
-#define C_BLACK		GR_RGB(0, 0, 0)
-#define C_DKGRAY	GR_RGB(128, 128, 128)
-#define C_FACE		GR_RGB(192, 192, 192)
-#define C_WHITE		GR_RGB(255, 255, 255)
-#define BG_COLOUR	8		/* around the picture: dark grey */
-
-#define TB_H		27		/* the tool bar */
-#define BTN_Y		3
-#define BTN_H		21
-#define OV_SIZE		96		/* the overview: its longer side */
-#define OV_PAD		6		/* and the panel around it */
-#define JUMP_ROWS	32		/* a view drawn anew is shown in such bands */
-#define C_OUTLINE	GR_RGB(0, 0, 255)
-#define ROW_H		16		/* the Open list */
-#define LIST_TOP	(TB_H + 22)
+#define PICK_HINT	"Double-click a picture to open it"
+#define PICK_NONE	"No pictures or folders here."
 
 static GR_WINDOW_ID win;
 static GR_GC_ID gc;
-static int font_h = 13;
 /* a window that leaves room for others on the 640 x 480 screen */
 static int win_w = 480, win_h = 340;
 
@@ -127,68 +110,11 @@ static char msg[96];		/* what the tool bar says */
 
 static double zoom = 1;		/* screen pixels per picture pixel */
 static int fit = 1;		/* follow the window's size */
-static long px, py;		/* the view's corner in the zoomed picture */
-static int vw, vh;		/* the view: under the tool bar */
-static unsigned char *fb;	/* vw x vh colour numbers */
 static int *colx;		/* per view column: x in the level, or -1 */
 
-/* the overview, in the view's bottom right corner */
-static int ov_on;		/* the picture doesn't fit the view */
-static int ov_x, ov_y;		/* the panel's corner in the view */
-static int ov_w, ov_h;		/* the white picture's size in it */
-static int ov_rx, ov_ry, ov_rw, ov_rh;	/* the outline as last drawn */
-static int ov_drag;		/* the outline is dragged; the view waits */
-static long ov_px, ov_py;	/* where it would take the view's corner */
-
-/* ---------- the Open list ---------- */
-
-struct ent {
-	char name[256];
-	int dir;
-};
-static int listing;		/* the Open list is showing */
-static char ldir[512];
-static struct ent *ents;
-static int nents, lsel, ltop;
-
 static void draw_all(void);
+static void draw_toolbar(void);
 static void render_all(void);
-
-/* ---------- small drawing helpers ---------- */
-
-static void fill(GR_COLOR col, int x, int y, int wd, int ht)
-{
-	GrSetGCForeground(gc, col);
-	GrFillRect(win, gc, x, y, wd, ht);
-}
-
-static void line(GR_COLOR col, int x0, int y0, int x1, int y1)
-{
-	GrSetGCForeground(gc, col);
-	GrLine(win, gc, x0, y0, x1, y1);
-}
-
-static void box3d(int x, int y, int wd, int ht, GR_COLOR tl, GR_COLOR br)
-{
-	line(tl, x, y, x + wd - 1, y);
-	line(tl, x, y, x, y + ht - 1);
-	line(br, x, y + ht - 1, x + wd - 1, y + ht - 1);
-	line(br, x + wd - 1, y, x + wd - 1, y + ht - 1);
-}
-
-static int text_width(const char *s)
-{
-	GR_SIZE w, h, b;
-
-	GrGetGCTextSize(gc, (void *)s, strlen(s), GR_TFASCII, &w, &h, &b);
-	return w;
-}
-
-static void text(GR_COLOR col, int x, int y, const char *s)
-{
-	GrSetGCForeground(gc, col);
-	GrText(win, gc, x, y, (void *)s, strlen(s), GR_TFASCII | GR_TFTOP);
-}
 
 /* ---------- the tool bar ---------- */
 
@@ -196,16 +122,11 @@ enum { B_OPEN, B_PRINT, B_IN, B_OUT, B_FIT, B_100, NBTN };
 static const char *const btn_label[NBTN] = {
 	"Open", "Print", "Zoom in", "Zoom out", "Fit", "100%"
 };
-static int btn_w[NBTN];		/* each label's width plus a margin */
+#define BAR_WIDE(i)	((i) == B_PRINT)
+#include "../sxdesk/sxbar.h"
 
-static int btn_x(int i)
-{
-	int x = 4, k;
-
-	for (k = 0; k < i; k++)
-		x += btn_w[k] + (k == B_PRINT ? 12 : 4);
-	return x;
-}
+#include "../sxdesk/sxpan.h"
+#include "../sxdesk/sxpick.h"
 
 static int btn_on(int i)
 {
@@ -214,32 +135,11 @@ static int btn_on(int i)
 	return nlv > 0 && !listing;
 }
 
-static void draw_button(int i)
-{
-	int x = btn_x(i), wd = btn_w[i], on = btn_on(i);
-	const char *l = btn_label[i];
-
-	fill(C_FACE, x, BTN_Y, wd, BTN_H);
-	box3d(x, BTN_Y, wd, BTN_H, C_WHITE, C_BLACK);
-	box3d(x + 1, BTN_Y + 1, wd - 2, BTN_H - 2, C_FACE, C_DKGRAY);
-	if (!on)
-		text(C_WHITE, x + (wd - text_width(l)) / 2 + 1,
-		     BTN_Y + (BTN_H - font_h) / 2 + 1, l);
-	text(on ? C_BLACK : C_DKGRAY, x + (wd - text_width(l)) / 2,
-	     BTN_Y + (BTN_H - font_h) / 2, l);
-}
-
 static void draw_toolbar(void)
 {
 	char buf[128];
-	int i, x = btn_x(NBTN - 1) + btn_w[NBTN - 1] + 10;
 
-	fill(C_FACE, 0, 0, win_w, TB_H);
-	line(C_WHITE, 0, 0, win_w - 1, 0);
-	line(C_DKGRAY, 0, TB_H - 2, win_w - 1, TB_H - 2);
-	line(C_BLACK, 0, TB_H - 1, win_w - 1, TB_H - 1);
-	for (i = 0; i < NBTN; i++)
-		draw_button(i);
+	bar_draw();
 	if (msg[0])
 		snprintf(buf, sizeof(buf), "%s", msg);
 	else if (nlv && !listing)
@@ -247,10 +147,7 @@ static void draw_toolbar(void)
 			 (int)((zpend ? zpend_z : zoom) * 100 + 0.5), img_w, img_h);
 	else
 		buf[0] = 0;
-	/* cut to what fits */
-	while (buf[0] && x + text_width(buf) > win_w - 4)
-		buf[strlen(buf) - 1] = 0;
-	text(C_BLACK, x, (TB_H - font_h) / 2, buf);
+	bar_text(buf);
 }
 
 static void say(const char *s)
@@ -367,9 +264,8 @@ static size_t jpg_in(JDEC *jd, uint8_t *buf, size_t n)
 static int jpg;			/* the picture is a JPEG read by TJpgDec */
 static int jpg_sc;		/* lv[0] is 1/(1 << jpg_sc) of it */
 static int jpg_minsc;		/* the most detail that fits BASE_MAX */
-static struct level *jdst;	/* where the read goes */
 static const char *jlabel;	/* tool bar text while reading, or NULL */
-static int jlast_top, jstop;
+static int jstop;
 static double jlast_t;
 static GR_EVENT pending_size;	/* a resize that came during a read */
 static int have_pending_size;
@@ -407,48 +303,23 @@ static void read_events(void)
 	}
 }
 
-/* TJpgDec's output: a block of RGB pixels into jdst */
-static int jpg_out(JDEC *jd, void *bitmap, JRECT *r)
+/* a row of blocks is done: half a second since the last look? */
+static int jpg_rows(JDEC *jd, unsigned y0, unsigned y1)
 {
-	const unsigned char *s = bitmap;
-	struct level *L = jdst;
-	int x, y, w = r->right - r->left + 1;
+	double t;
+	char b[96];
 
-	(void)jd;
-	/* once a row of blocks: half a second since the last look? */
-	if (jlabel && r->top != jlast_top) {
-		double t;
-		jlast_top = r->top;
-		t = now_s();
-		if (t - jlast_t >= 0.5) {
-			char b[96];
-			jlast_t = t;
-			snprintf(b, sizeof(b), "%s %d%%   Esc stops", jlabel,
-				 (int)((long)r->top * 100 / L->h));
-			say(b);
-			read_events();
-			if (jstop)
-				return 0;
-		}
-	}
-	for (y = r->top; y <= r->bottom; y++) {
-		if (y >= L->h) {
-			s += w * 3;
-			continue;
-		}
-		for (x = r->left; x <= r->right; x++, s += 3) {
-			unsigned char *o;
-			if (x >= L->w)
-				continue;
-			o = L->px + ((size_t)y * L->w + x) * bpp;
-			o[0] = s[0];
-			if (bpp == 3) {
-				o[1] = s[1];
-				o[2] = s[2];
-			}
-		}
-	}
-	return 1;
+	(void)y0;
+	if (!jlabel)
+		return 1;
+	t = now_s();
+	if (t - jlast_t < 0.5)
+		return 1;
+	jlast_t = t;
+	snprintf(b, sizeof(b), "%s %d%%   Esc stops", jlabel, (int)((long)y1 * 100 / jd->ph));
+	say(b);
+	read_events();
+	return !jstop;
 }
 
 /* the reduction for a zoom: the smallest with at least 1/1.25 of a
@@ -493,12 +364,14 @@ static int jpeg_read(const char *file, int sc, struct level *out,
 		snprintf(err, errlen, "Not enough memory");
 		return 0;
 	}
-	jdst = out;
+	jd.px = out->px;
+	jd.pw = out->w;
+	jd.ph = out->h;
+	jd.bpp = bpp;
 	jlabel = win ? label : NULL;
 	jstop = 0;
-	jlast_top = -1;
 	jlast_t = now_s();
-	rc = jd_decomp(&jd, jpg_out, sc);
+	rc = jd_decomp(&jd, jpg_rows, sc);
 	jlabel = NULL;
 	fclose(f);
 	if (rc == JDR_INTR && jstop) {
@@ -633,7 +506,7 @@ static int is_jpeg(const char *file)
 	return m[0] == 0xFF && m[1] == 0xD8 && m[2] == 0xFF;
 }
 
-static void open_picture(const char *file)
+static void pick_open(const char *file)
 {
 	char err[96], note[120];
 	const char *b = strrchr(file, '/');
@@ -678,30 +551,12 @@ static double fit_zoom(void)
 
 static long disp_w(void) { return (long)(img_w * zoom + 0.5); }
 static long disp_h(void) { return (long)(img_h * zoom + 0.5); }
+static int pan_ready(void) { return nlv && !listing; }
 
-/* keep a corner in bounds; a picture smaller than the view sits in its
- * middle */
-static void clamp_corner(long *x, long *y)
+static void pan_shape(int *w, int *h)
 {
-	long dw = disp_w(), dh = disp_h();
-
-	if (dw <= vw)
-		*x = -(vw - dw) / 2;
-	else if (*x < 0)
-		*x = 0;
-	else if (*x > dw - vw)
-		*x = dw - vw;
-	if (dh <= vh)
-		*y = -(vh - dh) / 2;
-	else if (*y < 0)
-		*y = 0;
-	else if (*y > dh - vh)
-		*y = dh - vh;
-}
-
-static void clamp_pan(void)
-{
-	clamp_corner(&px, &py);
+	*w = img_w;
+	*h = img_h;
 }
 
 /* the copy to sample: the smallest that still has a pixel per screen pixel */
@@ -767,168 +622,19 @@ static void render(int x0, int y0, int x1, int y1)
 		const unsigned char *row;
 		int ly, i;
 		if (Y < 0 || Y >= dh) {
-			memset(o + x0, BG_COLOUR, x1 - x0);
+			memset(o + x0, PAN_BG, x1 - x0);
 			continue;
 		}
 		ly = (int)((Y + 0.5) * s);
 		if (ly >= L->h)
 			ly = L->h - 1;
 		row = L->px + (size_t)ly * L->w * bpp;
-		memset(o + x0, BG_COLOUR, xa - x0);
-		memset(o + xb, BG_COLOUR, x1 - xb);
+		memset(o + x0, PAN_BG, xa - x0);
+		memset(o + xb, PAN_BG, x1 - xb);
 		for (i = xa; i < xa + 4; i++)
 			(bpp == 1 ? render_grey : render_colour)(o + i,
 				colx + i, colx + xb, row, bt[(px + i) & 3]);
 	}
-}
-
-/* ---------- the overview ---------- */
-
-/* does the picture need one, and how big: after a new zoom, view size or
- * picture. A view with little room keeps all of it for the picture. */
-static void ov_layout(void)
-{
-	long dw = disp_w(), dh = disp_h();
-
-	ov_on = 0;
-	if (dw <= vw && dh <= vh)
-		return;
-	if (img_w >= img_h) {
-		ov_w = OV_SIZE;
-		ov_h = (int)((double)OV_SIZE * img_h / img_w + 0.5);
-	} else {
-		ov_h = OV_SIZE;
-		ov_w = (int)((double)OV_SIZE * img_w / img_h + 0.5);
-	}
-	if (ov_w < 8) ov_w = 8;
-	if (ov_h < 8) ov_h = 8;
-	ov_x = vw - ov_w - 2 * OV_PAD;
-	ov_y = vh - ov_h - 2 * OV_PAD;
-	ov_on = ov_x >= vw / 2 && ov_y >= vh / 4;
-}
-
-/* one side of the outline: where a view of v pixels at p of d is on a
- * white side of o pixels */
-static void ov_side(long p, int v, long d, int o, int *at, int *len)
-{
-	if (p < 0)
-		p = 0;
-	if (v > d)
-		v = d;
-	*len = (int)((double)v * o / d + 0.5);
-	if (*len < 4)
-		*len = 4;
-	*at = (int)((double)p * o / d + 0.5);
-	if (*at > o - *len)
-		*at = o - *len;
-}
-
-/* the outline in colour col where it was last drawn */
-static void ov_outline(GR_COLOR col)
-{
-	int x = ov_x + OV_PAD + ov_rx, y = TB_H + ov_y + OV_PAD + ov_ry;
-
-	fill(col, x, y, ov_rw, 1);
-	fill(col, x, y + ov_rh - 1, ov_rw, 1);
-	fill(col, x, y + 1, 1, ov_rh - 2);
-	fill(col, x + ov_rw - 1, y + 1, 1, ov_rh - 2);
-}
-
-/* the outline to where the view is now, or where a drag would take it */
-static void ov_place(void)
-{
-	ov_side(ov_drag ? ov_px : px, vw, disp_w(), ov_w, &ov_rx, &ov_rw);
-	ov_side(ov_drag ? ov_py : py, vh, disp_h(), ov_h, &ov_ry, &ov_rh);
-}
-
-static void ov_draw(void)
-{
-	int x = ov_x, y = TB_H + ov_y, w = ov_w + 2 * OV_PAD, h = ov_h + 2 * OV_PAD;
-
-	box3d(x, y, w, h, C_WHITE, C_BLACK);
-	fill(C_FACE, x + 1, y + 1, w - 2, OV_PAD - 2);
-	fill(C_FACE, x + 1, y + h - OV_PAD + 1, w - 2, OV_PAD - 2);
-	fill(C_FACE, x + 1, y + OV_PAD - 1, OV_PAD - 2, ov_h + 2);
-	fill(C_FACE, x + w - OV_PAD + 1, y + OV_PAD - 1, OV_PAD - 2, ov_h + 2);
-	box3d(x + OV_PAD - 1, y + OV_PAD - 1, ov_w + 2, ov_h + 2, C_DKGRAY, C_WHITE);
-	fill(C_WHITE, x + OV_PAD, y + OV_PAD, ov_w, ov_h);
-	ov_place();
-	ov_outline(C_OUTLINE);
-}
-
-/* the view or the drag moved: only the outline changes */
-static void ov_move(void)
-{
-	int x = ov_rx, y = ov_ry;
-
-	if (!ov_on)
-		return;
-	ov_place();
-	if (x == ov_rx && y == ov_ry)
-		return;
-	{
-		int nx = ov_rx, ny = ov_ry;
-		ov_rx = x;
-		ov_ry = y;
-		ov_outline(C_WHITE);
-		ov_rx = nx;
-		ov_ry = ny;
-	}
-	ov_outline(C_OUTLINE);
-}
-
-/* is this view point on the overview? */
-static int ov_hit(int x, int y)
-{
-	return ov_on && !listing && nlv && x >= ov_x && y >= ov_y;
-}
-
-/* view rectangle x0..x1, y0..y1 from fb to the window, whatever is there */
-static void show_part(int x0, int y0, int x1, int y1)
-{
-	if (x0 >= x1 || y0 >= y1)
-		return;
-	if (x0 == 0 && x1 == vw) {
-		GrArea(win, gc, 0, TB_H + y0, vw, y1 - y0, fb + (size_t)y0 * vw,
-		       MWPF_PALETTE);
-	} else {
-		int w = x1 - x0, y;
-		unsigned char *t = malloc((size_t)w * (y1 - y0));
-		if (!t)
-			return;
-		for (y = y0; y < y1; y++)
-			memcpy(t + (size_t)(y - y0) * w, fb + (size_t)y * vw + x0, w);
-		GrArea(win, gc, x0, TB_H + y0, w, y1 - y0, t, MWPF_PALETTE);
-		free(t);
-	}
-}
-
-/* the same, but not over the overview */
-static void show_pic(int x0, int y0, int x1, int y1)
-{
-	if (x0 < 0) x0 = 0;
-	if (y0 < 0) y0 = 0;
-	if (x1 > vw) x1 = vw;
-	if (y1 > vh) y1 = vh;
-	if (x0 >= x1 || y0 >= y1 || !fb)
-		return;
-	if (!ov_on || x1 <= ov_x || y1 <= ov_y) {
-		show_part(x0, y0, x1, y1);
-		return;
-	}
-	if (y0 < ov_y) {
-		show_part(x0, y0, x1, ov_y);
-		y0 = ov_y;
-	}
-	show_part(x0, y0, ov_x, y1);
-}
-
-/* a part of the view, the overview too if it is in it */
-static void show(int x0, int y0, int x1, int y1)
-{
-	show_pic(x0, y0, x1, y1);
-	if (ov_on && fb && nlv && x1 > ov_x && y1 > ov_y)
-		ov_draw();
 }
 
 static void render_all(void)
@@ -937,7 +643,7 @@ static void render_all(void)
 		return;
 	if (!nlv) {
 		ov_on = 0;
-		memset(fb, BG_COLOUR, (size_t)vw * vh);
+		memset(fb, PAN_BG, (size_t)vw * vh);
 		return;
 	}
 	if (fit)
@@ -950,13 +656,8 @@ static void render_all(void)
 /* the view's size follows the window */
 static void layout(void)
 {
-	vw = win_w;
-	vh = win_h - TB_H;
-	if (vh < 1)
-		vh = 1;
-	free(fb);
 	free(colx);
-	fb = malloc((size_t)vw * vh);
+	pan_size(win_w, win_h - TB_H);
 	colx = malloc(sizeof(int) * vw);
 	if (!fb || !colx) {
 		free(fb);
@@ -964,131 +665,6 @@ static void layout(void)
 		fb = NULL;
 		colx = NULL;
 	}
-}
-
-/* copy a part of the view on the screen: w x h pixels to (x, y) from
- * (x + dx, y + dy) */
-static void copy_part(int x, int y, int w, int h, int dx, int dy)
-{
-	if (w > 0 && h > 0)
-		GrCopyArea(win, gc, x, TB_H + y, w, h, win, x + dx,
-			   TB_H + y + dy, MWROP_COPY);
-}
-
-/*
- * The view moved by (dx, dy): copy what stays on the screen. The overview
- * stays where it is, so the copy is done in two parts, the rows above it
- * and the columns left of it, in the order that doesn't overwrite what
- * the second still has to read; what was hidden under it comes from fb.
- */
-static void copy_view(int dx, int dy)
-{
-	int x = dx < 0 ? -dx : 0, y = dy < 0 ? -dy : 0;
-	int w = vw - abs(dx), h = vh - abs(dy), right = dx > 0 ? dx : 0, cut;
-
-	if (!ov_on) {
-		copy_part(x, y, w, h, dx, dy);
-		return;
-	}
-	cut = dy > 0 ? ov_y - dy : ov_y;	/* first row of the lower part */
-	if (cut < y)
-		cut = y;
-	if (dy < 0) {
-		copy_part(x, cut, ov_x - right - x, y + h - cut, dx, dy);
-		copy_part(x, y, w, cut - y, dx, dy);
-	} else {
-		copy_part(x, y, w, cut - y, dx, dy);
-		copy_part(x, cut, ov_x - right - x, y + h - cut, dx, dy);
-	}
-	show_pic(ov_x - right > x ? ov_x - right : x, cut, x + w, y + h);
-}
-
-/* move the view to corner (nx, ny): copy what stays on the screen, draw
- * only the new edges */
-static void pan_to(long nx, long ny)
-{
-	long ox = px, oy = py;
-	int dx, dy, y;
-
-	px = nx;
-	py = ny;
-	clamp_pan();
-	dx = px - ox;
-	dy = py - oy;
-	if (!dx && !dy)
-		return;
-	if (dx >= vw || -dx >= vw || dy >= vh || -dy >= vh) {
-		/* all new, about a second's work: show it as it comes */
-		ov_move();
-		for (y = 0; y < vh; y += JUMP_ROWS) {
-			int y1 = y + JUMP_ROWS < vh ? y + JUMP_ROWS : vh;
-			render(0, y, vw, y1);
-			show_pic(0, y, vw, y1);
-			GrFlush();
-		}
-		return;
-	}
-	/* fb and the window: the part that is still in view */
-	if (dy > 0)
-		memmove(fb, fb + (size_t)dy * vw, (size_t)(vh - dy) * vw);
-	else if (dy < 0)
-		memmove(fb + (size_t)-dy * vw, fb, (size_t)(vh + dy) * vw);
-	if (dx)
-		for (y = 0; y < vh; y++) {
-			unsigned char *r = fb + (size_t)y * vw;
-			if (dx > 0)
-				memmove(r, r + dx, vw - dx);
-			else
-				memmove(r - dx, r, vw + dx);
-		}
-	copy_view(dx, dy);
-	/* the new rows, then the new columns */
-	if (dy > 0) {
-		render(0, vh - dy, vw, vh);
-		show_pic(0, vh - dy, vw, vh);
-	} else if (dy < 0) {
-		render(0, 0, vw, -dy);
-		show_pic(0, 0, vw, -dy);
-	}
-	{
-		int r0 = dy > 0 ? 0 : -dy, r1 = dy > 0 ? vh - dy : vh;
-		if (dx > 0) {
-			render(vw - dx, r0, vw, r1);
-			show_pic(vw - dx, r0, vw, r1);
-		} else if (dx < 0) {
-			render(0, r0, -dx, r1);
-			show_pic(0, r0, -dx, r1);
-		}
-	}
-	ov_move();
-}
-
-/*
- * A press or drag in the overview, at view point (x, y): the outline's
- * middle goes there at once. The picture follows only when the button comes
- * up (ov_drop): drawing it takes the laptop a second or so, and doing that
- * at every step of the drag left the outline behind the pointer.
- */
-static void ov_aim(int x, int y)
-{
-	x -= ov_x + OV_PAD;
-	y -= ov_y + OV_PAD;
-	ov_px = (long)((double)x * disp_w() / ov_w) - vw / 2;
-	ov_py = (long)((double)y * disp_h() / ov_h) - vh / 2;
-	clamp_corner(&ov_px, &ov_py);
-	ov_drag = 1;
-	ov_move();
-}
-
-/* the drag ends: the picture goes there, or the outline comes back */
-static void ov_drop(int go)
-{
-	if (!ov_drag)
-		return;
-	ov_drag = 0;
-	if (go)
-		pan_to(ov_px, ov_py);
-	ov_move();
 }
 
 /* a JPEG read smaller than the zoom wants: read it again with more
@@ -1209,18 +785,15 @@ static int is_zoom_event(const GR_EVENT *ev)
 	case GR_EVENT_TYPE_BUTTON_DOWN:
 		if (b->changebuttons & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN))
 			return 1;
-		for (i = B_IN; i <= B_OUT; i++)
-			if (b->y >= BTN_Y && b->y < BTN_Y + BTN_H &&
-			    b->x >= btn_x(i) && b->x < btn_x(i) + btn_w[i])
-				return 1;
-		return 0;
+		i = btn_at(b->x, b->y);
+		return i == B_IN || i == B_OUT;
 	}
 	return 0;
 }
 
 /* ---------- the Open list ---------- */
 
-static int is_picture_name(const char *n)
+static int pick_wanted(const char *n)
 {
 	static const char *const ext[] = {
 		".jpg", ".jpeg", ".jpe", ".png", ".bmp", ".gif", ".pgm", ".ppm",
@@ -1235,229 +808,6 @@ static int is_picture_name(const char *n)
 		if (!strcasecmp(dot, ext[i]))
 			return 1;
 	return 0;
-}
-
-static int ent_cmp(const void *a, const void *b)
-{
-	const struct ent *x = a, *y = b;
-
-	if (x->dir != y->dir)
-		return y->dir - x->dir;
-	if (!strcmp(x->name, ".."))
-		return -1;
-	if (!strcmp(y->name, ".."))
-		return 1;
-	return strcasecmp(x->name, y->name);
-}
-
-static void read_dir(void)
-{
-	DIR *d = opendir(ldir);
-	struct dirent *de;
-	int cap = 0;
-
-	free(ents);
-	ents = NULL;
-	nents = lsel = ltop = 0;
-	if (!d)
-		return;
-	while ((de = readdir(d))) {
-		char full[800];
-		struct stat st;
-		int dir;
-		if (!strcmp(de->d_name, ".") || (!strcmp(de->d_name, "..") && !strcmp(ldir, "/")))
-			continue;
-		if (de->d_name[0] == '.' && strcmp(de->d_name, ".."))
-			continue;
-		snprintf(full, sizeof(full), "%s/%s", strcmp(ldir, "/") ? ldir : "", de->d_name);
-		if (stat(full, &st) < 0)
-			continue;
-		dir = S_ISDIR(st.st_mode);
-		if (!dir && !is_picture_name(de->d_name))
-			continue;
-		if (nents == cap) {
-			struct ent *n = realloc(ents, sizeof(*ents) * (cap = cap ? cap * 2 : 64));
-			if (!n)
-				break;
-			ents = n;
-		}
-		snprintf(ents[nents].name, sizeof(ents[nents].name), "%s", de->d_name);
-		ents[nents].dir = dir;
-		nents++;
-	}
-	closedir(d);
-	qsort(ents, nents, sizeof(*ents), ent_cmp);
-	/* start on the first picture */
-	while (lsel < nents - 1 && ents[lsel].dir)
-		lsel++;
-	if (lsel < nents && ents[lsel].dir)
-		lsel = 0;
-}
-
-static int list_rows(void)
-{
-	int n = (win_h - LIST_TOP - 4) / ROW_H;
-
-	return n < 1 ? 1 : n;
-}
-
-static void draw_list(void)
-{
-	int i, rows = list_rows();
-	char buf[600];
-
-	fill(C_FACE, 0, TB_H, win_w, win_h - TB_H);
-	snprintf(buf, sizeof(buf), "Look in: %s", ldir);
-	text(C_BLACK, 6, TB_H + 4, buf);
-	fill(C_WHITE, 4, LIST_TOP, win_w - 8, win_h - LIST_TOP - 4);
-	box3d(3, LIST_TOP - 1, win_w - 6, win_h - LIST_TOP - 2, C_DKGRAY, C_WHITE);
-	if (!nents) {
-		text(C_DKGRAY, 10, LIST_TOP + 4, "No pictures or folders here.");
-		return;
-	}
-	for (i = 0; i < rows && ltop + i < nents; i++) {
-		const struct ent *e = &ents[ltop + i];
-		int y = LIST_TOP + 2 + i * ROW_H, sel = ltop + i == lsel;
-		if (sel)
-			fill(C_SEL, 6, y, win_w - 12, ROW_H);
-		if (!strcmp(e->name, ".."))
-			snprintf(buf, sizeof(buf), "[Up one folder]");
-		else
-			snprintf(buf, sizeof(buf), e->dir ? "[%s]" : "%s", e->name);
-		text(sel ? C_SELTEXT : C_BLACK, 10, y + (ROW_H - font_h) / 2, buf);
-	}
-}
-
-static void list_show_sel(void)
-{
-	int rows = list_rows();
-
-	if (lsel < 0)
-		lsel = 0;
-	if (lsel >= nents)
-		lsel = nents - 1;
-	if (lsel < 0)
-		lsel = 0;
-	if (lsel < ltop)
-		ltop = lsel;
-	if (lsel >= ltop + rows)
-		ltop = lsel - rows + 1;
-	if (ltop < 0)
-		ltop = 0;
-}
-
-static void open_list(void)
-{
-	struct stat st;
-
-	if (path[0]) {
-		char *s;
-		snprintf(ldir, sizeof(ldir), "%s", path);
-		s = strrchr(ldir, '/');
-		if (s && s != ldir)
-			*s = 0;
-		else
-			strcpy(ldir, "/");
-	} else if (!ldir[0]) {
-		static char hs[200], hh[200];
-		const char *start[] = { "/data/scans", "/data", hs, hh };
-		const char *h = getenv("HOME");	/* whoever signed in */
-		unsigned i;
-		struct stat root;
-		if (!h || h[0] != '/')
-			h = "/root";
-		snprintf(hs, sizeof(hs), "%s/scans", h);
-		snprintf(hh, sizeof(hh), "%s", h);
-		stat("/", &root);
-		snprintf(ldir, sizeof(ldir), "%s", h);
-		for (i = 0; i < sizeof(start) / sizeof(start[0]); i++)
-			if (stat(start[i], &st) == 0 && S_ISDIR(st.st_mode) &&
-			    (strncmp(start[i], "/data", 5) || st.st_dev != root.st_dev)) {
-				strcpy(ldir, start[i]);
-				break;
-			}
-	}
-	listing = 1;
-	msg[0] = 0;
-	snprintf(msg, sizeof(msg), "Double-click a picture to open it");
-	read_dir();
-	draw_toolbar();
-	draw_list();
-}
-
-static void close_list(void)
-{
-	if (!listing)
-		return;
-	listing = 0;
-	msg[0] = 0;
-	draw_all();
-}
-
-/* Enter or a double-click on entry i */
-static void list_open(int i)
-{
-	char full[800];
-	const struct ent *e;
-
-	if (i < 0 || i >= nents)
-		return;
-	e = &ents[i];
-	if (!strcmp(e->name, "..")) {
-		char *s = strrchr(ldir, '/'), from[256];
-		snprintf(from, sizeof(from), "%s", s ? s + 1 : "");
-		if (s && s != ldir)
-			*s = 0;
-		else
-			strcpy(ldir, "/");
-		read_dir();
-		/* on the folder we came out of */
-		for (i = 0; i < nents; i++)
-			if (ents[i].dir && !strcmp(ents[i].name, from))
-				lsel = i;
-		list_show_sel();
-		draw_list();
-		return;
-	} else {
-		snprintf(full, sizeof(full), "%s/%s", strcmp(ldir, "/") ? ldir : "", e->name);
-		if (!e->dir) {
-			open_picture(full);
-			return;
-		}
-		snprintf(ldir, sizeof(ldir), "%s", full);
-	}
-	read_dir();
-	draw_list();
-}
-
-static void list_key(GR_KEY k)
-{
-	int rows = list_rows();
-
-	switch (k) {
-	case MWKEY_UP:		lsel--; break;
-	case MWKEY_DOWN:	lsel++; break;
-	case MWKEY_PAGEUP:	lsel -= rows; break;
-	case MWKEY_PAGEDOWN:	lsel += rows; break;
-	case MWKEY_HOME:	lsel = 0; break;
-	case MWKEY_END:		lsel = nents - 1; break;
-	case MWKEY_ENTER:
-	case '\n':
-		list_open(lsel);
-		return;
-	case '\b':
-		if (nents && !strcmp(ents[0].name, ".."))
-			list_open(0);
-		return;
-	case MWKEY_ESCAPE:
-		if (nlv)
-			close_list();
-		return;
-	default:
-		return;
-	}
-	list_show_sel();
-	draw_list();
 }
 
 /* ---------- printing ---------- */
@@ -1489,7 +839,7 @@ static void draw_all(void)
 		return;
 	}
 	if (fb && !nlv) {
-		memset(fb, BG_COLOUR, (size_t)vw * vh);
+		memset(fb, PAN_BG, (size_t)vw * vh);
 		show(0, 0, vw, vh);
 		text(C_WHITE, 12, TB_H + 12, "Open a picture with the Open button (or O).");
 		return;
@@ -1509,7 +859,7 @@ static void expose(GR_EVENT_EXPOSURE *e)
 	else if (nlv)
 		show(e->x, e->y - TB_H, e->x + e->width, e->y + e->height - TB_H);
 	else if (e->y + e->height > TB_H && fb) {
-		memset(fb, BG_COLOUR, (size_t)vw * vh);
+		memset(fb, PAN_BG, (size_t)vw * vh);
 		show(0, 0, vw, vh);
 	}
 }
@@ -1649,21 +999,8 @@ int main(int argc, char **argv)
 	theme_load();
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
-	{
-		GR_SIZE w, h, b;
-		GrGetGCTextSize(gc, "Ay", 2, GR_TFASCII, &w, &h, &b);
-		font_h = h;
-	}
 	make_luts();
-	{
-		int i;
-
-		for (i = 0; i < NBTN; i++) {
-			btn_w[i] = text_width(btn_label[i]) + 14;
-			if (btn_w[i] < 32)
-				btn_w[i] = 32;
-		}
-	}
+	bar_init(32);
 	win = GrNewWindowEx(GR_WM_PROPS_APPWINDOW, "Image Viewer", GR_ROOT_WINDOW_ID,
 			    -1, -1, win_w, win_h, C_FACE);
 	GrSelectEvents(win, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
@@ -1674,7 +1011,7 @@ int main(int argc, char **argv)
 	GrMapWindow(win);
 	GrSetFocus(win);
 	if (argc > 1)
-		open_picture(argv[1]);
+		pick_open(argv[1]);
 	else
 		open_list();
 
@@ -1709,12 +1046,7 @@ int main(int argc, char **argv)
 				ov_drop(0);
 				int up = (b->changebuttons & GR_BUTTON_SCROLLUP) != 0;
 				if (listing) {
-					ltop += up ? -3 : 3;
-					if (ltop > nents - list_rows())
-						ltop = nents - list_rows();
-					if (ltop < 0)
-						ltop = 0;
-					draw_list();
+					list_wheel(up);
 				} else if (ov_hit(b->x, b->y - TB_H)) {
 					zoom_step(up, vw / 2, vh / 2);
 				} else if (b->y >= TB_H) {
@@ -1723,10 +1055,9 @@ int main(int argc, char **argv)
 				break;
 			}
 			if (b->y < TB_H) {
-				for (i = 0; i < NBTN; i++)
-					if (b->x >= btn_x(i) && b->x < btn_x(i) + btn_w[i] &&
-					    b->y >= BTN_Y && b->y < BTN_Y + BTN_H)
-						press(i);
+				i = btn_at(b->x, b->y);
+				if (i >= 0)
+					press(i);
 				break;
 			}
 			dbl = b->time - last_time < 500 && abs(b->x - last_x) < 5 &&
@@ -1735,15 +1066,8 @@ int main(int argc, char **argv)
 			last_x = b->x;
 			last_y = b->y;
 			if (listing) {
-				int r = (b->y - LIST_TOP - 2) / ROW_H;
-				if (b->y < LIST_TOP || r >= list_rows() || ltop + r >= nents)
-					break;
-				lsel = ltop + r;
-				draw_list();
-				if (dbl && (b->changebuttons & GR_BUTTON_L)) {
+				if (list_click(b->y, dbl && (b->changebuttons & GR_BUTTON_L)))
 					last_time = 0;
-					list_open(lsel);
-				}
 				break;
 			}
 			if (!nlv)
