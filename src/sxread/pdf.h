@@ -172,7 +172,7 @@ struct paint {
 void ra_init(void);
 int near16(int r, int g, int b);
 int grey_of(int r, int g, int b);
-extern const uchar pal[16][3];
+#include "../sxdesk/sxmix.h"		/* pal[], mix() */
 const uchar (*ink_mix(int ink))[16];	/* [coverage 0..7][paper] */
 extern uchar dith_grey[16][256];	/* for pictures: nearly white is white */
 int dith_rgb(int k, int r, int g, int b);	/* k: place in the 4 x 4 dither */

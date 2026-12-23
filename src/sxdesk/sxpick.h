@@ -12,7 +12,8 @@
  *   path[]                the file that is open now, or empty
  *
  * and before including this: PICK_HINT (for the tool bar) and PICK_NONE
- * (when a folder has nothing for it).
+ * (when a folder has nothing for it). PICK_ABOVE, if it is defined, is
+ * room the program keeps for itself above the list, in pixels.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -26,7 +27,10 @@
 #include <unistd.h>
 
 #define ROW_H		16
-#define LIST_TOP	(TB_H + 22)
+#ifndef PICK_ABOVE
+#define PICK_ABOVE	0
+#endif
+#define LIST_TOP	(TB_H + PICK_ABOVE + 22)
 
 static int pick_wanted(const char *name);
 static void pick_open(const char *file);
@@ -109,9 +113,9 @@ static void draw_list(void)
 	int i, rows = list_rows();
 	char buf[600];
 
-	fill(C_FACE, 0, TB_H, win_w, win_h - TB_H);
+	fill(C_FACE, 0, TB_H + PICK_ABOVE, win_w, win_h - TB_H - PICK_ABOVE);
 	snprintf(buf, sizeof(buf), "Look in: %s", ldir);
-	text(C_BLACK, 6, TB_H + 4, buf);
+	text(C_BLACK, 6, TB_H + PICK_ABOVE + 4, buf);
 	fill(C_WHITE, 4, LIST_TOP, win_w - 8, win_h - LIST_TOP - 4);
 	box3d(3, LIST_TOP - 1, win_w - 6, win_h - LIST_TOP - 2, C_DKGRAY, C_WHITE);
 	if (!nents) {

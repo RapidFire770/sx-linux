@@ -11,7 +11,7 @@ What you get:
 
 - **A real desktop**: icons, a taskbar, a Start menu, and windows you can
   drag, resize and snap to half of the screen.
-- **Everyday programs**: Files, Terminal, Text Editor, Image Viewer,
+- **Everyday programs**: Files, Terminal, Text Editor, Image Viewer, Paint,
   PDF Reader, System Monitor, Calculator, Settings, Minesweeper, Tetris,
   and a Music Player for the laptop's FM sound chip.
 - **Your network**: ssh, telnet and FTP into the laptop, and printing,
@@ -149,7 +149,7 @@ you out. When the screen says "System halted", switch the laptop off.
   onto a folder or into the other pane. Files asks whether to move or copy.
 - **Trash**: deleted files go there, and you can restore them.
 - **Right-click** a file for Print, Rename, Permissions, Properties, and to
-  make or extract tar files.
+  make or extract tar files. A picture also has Edit in Paint.
 
 **USB sticks.** View > USB Stick opens the stick. Use View > Eject USB Stick
 before you pull it out. FAT, FAT32, ext2, ext3 and ext4 sticks work. An ext4
@@ -208,6 +208,33 @@ A large photo takes a while on a 386: about 20 to 30 seconds for 12
 megapixels, and 35 to 45 seconds more when you zoom in and it reads the finer
 detail. Very large pictures can't be shown in full detail, because they don't
 fit in memory. JPEGs saved as "progressive" work up to about 1400 x 1400.
+
+### Paint
+
+*Start > Graphics > Paint, or right-click a picture in Files > Edit in Paint*
+
+Draws pictures, and changes photos and scans. It opens and saves PNG, JPEG and
+BMP, and opens GIF and PGM/PPM too. Save drawings as PNG and photos as JPEG.
+
+Pick a tool on the left and a colour below. The left button draws in the first
+colour, the right button in the second.
+
+| To do this | Use |
+| --- | --- |
+| Draw | Pencil, brush, spray can, eraser, line, curve, box, polygon, ellipse. Shift keeps lines straight, boxes square and ellipses round |
+| Fill an area | The paint can. "Near" also fills colours that are close, which is best for photos and scans |
+| Write | The text tool: click, then type. Pick the font and size below. Drag the text to move it, and click beside it when it is done |
+| Move or copy a part | Select it and drag it. Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste, also into another Paint window |
+| Take a colour from the picture | The dropper |
+| Make another colour | Double-click one of the colours |
+| Turn, flip, resize, crop, brighten, or make it grey | The Image menu |
+| Zoom | The mouse wheel, or + and -. F shows the whole picture, 1 its full size |
+| Move around | Drag the blue box in the small overview in the corner, or hold the middle button or the wheel and drag |
+| Take something back | Ctrl+Z, and Ctrl+Y to do it again |
+
+Big photos take time on a 386: about half a minute to open or save one. A
+photo that doesn't fit in memory opens smaller, or in grey with more detail if
+you choose that. Its file stays as it is, and Save makes a new one.
 
 ### PDF Reader
 

@@ -141,6 +141,9 @@ static const struct {
 	{ CAT_GAMES,       { "Tetris",       ic_tetris16,   A_RUN,   0, "nxtetris" } },
 	{ CAT_GRAPHICS,    { "Fractal",      ic_fract16,    A_RUN,   0, "sxfract" } },
 	{ CAT_GRAPHICS,    { "Image Viewer", ic_image16,    A_IMAGE, 0, NULL } },
+#ifdef SXLINUX
+	{ CAT_GRAPHICS,    { "Paint",        ic_paint16,    A_RUN,   0, "sxpaint" } },
+#endif
 	{ CAT_SYSTEM,      { "Files",        ic_files16,    A_RUN,   0, "sxfiles" } },
 	{ CAT_SYSTEM,      { "Terminal",     ic_terminal16, A_RUN,   0, "nxterm" } },
 	{ CAT_SYSTEM,      { "Store",        ic_store16,    A_RUN,   0, "sxstore" } },
@@ -255,7 +258,7 @@ static int nstart;
 
 /* desktop right-click > Add Icon: the programs that have no icon yet */
 #ifdef SXLINUX
-#define NKNOWN		18
+#define NKNOWN		19
 #else
 #define NKNOWN		15
 #endif
@@ -301,6 +304,7 @@ static const struct dicon known_icons[] = {
 	{ "Scan",         ic_scan32,     ic_scan16,     A_RUN,   "sxscan" },
 	{ "USB Stick",    ic_usb32,      ic_usb16,      A_USB,   NULL },
 #ifdef SXLINUX
+	{ "Paint",        ic_paint32,    ic_paint16,    A_RUN,   "sxpaint" },
 	{ "PDF Reader",   ic_read32,     ic_read16,     A_RUN,   "sxread" },
 	{ "System Monitor", ic_monit32,  ic_monit16,    A_RUN,   "sxmon" },
 	{ "User Accounts", ic_users32,   ic_users16,    A_RUN,   "sxusers" },
@@ -1316,6 +1320,7 @@ static const struct {
 	{ "Format USB Stick", ic_usb16 },
 	{ "Help",        ic_help16 },
 #ifdef SXLINUX
+	{ "Paint",       ic_paint16 },
 	{ "PDF Reader",  ic_read16 },
 	{ "System Monitor", ic_monit16 },
 	{ "User Accounts", ic_users16 },
@@ -1533,11 +1538,14 @@ static void update_tasks(int force)
 	int changed = scan_tasks();
 	int i;
 
-	/* the window in front may have changed its title (Files does) */
+	/* the window in front may have changed its title (Files does), and
+	 * so may the one that was, just before another came to the front
+	 * (Paint: Save and Print) */
 	for (i = 0; i < ntasks; i++) {
 		GR_WM_PROPERTIES props;
 
-		if (tasks[i].client != f && tasks[i].cont != f)
+		if (tasks[i].client != f && tasks[i].cont != f &&
+		    tasks[i].client != focus_win && tasks[i].cont != focus_win)
 			continue;
 		GrGetWMProperties(tasks[i].client, &props);
 		if (props.title) {
@@ -1548,7 +1556,6 @@ static void update_tasks(int force)
 			}
 			free(props.title);
 		}
-		break;
 	}
 
 	if (changed || f != focus_win || force) {
