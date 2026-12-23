@@ -393,9 +393,9 @@ and tray. Those extra choices need a Linux or Mac PC.
 *Start > Accessories > Scan*
 
 Scans from the glass or the document feeder, in grey or colour, to PDF or
-JPEG. Pages from the feeder go into one PDF. Scans are saved in
-`/data/scans`, or in `scans` in your home folder on a card without `/data`.
-The PC keeps a copy. Open shows what you scanned.
+JPEG. Pages from the feeder go into one PDF. Scans are saved in the `scans`
+folder in your home folder. Change... picks another folder, or makes a new
+one, and Scan remembers it. The PC keeps a copy. Open shows what you scanned.
 
 It works with network scanners that speak eSCL, also called AirScan, as most
 printers with a scanner do. If yours isn't found, start the server with its
@@ -460,7 +460,7 @@ In the Terminal:
 | `sxpdf letter.txt` | Makes `letter.pdf` from a text file or a picture. |
 | `sxread letter.pdf 3` | Opens a PDF at page 3. |
 | `sxprint -l` | Lists the printers. `sxprint -t FILE` prints without the window. |
-| `sxscan -l` | Lists the scanners. `sxscan -t` scans without the window. |
+| `sxscan -l` | Lists the scanners. `sxscan -t` scans without the window; `-d FOLDER` saves somewhere else once. |
 | `sxmusic -t FILE.mid` | Plays a song without the window. |
 | `sudo reboot`, `sudo poweroff` | Restarts the laptop, or stops it so you can switch it off. |
 

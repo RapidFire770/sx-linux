@@ -51,7 +51,7 @@ sxbackup: sxbackup.c sxnet.h sxradio.h sxusb.h $(LIBS)
 sxprint: sxprint.c sxnet.h sxpaint.h sxfield.h sxchoice.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxprint.c $(LIBS)
 
-sxscan: sxscan.c sxnet.h sxpaint.h sxchoice.h $(LIBS)
+sxscan: sxscan.c sxnet.h sxpaint.h sxchoice.h sxdraw.h sxfield.h sxpick.h sxuser.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxscan.c $(LIBS)
 
 sxformat: sxformat.c sxfield.h sxpaint.h sxradio.h sxusb.h $(LIBS)

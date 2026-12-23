@@ -3401,7 +3401,7 @@ static void list_start(int c)
 	list_for = c;
 	saving = c == C_SAVEAS || c == C_COPYTO;
 	if (saving) {
-		const char *b = strrchr(path, '/'), *h = getenv("HOME");
+		const char *b = strrchr(path, '/');
 		int t = type_of(path);
 		if (c == C_COPYTO || !path[0]) {
 			strcpy(sv_name, c == C_COPYTO ? "part" : "picture");
@@ -3422,8 +3422,6 @@ static void list_start(int c)
 		}
 		sv_ending();
 		sv_f.sel = 1;
-		if (!path[0] && !ldir[0] && h && h[0] == '/')
-			snprintf(ldir, sizeof(ldir), "%s", h);
 	}
 	open_list();
 	sv_folder = 0;

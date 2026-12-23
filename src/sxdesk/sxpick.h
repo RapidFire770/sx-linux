@@ -1,10 +1,13 @@
 /*
  * sxpick.h - the Open list: the files of a folder that the program can
- * open, and the folders, in the program's own window. The Image Viewer and
- * the PDF Reader share it.
+ * open, and the folders, in the program's own window. The Image Viewer,
+ * the PDF Reader and Paint share it, and Scan picks a folder with it. It
+ * starts in the folder of the file that is open, or else in the home
+ * folder of whoever signed in.
  *
- * The program has sxbar.h, draw_toolbar() and msg[] (what the tool bar
- * says), and gives these:
+ * The program has sxbar.h (or its own TB_H, win_w and win_h, and
+ * sxdraw.h), draw_toolbar() and msg[] (what the tool bar says), and gives
+ * these:
  *
  *   pick_wanted(name)     is it a kind of file the program opens?
  *   pick_open(file)       open this one
@@ -165,24 +168,12 @@ static void open_list(void)
 			*s = 0;
 		else if (s || !getcwd(ldir, sizeof(ldir)))
 			strcpy(ldir, "/");
-	} else if (!ldir[0]) {
-		static char hs[200], hh[200];
-		const char *start[] = { "/data/scans", "/data", hs, hh };
-		const char *h = getenv("HOME");	/* whoever signed in */
-		unsigned i;
-		struct stat root;
-		if (!h || h[0] != '/')
-			h = "/root";
-		snprintf(hs, sizeof(hs), "%s/scans", h);
-		snprintf(hh, sizeof(hh), "%s", h);
-		stat("/", &root);
+	} else if (!ldir[0]) {		/* the home folder of whoever signed in */
+		const char *h = getenv("HOME");
+
+		if (!h || h[0] != '/' || stat(h, &st) < 0 || !S_ISDIR(st.st_mode))
+			h = "/";
 		snprintf(ldir, sizeof(ldir), "%s", h);
-		for (i = 0; i < sizeof(start) / sizeof(start[0]); i++)
-			if (stat(start[i], &st) == 0 && S_ISDIR(st.st_mode) &&
-			    (strncmp(start[i], "/data", 5) || st.st_dev != root.st_dev)) {
-				strcpy(ldir, start[i]);
-				break;
-			}
 	}
 	listing = 1;
 	msg[0] = 0;
