@@ -35,13 +35,15 @@ if [ -b /dev/sda3 ]; then
 		if ! [ -O /data ] || ! [ -O /data/bin ] || ! [ -O /data/home ] ||
 		   ! [ -k /data/trash ]; then
 			cd /data
-			mkdir -p bin lib apps home music scans trash
+			mkdir -p bin lib apps home music trash
 			chown -R root:0 bin lib apps
 			chown root:0 home
 			chown root:100 .
 			chmod 1775 .
 			chmod 755 home
-			chmod 1777 music scans trash
+			chmod 1777 music trash
+			# every user's scans, before they went to the home folders
+			[ ! -d scans ] || chmod 1777 scans
 			cd /
 		fi
 		# A home still on the small root partition (from a FAT32 card,
