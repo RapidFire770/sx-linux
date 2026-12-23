@@ -19,7 +19,7 @@ LIBS = $(SXWIN)/libnano-X.a
 
 all: nxedit
 
-nxedit: nxedit.c ../sxdesk/sxfield.h mdview.c $(LIBS)
+nxedit: nxedit.c ../sxdesk/sxfield.h mdview.c undo.c $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ nxedit.c $(LIBS)
 
 install: all

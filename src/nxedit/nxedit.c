@@ -50,6 +50,7 @@
  *   Ctrl-X/C/V      cut, copy, paste (SX-ELKS; drag the mouse to select,
  *                   right-click for a menu; the clipboard is /tmp/clipboard,
  *                   on SX-Linux the one of all programs)
+ *   Ctrl-Z, Ctrl-Y  undo, redo (SX-Linux; undo.c)
  *   Escape          quit
  *
  * SX-ELKS: lines longer than the window scroll sideways. The view follows
@@ -161,6 +162,8 @@
 #define K_COPY      19
 #define K_PASTE     20
 #define K_SELALL    21
+#define K_UNDO      22
+#define K_REDO      23
 
 /* ---------- repaint actions ---------- */
 
@@ -219,6 +222,11 @@ static int WIN_W, WIN_H;
 static int CHAR_WIDTH, LINE_HEIGHT;
 #if SXLINUX
 static int text_ascent;         /* pixels above a row's baseline */
+/* the top of the row with its baseline at y; LINE_HEIGHT from there is
+ * the whole row, with the tails of g, j and y, and nothing of the next */
+#define ROW_TOP(y)  ((y) - text_ascent)
+#else
+#define ROW_TOP(y)  ((y) - LINE_HEIGHT + 1)
 #endif
 
 static LineRef line_table[MAX_LINES];
@@ -248,6 +256,17 @@ static int long_len = 0;
 
 static int swap_fd = -1;
 static char swap_path[32];
+#if SXLINUX
+/*
+ * SX-Linux: /tmp is memory, 2 MB for all programs together, and Undo
+ * needs the old text of the lines too. So /tmp gets the first SWAP_TMP
+ * bytes, and what comes after that goes to a file on the card (or all of
+ * it, while /tmp is full). ON_CARD in a line's place says which file.
+ */
+#define SWAP_TMP    (512L * 1024)
+#define ON_CARD     0x80000000UL
+static int card_fd = -1;
+#endif
 
 static GR_WINDOW_ID win;
 static GR_GC_ID gc;
@@ -284,9 +303,12 @@ static unsigned char doc_dirty;
  * stop on those lines back into tabs (Makefiles and fstab keep theirs).
  * Tab typed in a file that has tabs marks its line too. A file whose
  * lines end in CR LF is saved that way. A line longer than MAX_LINE_LEN
- * is cut when it opens, so Save then refuses to write over the file.
+ * is cut when it opens, and so is a file of more than MAX_LINES, so Save
+ * then refuses to write over the file.
  */
 static unsigned char doc_tabs, doc_crlf, doc_cut;
+#define CUT_LINE    1
+#define CUT_END     2
 /* Edit > Markdown Preview (mdview.c) */
 static int md_on, md_first;
 static void md_draw(void);
@@ -373,6 +395,65 @@ static void swap_close_file(void)
     }
 }
 
+#if SXLINUX
+/* the file on the card; it has no name, so nothing is left of it even
+ * after a power cut */
+static int card_open(void)
+{
+    char name[] = "/var/tmp/NXXXXXXX";
+
+    if (card_fd < 0 && (card_fd = mkstemp(name)) >= 0) {
+        unlink(name);
+        fcntl(card_fd, F_SETFD, FD_CLOEXEC);
+    }
+    return card_fd;
+}
+
+static int swap_append_line(const char *buf, unsigned short len,
+                            unsigned short gen, disk_off_t *out_off)
+{
+    static char block[sizeof(BlockHeader) + MAX_LINE_LEN];
+    BlockHeader h;
+    long pos;
+    int n, card;
+
+    if (len > MAX_LINE_LEN) {
+        len = MAX_LINE_LEN;
+    }
+    h.magic = BLOCK_MAGIC;
+    h.len = len;
+    h.flags = BLOCK_VALID;
+    h.gen = gen;
+    memcpy(block, &h, sizeof(h));
+    memcpy(block + sizeof(h), buf, len);
+    n = sizeof(h) + len;
+
+    for (card = 0; card < 2; card++) {
+        int fd = card ? card_open() : swap_fd;
+
+        pos = fd < 0 ? -1 : lseek(fd, 0L, SEEK_END);
+        if (pos < 0 || (!card && pos + n > SWAP_TMP)) {
+            continue;
+        }
+        if (write(fd, block, n) == n) {
+            *out_off = (disk_off_t)pos | (card ? ON_CARD : 0);
+            return 0;
+        }
+        ftruncate(fd, pos);     /* full: not half a line */
+    }
+    return -1;
+}
+
+/* another document: nothing needs the old text any more */
+static void swap_empty(void)
+{
+    ftruncate(swap_fd, 0);
+    if (card_fd >= 0) {
+        close(card_fd);
+        card_fd = -1;
+    }
+}
+#else
 static int swap_append_line(const char *buf, unsigned short len,
                             unsigned short gen, disk_off_t *out_off)
 {
@@ -413,22 +494,29 @@ static int swap_append_line(const char *buf, unsigned short len,
     *out_off = (disk_off_t)pos;
     return 0;
 }
+#endif
 
 static int swap_read_line(disk_off_t off, char *buf, unsigned short maxlen)
 {
     BlockHeader h;
     unsigned short n;
-    int rd;
+    int rd, fd = swap_fd;
 
-    if (swap_fd < 0 || maxlen == 0) {
+#if SXLINUX
+    if (off & ON_CARD) {
+        fd = card_fd;
+        off &= ~ON_CARD;
+    }
+#endif
+    if (fd < 0 || maxlen == 0) {
         return -1;
     }
 
-    if (lseek(swap_fd, (long)off, SEEK_SET) < 0L) {
+    if (lseek(fd, (long)off, SEEK_SET) < 0L) {
         return -1;
     }
 
-    rd = read(swap_fd, (char *)&h, sizeof(h));
+    rd = read(fd, (char *)&h, sizeof(h));
     if (rd != (int)sizeof(h)) {
         return -1;
     }
@@ -443,7 +531,7 @@ static int swap_read_line(disk_off_t off, char *buf, unsigned short maxlen)
     }
 
     if (n != 0) {
-        rd = read(swap_fd, buf, n);
+        rd = read(fd, buf, n);
         if (rd != (int)n) {
             return -1;
         }
@@ -579,10 +667,19 @@ static char *cache_get_line(unsigned short n)
     return cache[slot].text;
 }
 
+#if SXLINUX
+#include "undo.c"
+#endif
+
 /* ---------- document loading/saving ---------- */
 
 static void doc_new_empty(void)
 {
+#if SXLINUX
+    undo_clear(0);
+    swap_empty();
+    doc_tabs = doc_crlf = doc_cut = 0;
+#endif
     sel_on = 0;
     line_count = 1;
     line_set_empty(0);
@@ -626,6 +723,8 @@ static void load_file(const char *name)
 
     line_count = 0;
 #if SXLINUX
+    undo_clear(0);
+    swap_empty();
     doc_tabs = doc_crlf = doc_cut = 0;
 #endif
 
@@ -656,12 +755,12 @@ static void load_file(const char *name)
         if (*p == '\r') {
             doc_crlf = 1;
         } else if (*p != '\n' && *p != '\0') {
-            doc_cut = 1;        /* too long: */
+            doc_cut |= CUT_LINE;        /* too long: */
         }
         if (!strchr(p, '\n') && !feof(f)) {
             int ch;             /* skip the rest of it, it isn't a new line */
 
-            doc_cut = 1;
+            doc_cut |= CUT_LINE;
             while ((ch = fgetc(f)) != EOF && ch != '\n')
                 ;
         }
@@ -669,7 +768,14 @@ static void load_file(const char *name)
 
         scratch[len] = '\0';
         line_set_empty(line_count);
+#if SXLINUX
+        if (line_write_new(line_count, scratch, len) < 0) {
+            doc_cut |= CUT_END;         /* no room for the rest */
+            break;
+        }
+#else
         line_write_new(line_count, scratch, len);
+#endif
 #if SXLINUX
         line_table[line_count].tabs = had_tab;
         doc_tabs |= had_tab;
@@ -677,6 +783,11 @@ static void load_file(const char *name)
         line_count++;
     }
 
+#if SXLINUX
+    if (line_count == MAX_LINES && fgetc(f) != EOF) {
+        doc_cut |= CUT_END;
+    }
+#endif
     fclose(f);
 
     if (line_count == 0) {
@@ -777,6 +888,9 @@ static int save_file(void)
 #else
     fclose(f);
 #endif
+#if SXLINUX
+    undo_mark_saved();
+#endif
     return 0;
 }
 
@@ -787,6 +901,12 @@ static int save_rc;
 static void save_failed(void)
 {
 #if SXLINUX
+    if (save_rc == -2 && (doc_cut & CUT_END)) {
+        message_box("The file is too long: only the start of it\n"
+                    "is open here, so it isn't saved over.\n"
+                    "Use Save As to save it under another name.");
+        return;
+    }
     if (save_rc == -2) {
         message_box("Lines over 1000 characters were cut when\n"
                     "this file opened, so it isn't saved over.\n"
@@ -1314,7 +1434,7 @@ static void clear_rect(int x, int y, int w, int h)
 static void clear_text_row_y(int y)
 {
     /* Stay inside one text row. Using LINE_HEIGHT + 3 can touch the next row. */
-    clear_rect(0, y - LINE_HEIGHT + 1, WIN_W, LINE_HEIGHT);
+    clear_rect(0, ROW_TOP(y), WIN_W, LINE_HEIGHT);
 }
 
 /* the selection, start to end (end not included); 0 if there is none */
@@ -1367,7 +1487,7 @@ static void draw_seg(unsigned short line_no, const char *s, unsigned short len,
         return;
     }
     set_fg(C_SEL);
-    GrFillRect(win, gc, COL_X(a - base), y - LINE_HEIGHT + 1,
+    GrFillRect(win, gc, COL_X(a - base), ROW_TOP(y),
                (int)(b - a) * CHAR_WIDTH, LINE_HEIGHT);
     if (b > end) {
         b = end;
@@ -1426,7 +1546,7 @@ static void clear_line_rows(unsigned short line_no)
     if (r + n > rows) {
         n = rows - r;
     }
-    clear_rect(0, TOP_MARGIN + r * LINE_HEIGHT - LINE_HEIGHT + 1, WIN_W,
+    clear_rect(0, ROW_TOP(TOP_MARGIN + r * LINE_HEIGHT), WIN_W,
                n * LINE_HEIGHT);
 }
 
@@ -1458,7 +1578,7 @@ static void draw_line_tail(unsigned short line_no, unsigned short col)
     x = COL_X(col);
     y = line_baseline_y(line_no);
 
-    clear_rect(x, y - LINE_HEIGHT + 1, WIN_W - x, LINE_HEIGHT);
+    clear_rect(x, ROW_TOP(y), WIN_W - x, LINE_HEIGHT);
     draw_text_from(line_no, col, y);
 }
 
@@ -1483,7 +1603,7 @@ static void draw_from_line(unsigned short start_line)
         if (r >= visible_rows) {
             return;
         }
-        clear_rect(0, TOP_MARGIN + r * LINE_HEIGHT - LINE_HEIGHT + 1, WIN_W,
+        clear_rect(0, ROW_TOP(TOP_MARGIN + r * LINE_HEIGHT), WIN_W,
                    (visible_rows - r) * LINE_HEIGHT);
         for (i = (int)start_line; i < (int)line_count && r < visible_rows; i++) {
             draw_text_from((unsigned short)i, 0, TOP_MARGIN + r * LINE_HEIGHT);
@@ -1660,14 +1780,9 @@ static void redraw(void)
 static int scroll_copy(int old_first)
 {
     int first = first_visible_line(), rows = visible_rows_count();
-    /* a row's text, descenders included: from its baseline less the
-     * ascent, LINE_HEIGHT high (clear_text_row_y's band is a pixel
-     * higher and leaves the descenders out) */
-    int d = 0, l, r, n, a, b, y0 = TOP_MARGIN - text_ascent;
-    unsigned short l1, c1, l2, c2;
+    int d = 0, l, r, n, a, b, y0 = ROW_TOP(TOP_MARGIN);
 
-    /* a selection's blue reaches a pixel into the row above: draw all */
-    if (scroll_x != drawn_x || sel_range(&l1, &c1, &l2, &c2)) {
+    if (scroll_x != drawn_x) {
         return 0;
     }
     /* how many rows the text moved up (down if < 0) */
@@ -1908,6 +2023,16 @@ static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
         k.code = K_SELALL;
         return k;
     }
+#if SXLINUX
+    if (ch == 26) {             /* Ctrl+Z; with Shift too it is Redo */
+        k.code = k.shift ? K_REDO : K_UNDO;
+        return k;
+    }
+    if (ch == 25) {
+        k.code = K_REDO;
+        return k;
+    }
+#endif
 
     /*
      * Special key names vary slightly between Nano-X versions. These #ifdefs
@@ -1959,7 +2084,8 @@ static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
 static void file_command(int cmd);
 enum { M_NEW, M_OPEN, M_SAVE, M_SAVEAS, M_SEP, M_PRINT, M_SEP2, M_EXIT, M_COUNT };
 #if SXLINUX
-enum { E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_SEP2, E_WRAP, E_PREVIEW, E_COUNT };
+enum { E_UNDO, E_REDO, E_SEP0, E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_SEP2,
+       E_WRAP, E_PREVIEW, E_COUNT };
 #else
 enum { E_CUT, E_COPY, E_PASTE, E_SEP, E_SELALL, E_SEP2, E_WRAP, E_COUNT };
 #endif
@@ -2288,10 +2414,22 @@ static void edit_command(int cmd)
     md_on = 0;
 #endif
     switch (cmd) {
+#if SXLINUX
+    case E_UNDO:
+    case E_REDO:
+        undo_step(cmd == E_REDO);
+        break;
+#endif
     case E_CUT:
         if (have && copy_selection() == 0) {
+#if SXLINUX
+            undo_begin(U_ONE, 0);
+#endif
             delete_selection();
             doc_dirty = 1;
+#if SXLINUX
+            undo_end();
+#endif
         }
         break;
     case E_COPY:
@@ -2302,11 +2440,15 @@ static void edit_command(int cmd)
     case E_PASTE:
 #if SXLINUX
         if (SxClipHas(SX_CLIP_TEXT)) {
+            undo_begin(U_ONE, 0);
 #else
         if (access(CLIP_FILE, R_OK) == 0) {
 #endif
             paste_clipboard();
             doc_dirty = 1;
+#if SXLINUX
+            undo_end();
+#endif
         }
         break;
     case E_SELALL:
@@ -2343,6 +2485,12 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
      * was to where it goes, as with a mouse drag. The selection keeps its
      * start while Shift is held; a cursor key without Shift drops it.
      */
+#if SXLINUX
+    if (k.code == K_UNDO || k.code == K_REDO) {
+        undo_key(k.code == K_REDO);
+        return 0;
+    }
+#endif
     if (k.shift && (k.code == K_LEFT || k.code == K_RIGHT || k.code == K_UP ||
                     k.code == K_DOWN || k.code == K_HOME || k.code == K_END)) {
         if (!sel_on) {
@@ -2392,6 +2540,15 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
         return 0;
     }
     full = 0;
+#if SXLINUX
+    if (k.code == K_TEXT || k.code == K_ENTER || k.code == K_TAB ||
+        k.code == K_BS || k.code == K_DEL) {
+        undo_begin(k.code == K_TEXT ? U_TYPE : k.code == K_BS ? U_BACK :
+                   k.code == K_DEL ? U_DEL : U_ONE, k.ch);
+    } else {
+        undo_close();
+    }
+#endif
     if (sel_on && k.code != K_NONE && k.code != K_SAVE && k.code != K_NEW &&
         k.code != K_OPEN) {
         unsigned short l1, c1, l2, c2;
@@ -2405,6 +2562,9 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
             full = 1;
             if (k.code == K_BS || k.code == K_DEL) {
                 paint_set(PAINT_FULL, cy, cx);
+#if SXLINUX
+                undo_end();
+#endif
                 keep_cursor_visible();
                 return 0;
             }
@@ -2562,6 +2722,9 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
         break;
     }
 
+#if SXLINUX
+    undo_end();
+#endif
     if ((k.code == K_TEXT || k.code == K_BS || k.code == K_DEL ||
          k.code == K_ENTER || k.code == K_TAB) &&
         paint_action.mode != PAINT_NONE && !doc_dirty) {
@@ -2610,12 +2773,18 @@ static const char *const file_accel[M_COUNT] = {
 };
 /* Edit menu, also the right-click menu */
 static const char *const edit_label[E_COUNT] = {
+#if SXLINUX
+    "Undo", "Redo", NULL,
+#endif
     "Cut", "Copy", "Paste", NULL, "Select All", NULL, "Word Wrap",
 #if SXLINUX
     "Markdown Preview"
 #endif
 };
 static const char *const edit_accel[E_COUNT] = {
+#if SXLINUX
+    "Ctrl+Z", "Ctrl+Y", NULL,
+#endif
     "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, "Ctrl+A", NULL, NULL,
 #if SXLINUX
     NULL
@@ -2773,7 +2942,8 @@ static int fm_item_top(int i)
 }
 
 #if SXLINUX
-/* Cut and Copy without a selection, Paste with nothing to paste */
+/* Undo and Redo with nothing to undo or redo, Cut and Copy without a
+ * selection, Paste with nothing to paste */
 static int fm_grey[E_COUNT];
 
 static void fm_look(void)
@@ -2786,6 +2956,8 @@ static void fm_look(void)
     }
     fm_grey[E_CUT] = fm_grey[E_COPY] = !sel_range(&l1, &c1, &l2, &c2);
     fm_grey[E_PASTE] = !SxClipHas(SX_CLIP_TEXT);
+    fm_grey[E_UNDO] = !undo_can(0);
+    fm_grey[E_REDO] = !undo_can(1);
 }
 #define FM_GREY(i)      (fm_which != MN_FILE && fm_grey[i])
 #else
@@ -3236,6 +3408,9 @@ static void fd_ok(void)
         redraw();
     } else {
         char old[sizeof(current_file)];
+#if SXLINUX
+        int cut = doc_cut;
+#endif
 
         strcpy(old, current_file);
         strncpy(current_file, path, sizeof(current_file) - 1);
@@ -3248,6 +3423,9 @@ static void fd_ok(void)
 #endif
         if ((save_rc = save_file()) < 0) {
             strcpy(current_file, old);
+#if SXLINUX
+            doc_cut = cut;
+#endif
             save_failed();
             return;
         }
@@ -3420,8 +3598,13 @@ static void ask_choose(int i)
             save_failed();
             return;
         }
+        doc_dirty = 0;
     }
+#if !SXLINUX
+    /* on SX-Linux it stays changed until another file is open, or Cancel
+     * in the Open window left a changed text that closing didn't ask about */
     doc_dirty = 0;
+#endif
     after_done();
 }
 
@@ -3676,6 +3859,9 @@ static void text_pos(int x, int y, unsigned short *pl, unsigned short *pc)
 
 static void set_cursor(unsigned short l, unsigned short c)
 {
+#if SXLINUX
+    undo_close();
+#endif
     cy = l;
     load_edit_line(cy);
     cx = c > edit_len ? edit_len : c;
