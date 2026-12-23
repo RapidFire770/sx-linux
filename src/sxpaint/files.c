@@ -23,6 +23,7 @@
 #include <unistd.h>
 #include "paint.h"
 #include "tjpgd.h"
+#include "../sxdesk/sxmem.h"
 
 #define STBI_ONLY_PNG
 #define STBI_ONLY_BMP
@@ -172,8 +173,8 @@ int pic_read(const char *file, struct pic *p, long max, int grey, struct pt *ful
 	full->x = w;
 	full->y = h;
 	/* what stb_image needs on the way: the packed file and the unpacked
-	 * rows, or a progressive JPEG's numbers */
-	if ((long long)w * h * comp * (jpeg ? 4 : 2) > max * 3LL / 2) {
+	 * rows, or a progressive JPEG's numbers: nine tenths of what is free */
+	if ((long long)w * h * comp * (jpeg ? 4 : 2) > free_kb() * 922LL) {
 		snprintf(err, errlen, "It is too big for the memory (%d x %d).", w, h);
 		return 0;
 	}

@@ -72,7 +72,8 @@ fi
 chmod 600 /etc/shadow
 mkdir -p /home /trash /run/sudo /var/tmp
 chmod 1777 /trash /var/tmp
-rm -f /var/tmp/sxpaint-*	# what Paint copied, when it was too big for /tmp
+# what was on the clipboard, when it was too big for /tmp (src/sxwin/clip.c)
+rm -rf /var/tmp/.clip-* /var/tmp/sxpaint-*
 chmod 700 /run/sudo
 chown root:0 /usr/bin/sudo && chmod 4755 /usr/bin/sudo
 for f in sxmount sxset sxstore sxpkg sxbackup sxformat; do

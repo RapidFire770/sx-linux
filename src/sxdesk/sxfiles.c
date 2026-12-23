@@ -138,12 +138,12 @@ static int win_w = WIN_W0, win_h = WIN_H0;
 
 static GR_WINDOW_ID win, dlg;
 static GR_GC_ID gc, gcb;
+#include "sxtheme.h"
 #include "sxfield.h"
 #include "sxpaint.h"
 #include "sxopl.h"
 #include "sxusb.h"
 #include "sxuser.h"
-#include "sxtheme.h"
 static int font_h = 13;
 #define MENU_WIN	win
 #define MENU_W		win_w
@@ -2023,13 +2023,20 @@ static int sel_path(char *out)
 /*
  * The file clipboard is a file in /tmp, so Cut in one Files window and
  * Paste in another works: line 1 "copy" or "cut", line 2 the folder, then
- * one name per line. A copy, move or delete of several runs as a job:
+ * one name per line. On SX-Linux it is the clipboard of all programs
+ * (clip.c in ../sxwin): Paint pastes a copied picture, and as text the
+ * files' full names go into the Text Editor or a text box. A copy, move or delete of several runs as a job:
  * its names go in a file of its own, read one line at a time, so even a
  * folder of 256 files needs no memory. A name that is already where it
  * goes stops the job with a question (Yes, Yes to All, No, Cancel); the
  * answer carries on from that name.
  */
+#ifdef SXLINUX
+#define clip_open()	SxClipOpen(SX_CLIP_FILES)
+#else
 #define CLIP_FILE	"/tmp/sxfiles.clp"
+#define clip_open()	open(CLIP_FILE, O_RDONLY)
+#endif
 #define ERR_FILE	"/tmp/sxfiles.err"
 
 enum { J_PASTE = -1, J_COPY, J_MOVE, J_TRASH, J_DELETE };
@@ -2092,16 +2099,73 @@ static void write_sel(int fd, int p)
 /* is something on the clipboard */
 static int clip_full(void)
 {
+#ifdef SXLINUX
+	return SxClipHas(SX_CLIP_FILES);
+#else
 	return access(CLIP_FILE, F_OK) == 0;
+#endif
 }
+
+static void clip_empty(void)
+{
+#ifdef SXLINUX
+	SxClipNew();
+	SxClipDone();
+#else
+	unlink(CLIP_FILE);
+#endif
+}
+
+#ifdef SXLINUX
+/* the selected files, as Files wants them and as text */
+static int clip_write(int cut)
+{
+	struct pane *pp = &panes[act];
+	int i, k, first = 1;
+
+	SxClipNew();
+	SxClipAdd(SX_CLIP_FILES, cut ? "cut\n" : "copy\n", cut ? 4 : 5);
+	SxClipAdd(SX_CLIP_FILES, pp->path, strlen(pp->path));
+	SxClipAdd(SX_CLIP_FILES, "\n", 1);
+	for (k = 0; k < 2; k++)
+		for (i = 0; i < pp->n; i++) {
+			const char *name = pp->e[i].name;
+
+			if (!(pp->nmark ? pp->e[i].mark : i == pp->sel && can_mark(pp, i)))
+				continue;
+			if (k == 0) {
+				SxClipAdd(SX_CLIP_FILES, name, strlen(name));
+				SxClipAdd(SX_CLIP_FILES, "\n", 1);
+				continue;
+			}
+			if (!first)
+				SxClipAdd(SX_CLIP_TEXT, "\n", 1);
+			first = 0;
+			if (strcmp(pp->path, "/"))
+				SxClipAdd(SX_CLIP_TEXT, pp->path, strlen(pp->path));
+			SxClipAdd(SX_CLIP_TEXT, "/", 1);
+			SxClipAdd(SX_CLIP_TEXT, name, strlen(name));
+		}
+	return SxClipDone();
+}
+#endif
 
 static void clip_set(int cut)
 {
 	struct pane *pp = &panes[act];
-	int fd, n = sel_count(act);
+#ifndef SXLINUX
+	int fd;
+#endif
+	int n = sel_count(act);
 
 	if (!n || pp->path[0] != '/')
 		return;
+#ifdef SXLINUX
+	if (clip_write(cut) < 0) {
+		message("Files", "There isn't enough room to copy that.");
+		return;
+	}
+#else
 	fd = open(CLIP_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	if (fd < 0)
 		return;
@@ -2110,6 +2174,7 @@ static void clip_set(int cut)
 	write(fd, "\n", 1);
 	write_sel(fd, act);
 	close(fd);
+#endif
 	if (n == 1 && sel_index() >= 0)
 		snprintf(status_msg, sizeof(status_msg), "%s %s - Paste puts it in a folder",
 		         cut ? "Cut" : "Copied", pp->e[sel_index()].name);
@@ -2140,7 +2205,7 @@ static void job_start(int op, const char *to, int trash)
 	if (to)
 		strcpy(job.to, to);
 	if (op == J_PASTE) {
-		in = open(CLIP_FILE, O_RDONLY);
+		in = clip_open();
 		if (in < 0 || line_at(in, &pos, line, sizeof(line)) < 0 ||
 		    line_at(in, &pos, job.from, PATHLEN) < 0) {
 			if (in >= 0)
@@ -2174,11 +2239,11 @@ static void job_end(void)
 	status_msg[0] = '\0';
 	/* what was cut has gone from where it was: nothing left to paste */
 	if (op == J_MOVE && clip_full()) {
-		int fd = open(CLIP_FILE, O_RDONLY);
+		int fd = clip_open();
 		char w[4];
 
 		if (fd >= 0 && read(fd, w, 3) == 3 && !memcmp(w, "cut", 3))
-			unlink(CLIP_FILE);
+			clip_empty();
 		if (fd >= 0)
 			close(fd);
 	}

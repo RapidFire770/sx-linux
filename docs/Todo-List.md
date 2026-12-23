@@ -78,7 +78,8 @@ zoom level.
 - [x] The file manager when clicking to drag and highlight multiple files should draw the highlight box the same as highlighting icons on the desktop to keep visual consistency between how applications work.
     - Done 2026-12-22 (PR 53): the same box as on the desktop, drawn over the rows it selects. It scrolls along when you hold it above or below the list, and stays in its own half with two panes. Checked in QEMU.
 - [ ] Backups should be specific to each user of the laptop. Non admin accounts only backup their settings and home directory and admins can backup everything they can now or choose just specific parts to backup. A user should only see their backups on the server.
-- [ ] Desktop level clipboard for cut, copy and paste across apps with standard ctrl+x, ctrl+c, ctrl+v shortcuts. 
+- [x] Desktop level clipboard for cut, copy and paste across apps with standard ctrl+x, ctrl+c, ctrl+v shortcuts. 
+    - Done 2026-12-23 (PR 60): one clipboard for text, pictures and files. What you cut or copy in one program pastes in any other, also after the first one is closed: text between the Text Editor, Terminal, Paint, Calculator and every text box; pictures from the Image Viewer or Files into Paint; files in Files, or as their names in the Terminal and the Text Editor. Text boxes now select with the mouse, Shift and the arrow keys, and Ctrl+A. The Terminal uses Ctrl+Shift+C, V and X, so Ctrl+C still stops a program; there, Shift with the arrow keys highlights, and Delete removes the highlighted part of the command you are typing. Each user has their own clipboard, emptied when they sign out, and passwords can't be copied. Checked in QEMU, also at about the laptop's speed.
 - [ ] Text editor undo and redo and with standard shortcuts.
 
 ## New Software:

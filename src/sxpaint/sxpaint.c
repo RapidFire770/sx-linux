@@ -1460,9 +1460,7 @@ static void dlg_key(int ch)
 		at(view);
 		return;
 	}
-	if (ch >= ' ' && ch < 127 && (ch < '0' || ch > '9'))
-		return;			/* they are all numbers */
-	if (field_key(ct[d_focus].f, ch, NULL))
+	if (field_key(ct[d_focus].f, ch, "^0123456789"))	/* all numbers */
 		ctl_changed(d_focus);
 }
 
@@ -1573,6 +1571,26 @@ static void txt_make(void)
 	ants(0);
 }
 
+static void ready_colour(const uchar *c);
+
+/* a new text, still empty, its corner at x,y of the picture */
+static int txt_start(int x, int y)
+{
+	ready_colour(fg);
+	if (!opt_clear)
+		ready_colour(bg);
+	txt_on = 1;
+	txt_n = txt_cur = 0;
+	txt_x = x;
+	txt_y = y;
+	txt_make();
+	if (F.on)
+		return 1;
+	txt_on = 0;
+	tell_user("The letters for the text can't be read (/usr/share/sxread).");
+	return 0;
+}
+
 /* put down whatever floats, and end lines that wait for more clicks */
 static void curve_done(void);
 static void poly_done(void);
@@ -1662,24 +1680,19 @@ static void sel_delete(void)
 	settle();
 }
 
-/* ---------- the clipboard: a file, for all Paint windows ---------- */
+/* ---------- the clipboard (clip.c in ../sxwin) ---------- */
 
-struct clip_head { char id[4]; int w, h, bpp, mask; };
+static const char *clip_picture(char *path, size_t n);
 
-static void clip_name(char *b, size_t n, int i)
-{
-	snprintf(b, n, "%s/sxpaint-%d.clp", i ? "/var/tmp" : "/tmp", (int)getuid());
-}
-
+/* is there something for Paste */
 static int clip_have(void)
 {
-	char b[64];
+	char b[600];
 
-	clip_name(b, sizeof(b), 0);
-	if (access(b, R_OK) == 0)
-		return 1;
-	clip_name(b, sizeof(b), 1);
-	return access(b, R_OK) == 0;
+	if (txt_on)
+		return SxClipHas(SX_CLIP_TEXT);
+	return SxClipHas(SX_CLIP_PICTURE) || clip_picture(b, sizeof(b)) ||
+		SxClipHas(SX_CLIP_TEXT);
 }
 
 /* what is selected as a picture of its own */
@@ -1719,11 +1732,10 @@ static int sel_pic(struct pic *p, uchar **mask)
 
 static int sel_copy(void)
 {
-	struct clip_head h = { "SXP1", 0, 0, 0, 0 };
+	struct sx_clip_pic h = { "SXP1", 0, 0, 0, 0 };
 	struct pic p;
 	uchar *m;
-	char b[64];
-	int i, ok = 0;
+	size_t n;
 
 	if (!F.on && !sel_on)
 		return 0;
@@ -1735,29 +1747,21 @@ static int sel_copy(void)
 	h.h = p.h;
 	h.bpp = p.bpp;
 	h.mask = m != NULL;
-	for (i = 0; i < 2; i++) {	/* a big one doesn't fit in /tmp */
-		clip_name(b, sizeof(b), i);
-		unlink(b);
-	}
-	for (i = 0; i < 2 && !ok; i++) {
-		int fd;
-		size_t n = pic_bytes(&p);
-		clip_name(b, sizeof(b), i);
-		fd = open(b, O_WRONLY | O_CREAT | O_EXCL, 0600);
-		if (fd < 0)
-			continue;
-		ok = write(fd, &h, sizeof(h)) == sizeof(h) &&
-		     write(fd, p.px, n) == (ssize_t)n &&
-		     (!m || write(fd, m, n / p.bpp) == (ssize_t)(n / p.bpp));
-		close(fd);
-		if (!ok)
-			unlink(b);
-	}
+	n = pic_bytes(&p);
+	SxClipNew();
+	SxClipAdd(SX_CLIP_PICTURE, &h, sizeof(h));
+	SxClipAdd(SX_CLIP_PICTURE, p.px, n);
+	if (m)
+		SxClipAdd(SX_CLIP_PICTURE, m, n / p.bpp);
+	if (F.on && F.text)		/* for other programs */
+		SxClipAdd(SX_CLIP_TEXT, txt, txt_n);
 	pic_free(&p);
 	free(m);
-	if (!ok)
+	if (SxClipDone() < 0) {
 		tell_user("There isn't enough room on the card to copy that.");
-	return ok;
+		return 0;
+	}
+	return 1;
 }
 
 static int read_all(int fd, uchar *p, size_t n)
@@ -1774,22 +1778,11 @@ static int read_all(int fd, uchar *p, size_t n)
 
 static int clip_read(struct pic *p, uchar **mask)
 {
-	struct clip_head h;
-	struct stat st;
-	char b[64];
-	int i, fd = -1, ok = 0;
+	struct sx_clip_pic h;
+	int fd = SxClipOpen(SX_CLIP_PICTURE), ok = 0;
 
 	*mask = NULL;
 	p->px = NULL;
-	for (i = 0; i < 2 && fd < 0; i++) {
-		clip_name(b, sizeof(b), i);
-		fd = open(b, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-		if (fd >= 0 && (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) ||
-				st.st_uid != getuid())) {
-			close(fd);	/* anyone can put a file there */
-			fd = -1;
-		}
-	}
 	if (fd < 0)
 		return 0;
 	if (read_all(fd, (uchar *)&h, sizeof(h)) && !memcmp(h.id, "SXP1", 4) &&
@@ -1810,9 +1803,33 @@ static int clip_read(struct pic *p, uchar **mask)
 	return ok;
 }
 
+/* the name of the copied file, if it is one picture: from Files, or from the
+ * Image Viewer */
+static const char *clip_picture(char *name, size_t n)
+{
+	int fd = SxClipOpen(SX_CLIP_FILES);
+	char b[800], *dir, *f, *e;
+	int k;
+
+	if (fd < 0)
+		return NULL;
+	k = read(fd, b, sizeof(b) - 1);
+	close(fd);
+	b[k > 0 ? k : 0] = '\0';
+	/* "copy" or "cut", the folder, the names */
+	if (!(dir = strchr(b, '\n')) || !(f = strchr(++dir, '\n')) ||
+	    !(e = strchr(f + 1, '\n')) || e[1])
+		return NULL;
+	*f++ = *e = '\0';
+	if (!can_read(f) || snprintf(name, n, "%s/%s", dir, f) >= (int)n)
+		return NULL;
+	return name;
+}
+
 /* ---------- pasting ---------- */
 
 static struct pic in_pic;		/* what comes in */
+static int in_less;			/* read with fewer pixels than its file has */
 static uchar *in_mask;
 
 static void set_tool(int t);
@@ -1838,7 +1855,8 @@ static void paste_now(void)
 	forget_dirty();
 	view_all();
 	show_size(F.p.w, F.p.h);
-	say("Drag it to its place, then click beside it");
+	say(in_less ? "Too big for the memory, so it is smaller now. Drag it to its place"
+		    : "Drag it to its place, then click beside it");
 	settle();
 }
 
@@ -1878,31 +1896,86 @@ static void paste_in(void)
 		paste_now();
 }
 
-static void paste(void)
+static void busy_start(const char *what, const char *file);
+static void busy_end(void);
+static int busy_look(int percent);
+static long read_max(void);
+
+/* a picture file, at a size that fits the memory */
+static void paste_file(const char *file)
 {
-	if (txt_on) {			/* text, from the Text Editor or so */
-		uchar b[TEXT_MAX];
-		int fd = open("/tmp/clipboard", O_RDONLY), n, i;
-		if (fd < 0)
-			return;
-		n = read(fd, b, sizeof(b));
-		close(fd);
-		for (i = 0; i < n && txt_n < TEXT_MAX; i++) {
-			if (b[i] == '\t')
-				b[i] = ' ';
-			if (b[i] < ' ' && b[i] != '\n')
-				continue;
-			memmove(txt + txt_cur + 1, txt + txt_cur, txt_n - txt_cur);
-			txt[txt_cur++] = b[i];
-			txt_n++;
+	char err[100], b[200];
+	struct pt full;
+
+	busy_start("Opening", file);
+	if (!pic_read(file, &in_pic, read_max() / 2, P.bpp == 1, &full, err, sizeof(err), busy_look)) {
+		busy_end();
+		if (err[0]) {
+			snprintf(b, sizeof(b), "It can't be pasted. %s%s", err,
+				 strstr(err, "memory") ? " Closing other "
+				 "programs may help." : "");
+			tell_user(b);
 		}
-		txt_make();
 		return;
 	}
-	if (clip_read(&in_pic, &in_mask))
+	busy_end();
+	in_mask = NULL;
+	in_less = in_pic.w < full.x;
+	paste_in();
+}
+
+static int txt_start(int x, int y);
+
+/* text goes into the text that is being typed; without one it starts one in
+ * the corner of the view */
+static void paste_text(void)
+{
+	uchar *t = (uchar *)SxClipText(4 * TEXT_MAX), *s;
+	int x = pic_x(0), y = pic_y(0);
+
+	if (!t || !*t) {
+		free(t);
+		return;
+	}
+	if (!txt_on) {
+		set_tool(TL_TEXT);
+		if (!txt_start((x > 0 ? x : 0) + 4, (y > 0 ? y : 0) + 4)) {
+			free(t);
+			return;
+		}
+	}
+	for (s = t; *s; s++) {
+		int c = *s == '\t' ? ' ' : *s;
+
+		if (c < ' ' && c != '\n')
+			continue;
+		if (txt_n >= TEXT_MAX)
+			break;
+		memmove(txt + txt_cur + 1, txt + txt_cur, txt_n - txt_cur);
+		txt[txt_cur++] = c;
+		txt_n++;
+	}
+	txt_make();
+	if (*s)
+		say("The text was too long: only its start is here");
+	free(t);
+}
+
+static void paste(void)
+{
+	char f[800];
+
+	if (txt_on)
+		paste_text();
+	else if (clip_read(&in_pic, &in_mask)) {
+		in_less = 0;
 		paste_in();
-	else if (clip_have())
+	} else if (SxClipHas(SX_CLIP_PICTURE))
 		tell_user(NO_MEMORY);
+	else if (clip_picture(f, sizeof(f)))
+		paste_file(f);
+	else
+		paste_text();
 }
 
 /* ---------- moving a selection ---------- */
@@ -2406,18 +2479,7 @@ static void view_press(GR_EVENT_BUTTON *b)
 	case TL_TEXT:
 		if (x < 0 || y < 0 || x >= P.w || y >= P.h)
 			break;
-		ready_colour(fg);
-		if (!opt_clear)
-			ready_colour(bg);
-		txt_on = 1;
-		txt_n = txt_cur = 0;
-		txt_x = x;
-		txt_y = y - txt_size / 2;
-		txt_make();
-		if (!F.on) {
-			txt_on = 0;
-			tell_user("The letters for the text can't be read (/usr/share/sxread).");
-		}
+		txt_start(x, y - txt_size / 2);
 		break;
 	case TL_CURVE:
 		if (rub == R_CURVE) {
@@ -3459,8 +3521,7 @@ static void sv_save(void)
 /* a double-click on a file, or Enter */
 static void pick_open(const char *file)
 {
-	char f[800], err[100], b[200];
-	struct pt full;
+	char f[800];
 
 	snprintf(f, sizeof(f), "%s", file);
 	if (saving) {
@@ -3476,20 +3537,7 @@ static void pick_open(const char *file)
 			load(f, 0);
 		return;
 	}
-	busy_start("Opening", f);
-	if (!pic_read(f, &in_pic, read_max() / 2, P.bpp == 1, &full, err, sizeof(err), busy_look)) {
-		busy_end();
-		if (err[0]) {
-			snprintf(b, sizeof(b), "It can't be pasted. %s", err);
-			tell_user(b);
-		}
-		return;
-	}
-	busy_end();
-	in_mask = NULL;
-	paste_in();
-	if (in_pic.w < full.x && !dlg)
-		say("It was too big for the memory, and is smaller now");
+	paste_file(f);
 }
 
 static void sv_press(int x, int y)
@@ -3783,7 +3831,7 @@ static int item_on(const struct mitem *it)
 	case C_REDO:	return can_redo() && !F.on && !rub;
 	case C_CUT: case C_COPY: case C_DELETE: case C_COPYTO:	return part;
 	case C_CROP:	return part && !txt_on;
-	case C_PASTE:	return txt_on ? access("/tmp/clipboard", R_OK) == 0 : clip_have();
+	case C_PASTE:	return clip_have();
 	case C_IN:	return zl < NZOOMS - 1;
 	case C_OUT:	return zl > 0;
 	case C_GRID:	return zn >= 4;

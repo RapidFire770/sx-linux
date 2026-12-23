@@ -26,6 +26,9 @@
  *   closed, moved, raised, renamed or given the focus (the taskbar).
  * - SxTitleFont(1) draws title bars in the large bold SystemBold font
  *   (Settings), SxTitleFont(0) in System, drawn twice (bold).
+ * - SxClip...(): the clipboard, for text, pictures and files (clip.c).
+ * - SxTrackMouse() follows a drag that began in a window, and SxKeyMods()
+ *   says whether Shift, Ctrl or Alt was down at the last key or click.
  * - Fonts: "System", "SystemFixed", "SystemBold" (14x16) and "Fixed8x16"
  *   (the PC's text font) for GrCreateFontEx.
  *
@@ -676,6 +679,35 @@ long		SxWindowSerial(void);
 void		SxMerge(int on);
 void		SxServerStats(long *paint, long *reqs);
 void		SxTitleFont(int large);
+GR_KEYMOD	SxKeyMods(void);
+int		SxTrackMouse(GR_WINDOW_ID wid, GR_COORD *x, GR_COORD *y);
+
+/*
+ * The clipboard (clip.c). To copy: SxClipNew(), then SxClipAdd() for each
+ * form the content comes in, in as many pieces as you like, then
+ * SxClipDone(), which returns -1 when there was no room for it. To paste:
+ * SxClipOpen() gives a file to read, or -1 when there is nothing in that
+ * form. A copy replaces everything that was there, in every form.
+ */
+#define SX_CLIP_TEXT	0	/* text, with \n at the end of a line */
+#define SX_CLIP_PICTURE	1	/* a struct sx_clip_pic, the pixels, the mask */
+#define SX_CLIP_FILES	2	/* lines: "copy" or "cut", the folder, and the
+				 * name of each file in it */
+
+struct sx_clip_pic {
+	char id[4];		/* "SXP1" */
+	int w, h;
+	int bpp;		/* bytes a pixel: 1 grey, 3 red, green, blue */
+	int mask;		/* w * h more bytes follow: 128 up is picture */
+};
+
+void		SxClipNew(void);
+void		SxClipAdd(int form, const void *data, long len);
+int		SxClipDone(void);
+int		SxClipHas(int form);
+int		SxClipOpen(int form);
+char		*SxClipText(long max);
+int		SxClipPutText(const char *s, long len);
 
 #ifdef __cplusplus
 }

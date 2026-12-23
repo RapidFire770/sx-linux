@@ -48,7 +48,8 @@
  *   Tab             insert spaces
  *   Ctrl-S          save
  *   Ctrl-X/C/V      cut, copy, paste (SX-ELKS; drag the mouse to select,
- *                   right-click for a menu; the clipboard is /tmp/clipboard)
+ *                   right-click for a menu; the clipboard is /tmp/clipboard,
+ *                   on SX-Linux the one of all programs)
  *   Escape          quit
  *
  * SX-ELKS: lines longer than the window scroll sideways. The view follows
@@ -159,6 +160,7 @@
 #define K_CUT       18
 #define K_COPY      19
 #define K_PASTE     20
+#define K_SELALL    21
 
 /* ---------- repaint actions ---------- */
 
@@ -255,9 +257,12 @@ static PaintAction paint_action;
 /*
  * SX-ELKS: a selection runs from (sel_line, sel_col) to the cursor.
  * Mouse drag or Edit > Select All make one; Cut, Copy and Paste use the
- * clipboard file, which the Terminal shares.
+ * clipboard: on SX-Linux the one all programs share (clip.c in ../sxwin),
+ * on SX-ELKS a file that the Terminal reads and writes too.
  */
+#if !SXLINUX
 #define CLIP_FILE       "/tmp/clipboard"
+#endif
 #if SXLINUX
 /* the colour scheme's selection and title bar colours */
 #include "../sxdesk/sxtheme.h"
@@ -1899,6 +1904,11 @@ static KeyInfo translate_key(GR_EVENT_KEYSTROKE *ks)
         return k;
     }
 
+    if (ch == 1) {
+        k.code = K_SELALL;
+        return k;
+    }
+
     /*
      * Special key names vary slightly between Nano-X versions. These #ifdefs
      * allow the same file to compile against common trees.
@@ -1962,15 +1972,21 @@ static int copy_selection(void)
 {
     unsigned short l1, c1, l2, c2, l, a, b, len;
     char *t;
+#if !SXLINUX
     FILE *f;
+#endif
 
     if (!sel_range(&l1, &c1, &l2, &c2)) {
         return -1;
     }
+#if SXLINUX
+    SxClipNew();
+#else
     f = fopen(CLIP_FILE, "w");
     if (f == NULL) {
         return -1;
     }
+#endif
     for (l = l1; l <= l2; l++) {
         t = cache_get_line(l);
         len = c_strlen_u(t);
@@ -1979,6 +1995,20 @@ static int copy_selection(void)
         if (b > len) {
             b = len;
         }
+#if SXLINUX
+        if (a < b) {
+            SxClipAdd(SX_CLIP_TEXT, t + a, b - a);
+        }
+        if (l != l2) {
+            SxClipAdd(SX_CLIP_TEXT, "\n", 1);
+        }
+    }
+    if (SxClipDone() < 0) {
+        message_box("There isn't enough room to copy that.");
+        return -1;
+    }
+    return 0;
+#else
         if (a < b) {
             fwrite(t + a, 1, b - a, f);
         }
@@ -1988,6 +2018,7 @@ static int copy_selection(void)
     }
     fclose(f);
     return 0;
+#endif
 }
 
 /* delete the selected text; the cursor goes to where it started */
@@ -2041,6 +2072,135 @@ static void delete_selection(void)
     cx = c1;
 }
 
+#if SXLINUX
+/* n empty lines before line 'at' (or less when the file gets too long:
+ * the number is returned) */
+static int open_gap(unsigned short at, int n)
+{
+    int i;
+
+    if (n > MAX_LINES - line_count) {
+        n = MAX_LINES - line_count;
+    }
+    if (n <= 0) {
+        return 0;
+    }
+    memmove(&line_table[at + n], &line_table[at],
+            (line_count - at) * sizeof(line_table[0]));
+    for (i = 0; i < n; i++) {
+        line_set_empty(at + i);
+        line_table[at + i].tabs = 0;
+    }
+    line_count += n;
+    cache_invalidate_all();
+    return n;
+}
+
+static int clip_byte(int fd, unsigned char *buf, int *n, int *at)
+{
+    if (*at == *n) {
+        *n = read(fd, buf, 1024);
+        *at = 0;
+        if (*n <= 0) {
+            *n = 0;
+            return -1;
+        }
+    }
+    return buf[(*at)++];
+}
+
+/*
+ * Insert the clipboard at the cursor. All lines at once: moving the rest
+ * of the line table down again for each of them made a long paste into a
+ * long file crawl. A line that is too long goes on in the next one.
+ */
+static void paste_clipboard(void)
+{
+    static char tail[MAX_LINE_LEN + 1];
+    unsigned char buf[1024];
+    int fd = SxClipOpen(SX_CLIP_TEXT), ch, n = 0, at = 0, lines = 0, gap;
+    int full = 0, tail_len, tabs;
+
+    if (fd < 0) {
+        return;
+    }
+    delete_selection();
+    ensure_edit_current();
+    if (cx > edit_len) {
+        cx = edit_len;
+    }
+    while ((ch = clip_byte(fd, buf, &n, &at)) >= 0) {
+        lines += ch == '\n';
+    }
+    lseek(fd, 0, SEEK_SET);
+    n = at = 0;
+
+    tail_len = edit_len - cx;           /* what is after the cursor waits */
+    memcpy(tail, editbuf + cx, tail_len);
+    edit_len = cx;
+    edit_dirty = 1;
+    tabs = line_table[cy].tabs;
+    gap = open_gap(cy + 1, lines);
+
+    for (;;) {
+        int fits;
+
+        ch = clip_byte(fd, buf, &n, &at);
+        if (ch < 0 && !tail_len) {
+            break;
+        }
+        /* the end: the rest of the line comes back, in one piece */
+        fits = ch < 0 ? edit_len + tail_len <= MAX_LINE_LEN :
+            edit_len < MAX_LINE_LEN;
+        if (ch == '\n' || (!fits && ch != '\r')) {
+            if ((gap == 0 && open_gap(cy + 1, 1) == 0) || flush_edit_line() < 0) {
+                full = 1;
+                break;
+            }
+            gap -= gap > 0;
+            cy++;
+            edit_line = cy;             /* an empty line of the gap */
+            edit_len = 0;
+            edit_dirty = 1;
+            line_table[cy].tabs = tabs;
+        }
+        if (ch < 0) {
+            break;
+        }
+        if (ch == '\t') {
+            do {
+                editbuf[edit_len++] = ' ';
+            } while (edit_len % TAB_WIDTH && edit_len < MAX_LINE_LEN);
+            if (doc_tabs) {
+                line_table[cy].tabs = 1;
+            }
+        } else if (ch >= 32 && ch != 127) {
+            editbuf[edit_len++] = ch;
+        }
+    }
+    close(fd);
+    cx = edit_len;
+    if (edit_len + tail_len > MAX_LINE_LEN) {
+        tail_len = MAX_LINE_LEN - edit_len;     /* only when it's full */
+    }
+    memcpy(editbuf + edit_len, tail, tail_len);
+    edit_len += tail_len;
+    editbuf[edit_len] = '\0';
+    edit_dirty = 1;
+    if (gap > 0) {                      /* lines that weren't needed */
+        memmove(&line_table[cy + 1], &line_table[cy + 1 + gap],
+                (line_count - cy - 1 - gap) * sizeof(line_table[0]));
+        line_count -= gap;
+    }
+    if (flush_edit_line() < 0) {
+        full = 1;
+    }
+    cache_invalidate_all();
+    if (full) {
+        message_box("There isn't enough room for all of that.");
+    }
+}
+#else
 /* insert the clipboard at the cursor */
 static void paste_clipboard(void)
 {
@@ -2066,6 +2226,7 @@ static void paste_clipboard(void)
     }
     fclose(f);
 }
+#endif
 
 static void select_all(void)
 {
@@ -2139,7 +2300,11 @@ static void edit_command(int cmd)
         }
         break;
     case E_PASTE:
+#if SXLINUX
+        if (SxClipHas(SX_CLIP_TEXT)) {
+#else
         if (access(CLIP_FILE, R_OK) == 0) {
+#endif
             paste_clipboard();
             doc_dirty = 1;
         }
@@ -2218,8 +2383,9 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
     }
 
     /* SX-ELKS: clipboard keys, and keys that replace or drop a selection */
-    if (k.code == K_CUT || k.code == K_COPY || k.code == K_PASTE) {
-        edit_command(k.code == K_CUT ? E_CUT : k.code == K_COPY ? E_COPY : E_PASTE);
+    if (k.code == K_CUT || k.code == K_COPY || k.code == K_PASTE || k.code == K_SELALL) {
+        edit_command(k.code == K_CUT ? E_CUT : k.code == K_COPY ? E_COPY :
+                     k.code == K_PASTE ? E_PASTE : E_SELALL);
         if (k.code != K_COPY) {
             paint_set(PAINT_FULL, cy, cx);
         }
@@ -2430,6 +2596,11 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
 static GR_WINDOW_ID frame, mbar, fmenu, dlg;
 static GR_GC_ID ugc;            /* menus and dialogs, proportional font */
 static int ufont_h = 13;
+#if SXLINUX
+#define gc ugc                  /* the text box draws with this one */
+#include "../sxdesk/sxfield.h"
+#undef gc
+#endif
 /* File menu */
 static const char *const file_label[M_COUNT] = {
     "New", "Open...", "Save", "Save As...", NULL, "Print...", NULL, "Exit"
@@ -2445,7 +2616,7 @@ static const char *const edit_label[E_COUNT] = {
 #endif
 };
 static const char *const edit_accel[E_COUNT] = {
-    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, NULL, NULL, NULL,
+    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, "Ctrl+A", NULL, NULL,
 #if SXLINUX
     NULL
 #endif
@@ -2483,6 +2654,9 @@ static char fd_name[64];
 static char fd_names[FD_MAXF][FD_NAMELEN];
 static unsigned char fd_isdir[FD_MAXF];
 static int fd_n, fd_top, fd_sel = -1;
+#if SXLINUX
+static struct field fd_f;       /* the box with fd_name */
+#endif
 static GR_TIMEOUT fd_click_time;
 static int fd_click_item = -1;
 
@@ -2598,9 +2772,30 @@ static int fm_item_top(int i)
     return y;
 }
 
+#if SXLINUX
+/* Cut and Copy without a selection, Paste with nothing to paste */
+static int fm_grey[E_COUNT];
+
+static void fm_look(void)
+{
+    unsigned short l1, c1, l2, c2;
+
+    memset(fm_grey, 0, sizeof(fm_grey));
+    if (fm_which == MN_FILE) {
+        return;
+    }
+    fm_grey[E_CUT] = fm_grey[E_COPY] = !sel_range(&l1, &c1, &l2, &c2);
+    fm_grey[E_PASTE] = !SxClipHas(SX_CLIP_TEXT);
+}
+#define FM_GREY(i)      (fm_which != MN_FILE && fm_grey[i])
+#else
+#define FM_GREY(i)      0
+#endif
+
 static void fm_draw_item(int i)
 {
     int y = fm_item_top(i);
+    GR_COLOR fg = FM_GREY(i) ? C_SHADOW : i == fm_sel ? C_SELTEXT : C_BLACK;
 
     if (!fm_label[i]) {
         GrSetGCForeground(ugc, C_SHADOW);
@@ -2609,11 +2804,11 @@ static void fm_draw_item(int i)
         GrLine(fmenu, ugc, 3, y + 4, FM_W - 4, y + 4);
         return;
     }
-    ui_fill(fmenu, i == fm_sel ? C_SEL : C_FACE, 3, y, FM_W - 6, FM_ITEM_H);
-    ui_text(fmenu, i == fm_sel ? C_SELTEXT : C_BLACK, 20,
-            y + (FM_ITEM_H - ufont_h) / 2, fm_label[i]);
+    ui_fill(fmenu, i == fm_sel && !FM_GREY(i) ? C_SEL : C_FACE, 3, y,
+            FM_W - 6, FM_ITEM_H);
+    ui_text(fmenu, fg, 20, y + (FM_ITEM_H - ufont_h) / 2, fm_label[i]);
     if (fm_accel[i])
-        ui_text(fmenu, i == fm_sel ? C_SELTEXT : C_BLACK, 88,
+        ui_text(fmenu, fg, 88,
                 y + (FM_ITEM_H - ufont_h) / 2, fm_accel[i]);
 #if SXLINUX
     if (fm_which != MN_FILE && ((i == E_WRAP && wrap_on) || (i == E_PREVIEW && md_on))) {
@@ -2653,6 +2848,9 @@ static void fm_open_at(int which, int x, int y)
     fm_accel = which == MN_FILE ? file_accel : edit_accel;
     fm_count = which == MN_FILE ? M_COUNT : E_COUNT;
     fm_sel = -1;
+#if SXLINUX
+    fm_look();
+#endif
     h = fm_item_top(fm_count) + 3;
     if (which == MN_FILE) {
         x = 2;
@@ -2761,8 +2959,9 @@ static void dlg_open(int kind, int w, int h, const char *title)
     GrSetWMProperties(dlg, &p);
 #if SXLINUX
     /* the wheel too, for the Open list (it reaches only windows that ask) */
+    /* BUTTON_UP: for a drag in the text box */
     GrSelectEvents(dlg, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
-                   GR_EVENT_MASK_WHEEL);
+                   GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_WHEEL);
 #else
     GrSelectEvents(dlg, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN);
 #endif
@@ -2901,6 +3100,19 @@ static void fd_draw_list(void)
 #define FD_FIELD_Y  (FD_LIST_Y + FD_ROWS * FD_ROW_H + 16)
 #define FD_BTN_Y    (FD_H - BTN_H - 10)
 
+#if SXLINUX
+static void fd_draw_field(void)
+{
+    field_draw(&fd_f, dlg, 78, FD_FIELD_Y + 2, FD_W - 76 - 12, 16, 1);
+}
+
+/* fd_name has another name in it */
+static void fd_new_name(int select_all)
+{
+    field_init(&fd_f, fd_name, sizeof(fd_name) - 1, select_all);
+}
+#else
+#define fd_new_name(sel)
 static void fd_draw_field(void)
 {
     int fx = 76, fw = FD_W - fx - 8;
@@ -2914,6 +3126,7 @@ static void fd_draw_field(void)
     GrLine(dlg, ugc, fx + 5 + ui_text_w(s), FD_FIELD_Y + 4,
            fx + 5 + ui_text_w(s), FD_FIELD_Y + 4 + ufont_h - 1);
 }
+#endif
 
 static void fd_draw(void)
 {
@@ -2962,6 +3175,7 @@ static void fd_show(int kind)
     else
         fd_name[0] = '\0';
     fd_name[sizeof(fd_name) - 1] = '\0';
+    fd_new_name(1);
     fd_scan();
     dlg_open(kind, FD_W, FD_H, kind == D_OPEN ? "Open" : "Save As");
 }
@@ -2992,6 +3206,7 @@ static void fd_ok(void)
     if (!strcmp(fd_name, "..")) {
         fd_up();
         fd_name[0] = '\0';
+        fd_new_name(0);
         fd_scan();
         fd_draw();
         return;
@@ -3001,6 +3216,7 @@ static void fd_ok(void)
         strncpy(fd_dir, path, sizeof(fd_dir) - 1);
         fd_dir[sizeof(fd_dir) - 1] = '\0';
         fd_name[0] = '\0';
+        fd_new_name(0);
         fd_scan();
         fd_draw();
         return;
@@ -3048,6 +3264,7 @@ static void fd_pick(int k, int open_it)
         return;
     fd_sel = k;
     strcpy(fd_name, fd_names[k]);
+    fd_new_name(0);
     fd_draw_list();
     fd_draw_field();
     if (open_it || fd_isdir[k])
@@ -3063,11 +3280,13 @@ static void fd_key(int ch)
         after_ask = AFTER_NONE;
     } else if (ch == MWKEY_ENTER || ch == '\r' || ch == '\n') {
         fd_ok();
+#if !SXLINUX
     } else if (ch == MWKEY_BACKSPACE || ch == 8) {
         if (len > 0) {
             fd_name[len - 1] = '\0';
             fd_draw_field();
         }
+#endif
     } else if (ch == MWKEY_UP || ch == MWKEY_DOWN) {
         int k = fd_sel + (ch == MWKEY_UP ? -1 : 1);
 
@@ -3079,13 +3298,20 @@ static void fd_key(int ch)
             fd_top = k - FD_ROWS + 1;
         fd_sel = k;
         strcpy(fd_name, fd_names[k]);
+        fd_new_name(0);
         fd_draw_list();
         fd_draw_field();
+#if SXLINUX
+    } else if (field_key(&fd_f, ch, NULL)) {
+        fd_draw_field();
+    }
+#else
     } else if (ch >= 32 && ch < 127 && len < (int)sizeof(fd_name) - 1) {
         fd_name[len] = ch;
         fd_name[len + 1] = '\0';
         fd_draw_field();
     }
+#endif
 }
 
 #if SXLINUX
@@ -3129,6 +3355,10 @@ static void fd_button(int x, int y, GR_TIMEOUT t)
             fd_click_time = t;
             fd_pick(k, dbl);
         }
+#if SXLINUX
+    } else if (in_box(x, y, 76, FD_FIELD_Y, FD_W - 76 - 8, 20)) {
+        field_click(&fd_f, x - 78);
+#endif
     } else if (in_box(x, y, FD_W - 2 * BTN_W - 16, FD_BTN_Y, BTN_W, BTN_H)) {
         fd_ok();
     } else if (in_box(x, y, FD_W - BTN_W - 8, FD_BTN_Y, BTN_W, BTN_H)) {

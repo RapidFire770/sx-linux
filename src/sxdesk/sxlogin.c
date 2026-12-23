@@ -132,22 +132,11 @@ static void sunken(int x, int y, int w, int h)
 
 static void draw_field(int i)
 {
-	struct field f = fld[i].f;
-	char stars[LINE + 1];
-	int n;
-
 	if (!fld[i].on)
 		return;
-	if (fld[i].secret) {
-		n = strlen(fld[i].s);
-		memset(stars, '*', n);
-		stars[n] = '\0';
-		f.s = stars;
-	}
 	sunken(fld[i].x, fld[i].y, fld[i].w, FIELD_H);
-	field_draw(&f, win, fld[i].x + 2, fld[i].y + 2, fld[i].w - 4, FIELD_H - 4,
+	field_draw(&fld[i].f, win, fld[i].x + 2, fld[i].y + 2, fld[i].w - 4, FIELD_H - 4,
 		   i == focus && mode != M_POWER);
-	fld[i].f.off = f.off;
 }
 
 static void draw_button(int i)
@@ -674,8 +663,10 @@ int main(void)
 	}
 	gc = GrNewGC();
 	GrSetGCUseBackground(gc, GR_FALSE);
-	for (i = 0; i < NF; i++)
+	for (i = 0; i < NF; i++) {
 		field_init(&fld[i].f, fld[i].s, LINE, 0);
+		fld[i].f.secret = fld[i].secret;
+	}
 
 	/* a new card: root has no password, or there is no user yet */
 	need_root = !get_field(SHADOW, "root", 1, hash, sizeof(hash)) || !hash[0];

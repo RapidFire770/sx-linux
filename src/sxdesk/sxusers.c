@@ -41,10 +41,10 @@
 #include "nano-X.h"
 
 static GR_GC_ID gc;
+#include "sxtheme.h"
 #include "sxfield.h"
 #include "sxpaint.h"
 #include "sxradio.h"
-#include "sxtheme.h"
 #include "sxacct.h"
 #define CHOICE_MAX	2
 #define CHOICE_VALS	64
@@ -761,7 +761,6 @@ static char d_text[3][100], d_say[100];
 static int d_err;
 static struct {
 	const char *label;
-	int secret;
 	char s[LINE + 1];
 	struct field f;
 } df[DF];
@@ -773,17 +772,7 @@ static void (*after)(void);		/* what waits for the password */
 
 static void d_field(int i)
 {
-	struct field f = df[i].f;
-	char stars[LINE + 1];
-	int n = strlen(df[i].s);
-
-	if (df[i].secret) {
-		memset(stars, '*', n);
-		stars[n] = '\0';
-		f.s = stars;
-	}
-	field_draw(&f, dlg, DF_X + 2, DF_Y(i) + 2, d_w - DF_X - 16, FIELD_H - 4, i == d_foc);
-	df[i].f.off = f.off;
+	field_draw(&df[i].f, dlg, DF_X + 2, DF_Y(i) + 2, d_w - DF_X - 16, FIELD_H - 4, i == d_foc);
 	sunken(dlg, DF_X, DF_Y(i), d_w - DF_X - 12, FIELD_H);
 }
 
@@ -865,7 +854,7 @@ static void d_line(const char *s)
 static void d_add(const char *l, int secret)
 {
 	df[d_nf].label = l;
-	df[d_nf].secret = secret;
+	df[d_nf].f.secret = secret;
 	df[d_nf].s[0] = '\0';
 	field_init(&df[d_nf].f, df[d_nf].s, LINE, 0);
 	d_nf++;

@@ -356,7 +356,6 @@ static const char help_text[] =
 
 static GR_WINDOW_ID desk, bar, dlg, rdlg, cal;
 static GR_GC_ID gc, gcb;		/* gc: text etc, gcb: bitmaps */
-#include "sxfield.h"
 static int scr_w, scr_h;
 
 struct menu {
@@ -431,6 +430,16 @@ static int exit_code;
 #define exit_code	0
 #endif
 
+#ifdef SXLINUX
+/* a session starts and ends with nothing copied: it may be private, and
+ * what is in /tmp takes memory */
+static void empty_clipboard(void)
+{
+	SxClipNew();
+	SxClipDone();
+}
+#endif
+
 static void exitwait(void)
 {
 	signal(SIGCHLD, SIG_IGN);
@@ -438,6 +447,9 @@ static void exitwait(void)
 	/* let the programs we started finish before the shell gets the tty */
 	while (waitpid(-1, NULL, 0) != -1)
 		continue;
+#ifdef SXLINUX
+	empty_clipboard();
+#endif
 	exit(exit_code);
 }
 
@@ -832,6 +844,9 @@ static GR_COLOR hl_col = C_NAVY;	/* selected menu item, from the theme */
 static GR_COLOR hl_text = C_WHITE;	/* its text */
 static GR_COLOR hl_face = C_NAVY;	/* hl_col, or black if it's too light
 					   to read on the grey face */
+#define C_SEL		hl_col
+#define C_SELTEXT	hl_text
+#include "sxfield.h"
 static volatile int reload_wanted;	/* SIGUSR1 from the Settings program */
 
 static void load_settings(void)
@@ -4103,6 +4118,9 @@ int main(int argc, char **argv)
 		snprintf(env, sizeof(env), PID_ENV "=%d", (int)getpid());
 		putenv(env);
 	}
+#ifdef SXLINUX
+	empty_clipboard();
+#endif
 	load_settings();
 	load_apps();
 	load_icons();

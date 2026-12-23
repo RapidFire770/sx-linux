@@ -28,9 +28,9 @@ all: sxwin libnano-X.a sxwtest
 sxwin: $(SRV)
 	$(CC) $(LDSTATIC) $(CFLAGS) -o $@ $(SRV)
 
-libnano-X.a: lib.o
+libnano-X.a: lib.o clip.o
 	rm -f $@
-	$(AR) rcs $@ lib.o
+	$(AR) rcs $@ lib.o clip.o
 
 sxwtest: sxwtest.o libnano-X.a
 	$(CC) $(LDSTATIC) $(CFLAGS) -o $@ sxwtest.o libnano-X.a

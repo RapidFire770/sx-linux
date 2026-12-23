@@ -1404,7 +1404,7 @@ static void key(int ch)
 {
 	int old = sel;
 
-	if (ch != MWKEY_ENTER && ch != '\n' && ch != MWKEY_ESCAPE)
+	if (ch != MWKEY_ENTER && ch != '\n' && ch != MWKEY_ESCAPE && ch != 3)
 		not_saved();
 	if (pages_focus) {
 		if (ch == MWKEY_ENTER || ch == '\n')

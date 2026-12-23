@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 #include <math.h>
 #include "nano-X.h"
@@ -47,6 +48,10 @@ static GR_RECT btn_rects[ROWS][COLS];
 static void redraw(void);
 static void draw_display(void);
 static const char *key_label(GR_KEY key);
+#if SXLINUX
+static void copy_number(void);
+static void paste_number(void);
+#endif
 static void press_button(const char *label);
 static void compute_equal(void);
 static void apply_pending(double val);
@@ -158,7 +163,19 @@ int main(int argc, char **argv) {
                 break;
 
             case GR_EVENT_TYPE_KEY_DOWN: {
-                const char *lbl = key_label(event.keystroke.ch);
+                const char *lbl;
+#if SXLINUX
+                if (event.keystroke.ch == 3) {
+                    copy_number();
+                    break;
+                }
+                if (event.keystroke.ch == 22) {
+                    paste_number();
+                    draw_display();
+                    break;
+                }
+#endif
+                lbl = key_label(event.keystroke.ch);
                 if (lbl) {
                     press_button(lbl);
                     draw_display();
@@ -257,6 +274,43 @@ static const char *key_label(GR_KEY key) {
     }
     return NULL;
 }
+
+#if SXLINUX
+/* Ctrl+C: the number on the display. Ctrl+V: the number that was copied, as
+ * if it was typed. "1,234.50", "$20" and a number with spaces around it are
+ * fine too; anything else is no number, and nothing happens */
+static void copy_number(void) {
+    SxClipPutText(display, strlen(display));
+}
+
+static void paste_number(void) {
+    char *t = SxClipText(200), *s = t, b[64], *end;
+    int n = 0;
+
+    if (!t)
+        return;
+    while (*s == '$' || isspace((unsigned char)*s))
+        s++;
+    for (; *s && n < (int)sizeof(b) - 1; s++) {
+        if (*s == ',' && n && isdigit((unsigned char)s[1]))
+            continue;
+        b[n++] = *s;
+    }
+    b[n] = '\0';
+    if ((isdigit((unsigned char)b[0]) || strchr("+-.", b[0])) && strncasecmp(b, "0x", 2)) {
+        double v = strtod(b, &end);
+
+        while (isspace((unsigned char)*end))
+            end++;
+        if (end != b && !*end && fabs(v) < 1e15) {  /* more doesn't fit */
+            set_display_from_double(v);
+            entering = 1;
+            dot_entered = strpbrk(display, ".e") != NULL;
+        }
+    }
+    free(t);
+}
+#endif
 
 /* the number shown at the top */
 static void draw_display(void) {
