@@ -394,6 +394,16 @@ SX-ELKS programs port with small changes; the server underneath is new.
   select `GR_EVENT_MASK_WHEEL`; a minimized window is a frame that is
   unmapped with its client still mapped (sxdesk's taskbar uses this);
   `GrGrabKey` hotkeys work (Ctrl+Esc sends `MWKEY_LMETA`).
+- Not Nano-X's: when the window with the keyboard is closed, minimized or
+  hidden, the one behind it becomes active (`focus_next` in `win.c`): the
+  top framed window still shown, and in it the child that had the keyboard
+  last (`keys`), such as a dialog; with none left the bottom window, the
+  desktop. So a program doesn't pass the focus on when it closes a window.
+  One that wants it back in a certain place (sxdesk after a menu:
+  `give_back_focus`) must set it *before* it destroys its own window, or a
+  title bar lights up for nothing. The repeats of a key that was held
+  while the focus moved this way are dropped (`held` in `input.c`), so one
+  Enter or Alt+F4 doesn't go on into the next window.
 - Four fonts (`sx_fonts[]` in `common.h`; a request's font is its index,
   a GrCreateFontEx id is the index + 1): `System` (Microwindows'
   winFreeSansSerif 11x13, MPL/GPL), `SystemFixed` (X 6x13, public

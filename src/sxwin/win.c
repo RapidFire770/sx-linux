@@ -13,6 +13,8 @@
  *   focus window, to one program only.
  * - UPDATE events go to the window that changed, CHLD_UPDATE to its
  *   parent.
+ * - When the window with the keyboard goes away, the one behind it gets
+ *   it (focus_next), as on Windows 95. Nano-X left it with none.
  * What is different: a top-level window keeps its picture, so it is
  * exposed once, when first shown, not each time something uncovers it.
  *
@@ -25,6 +27,7 @@
 #include "common.h"
 
 struct win *root, *focus;
+int focus_jumps;		/* grows when focus_next() moves the focus */
 long win_serial;			/* grows when any window changes */
 int buttons;			/* buttons held now */
 GR_KEYMOD modifiers;
@@ -33,6 +36,7 @@ static struct win *hash[256];
 static struct win *mousewin;	/* window under the pointer */
 static struct win *grabwin;	/* implicit grab: gets the mouse */
 static struct grab *grabs;	/* GrGrabKey */
+static struct client *leaving;	/* its windows are being destroyed */
 
 #define MAXCLIP 128
 
@@ -496,7 +500,7 @@ void destroy_win(struct win *w)
 		unmap_win(w);
 	deliver_update(w, GR_UPDATE_DESTROY);
 	if (focus && inside(focus, w))
-		set_focus(root);
+		focus_next();
 	if (mousewin && inside(mousewin, w))
 		mousewin = NULL;
 	if (grabwin && inside(grabwin, w))
@@ -583,8 +587,12 @@ void unmap_win(struct win *w)
 		damage(o.x0, o.y0, o.x1, o.y1);
 	else if (drawable(w->parent))
 		expose(w->parent, o);
-	if (focus && inside(focus, w))
-		set_focus(w->parent == root || w->client ? root : w->parent);
+	if (focus && inside(focus, w)) {
+		if (w->parent == root || w->frame)
+			focus_next();
+		else
+			set_focus(w->parent);
+	}
 	if (grabwin && inside(grabwin, w))
 		grabwin = NULL;
 	deliver_update(w, GR_UPDATE_UNMAP);
@@ -780,10 +788,43 @@ void set_focus(struct win *w)
 	if (w == focus)
 		return;
 	focus = w;
+	if (frame_of(w))
+		frame_of(w)->keys = w->id;
 	if (old)
 		general(old, GR_EVENT_TYPE_FOCUS_OUT, w);
 	general(w, GR_EVENT_TYPE_FOCUS_IN, old);
 	wm_focus_changed(old ? frame_of(old) : NULL, frame_of(w));
+}
+
+/*
+ * The window with the keyboard is closed, minimized or hidden: the next
+ * one behind it becomes the active one, and the keyboard goes where it
+ * was in there (a dialog, say). With none left on the screen the desktop
+ * gets it, the window at the very bottom.
+ */
+void focus_next(void)
+{
+	struct win *f, *w, *t, *bottom = root;
+
+	focus_jumps++;
+	for (f = root->child; f; f = f->sib) {	/* top to bottom */
+		if (!f->mapped || f->inputonly)
+			continue;
+		w = f->client;
+		if (!w) {		/* a menu, the taskbar, the desktop */
+			if (!leaving || f->owner != leaving)
+				bottom = f;
+			continue;
+		}
+		/* a program that ends is losing its other windows too */
+		if (!w->mapped || (leaving && w->owner == leaving) ||
+		    (w->props & GR_WM_PROPS_NOFOCUS))
+			continue;
+		t = find_win(f->keys);
+		set_focus(t && inside(t, w) && realized(t) ? t : w);
+		return;
+	}
+	set_focus(bottom);
 }
 
 void close_req(struct win *w)
@@ -1102,6 +1143,7 @@ void client_gone(struct client *c)
 			gp = &g->next;
 		}
 	/* its windows: destroying one can free others, so start over */
+	leaving = c;
 	while (again) {
 		again = 0;
 		for (i = 0; i < 256 && !again; i++)
@@ -1114,6 +1156,7 @@ void client_gone(struct client *c)
 				}
 			}
 	}
+	leaving = NULL;
 	/* and its interest in other programs' windows */
 	for (i = 0; i < 256; i++)
 		for (w = hash[i]; w; w = w->hashnext)

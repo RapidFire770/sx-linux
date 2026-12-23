@@ -1596,6 +1596,15 @@ static int task_at(int px)
 	return i;
 }
 
+/* hide a window; the display server makes the one behind it active */
+static void minimize(struct task *t)
+{
+	GrUnmapWindow(t->cont);
+#ifndef SXLINUX
+	GrSetFocus(desk);
+#endif
+}
+
 /* Restore, Minimize or Close from a taskbar button's menu */
 static void task_action(char act)
 {
@@ -1612,8 +1621,7 @@ static void task_action(char act)
 		raise_bar();
 		break;
 	case A_TASK_MIN:
-		GrUnmapWindow(t->cont);
-		GrSetFocus(desk);
+		minimize(t);
 		break;
 	case A_TASK_CLOSE:
 		GrCloseWindow(t->client);	/* the program is asked to close */
@@ -1634,9 +1642,8 @@ static void task_click(int px)
 		GrMapWindow(t->cont);
 		GrRaiseWindow(t->cont);
 		GrSetFocus(t->client);
-	} else if (task_active(t)) {		/* minimize */
-		GrUnmapWindow(t->cont);
-		GrSetFocus(desk);
+	} else if (task_active(t)) {
+		minimize(t);
 	} else {				/* bring to the front */
 		GrRaiseWindow(t->cont);
 		GrSetFocus(t->client);
@@ -2668,6 +2675,26 @@ static void draw_menu_area(struct menu *m, int ex, int ey, int ew, int eh)
 	}
 }
 
+#ifdef SXLINUX
+/*
+ * A menu or the calendar is about to close: the keyboard goes back to the
+ * window that had it, unless another one has taken it already. It has to
+ * go before the menu does: when the window with the keyboard closes, the
+ * display server gives it to the window in front, but it may have been
+ * the desktop that had it.
+ */
+static void give_back_focus(GR_WINDOW_ID from, GR_WINDOW_ID to)
+{
+	GR_WINDOW_INFO wi;
+
+	if (!to || GrGetFocus() != from)
+		return;
+	GrGetWindowInfo(to, &wi);
+	if (wi.wid == to && wi.mapped)
+		GrSetFocus(to);
+}
+#endif
+
 static void close_menu(int level)
 {
 	struct menu *m = &menus[level];
@@ -2678,6 +2705,12 @@ static void close_menu(int level)
 		hover_pending = 0;
 	if (!m->wid)
 		return;
+#ifdef SXLINUX
+	if (level == 0) {
+		give_back_focus(m->wid, menu_prev_focus);
+		menu_prev_focus = 0;
+	}
+#endif
 	GrDestroyWindow(m->wid);
 	m->wid = 0;
 	if (level == 2) {		/* back to the menu it came from */
@@ -3263,7 +3296,9 @@ static void close_runbox(void)
 	if (rdlg)
 		GrDestroyWindow(rdlg);
 	rdlg = 0;
+#ifndef SXLINUX
 	GrSetFocus(desk);
+#endif
 }
 
 /*
@@ -3682,15 +3717,19 @@ static void draw_net(int all)
 }
 #endif
 
-static void close_calendar(int give_back_focus)
+static void close_calendar(int give_back)
 {
 	GR_WINDOW_INFO wi;
 
 	if (!cal)
 		return;
+#ifdef SXLINUX
+	give_back_focus(cal, cal_prev_focus);
+	cal_prev_focus = 0;
+#endif
 	GrDestroyWindow(cal);
 	cal = 0;
-	if (give_back_focus && cal_prev_focus) {
+	if (give_back && cal_prev_focus) {
 		GrGetWindowInfo(cal_prev_focus, &wi);
 		if (wi.wid == cal_prev_focus && wi.mapped)
 			GrSetFocus(cal_prev_focus);

@@ -114,6 +114,8 @@ brings one back.
 - Drag a window until the pointer touches the left or right side of the
   screen, and it fills that half. With a window on each half, drag the edge
   between them to resize both.
+- Close or minimize a window, and the one behind it becomes the active one:
+  what you type goes there.
 
 **Cut, copy and paste.** What you cut or copy in one program can be pasted in
 any other, until you cut or copy something else or sign out.

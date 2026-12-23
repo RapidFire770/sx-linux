@@ -77,6 +77,7 @@ struct win {
 	int maximized;
 	int snapped;		/* 1 left half, 2 right half of the screen */
 	int rx, ry, rw, rh;	/* frame before it was maximized or snapped */
+	GR_WINDOW_ID keys;	/* a frame: the window in it last typed into */
 	struct win *hashnext;
 };
 
@@ -171,6 +172,7 @@ extern int ptr_x, ptr_y;
 
 /* win.c */
 extern struct win *root, *focus;
+extern int focus_jumps;
 extern long win_serial;
 extern int buttons;
 extern GR_KEYMOD modifiers;
@@ -197,6 +199,7 @@ void select_events(struct win *w, struct client *c, GR_EVENT_MASK mask);
 GR_EVENT_MASK sel_mask(struct win *w, struct client *c);
 void deliver_update(struct win *w, int utype);
 void set_focus(struct win *w);
+void focus_next(void);
 void mouse_event(int x, int y, int newbuttons);
 void key_event(GR_WINDOW_ID wid, GR_KEY key, GR_KEYMOD mods, int scancode,
 	int pressed);
