@@ -675,6 +675,10 @@ static void key(int ch)
 	if (ch >= 'a' && ch <= 'z')		/* FAT labels are upper case */
 		ch = toupper(ch);
 	if (field_key(&nf, ch, "*?.,;:/\\|+=<>[]\"")) {
+		char *p;
+
+		for (p = name; *p; p++)		/* what was pasted, too */
+			*p = toupper((unsigned char)*p);
 		if (armed) {
 			armed = 0;
 			draw_buttons();

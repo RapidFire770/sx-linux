@@ -36,7 +36,7 @@ sxmsg: sxmsg.c $(LIBS)
 sxfiles: sxfiles.c fileicons.h sxfield.h sxpaint.h sxopl.h sxusb.h sxuser.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxfiles.c $(LIBS)
 
-sxset: sxset.c sxconf.h sxpaint.h sxopl.h sxradio.h $(LIBS)
+sxset: sxset.c sxconf.h sxfield.h sxpaint.h sxopl.h sxradio.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxset.c $(LIBS)
 
 sxfract: sxfract.c $(LIBS)

@@ -572,6 +572,9 @@ void GrUngrabKey(GR_WINDOW_ID wid, GR_KEY key)
 
 /* ---- events ---- */
 
+static GR_KEYMOD last_mods;	/* of the last key or click */
+static GR_BUTTON last_down;	/* the button of that click */
+
 static int pop_event(GR_EVENT *ep)
 {
 	if (!evcount)
@@ -579,7 +582,88 @@ static int pop_event(GR_EVENT *ep)
 	*ep = evq[evhead];
 	evhead = (evhead + 1) % evcap;
 	evcount--;
+	if (ep->type == GR_EVENT_TYPE_KEY_DOWN)
+		last_mods = ep->keystroke.modifiers;
+	if (ep->type == GR_EVENT_TYPE_BUTTON_DOWN) {
+		last_mods = ep->button.modifiers;
+		last_down = ep->button.changebuttons;
+	}
 	return 1;
+}
+
+/* were Shift, Ctrl or Alt down (MWKMOD_...) at the key or click that the
+ * program got last: for a part of it that only gets the key itself */
+GR_KEYMOD SxKeyMods(void)
+{
+	return last_mods;
+}
+
+/*
+ * A drag that began with a click in wid, which has to select
+ * BUTTON_DOWN and BUTTON_UP. Waits until the mouse has moved, puts where
+ * it is into x and y and returns 1, or returns 0 once the button is up.
+ * The program doesn't get that release: a drag that ends over its OK
+ * button didn't press it. Everything else that happens meanwhile stays
+ * in the queue for GrGetNextEvent. So a text box can select text with
+ * the mouse without help from the program it is in.
+ */
+int SxTrackMouse(GR_WINDOW_ID wid, GR_COORD *x, GR_COORD *y)
+{
+	static GR_WINDOW_ID on;
+	static GR_EVENT_MASK mask;
+	static int up, loose;
+	int i, k, got = 0;
+
+	if (sock < 0)
+		return 0;
+	if (on != wid) {
+		GR_WINDOW_INFO wi;
+
+		if (last_down & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN))
+			return 0;	/* the wheel is never let go */
+		GrGetWindowInfo(wid, &wi);
+		mask = wi.eventmask;
+		if (!(mask & GR_EVENT_MASK_BUTTON_UP))
+			return 0;	/* it would wait for ever */
+		on = wid;
+		up = loose = 0;
+		GrSelectEvents(wid, mask | GR_EVENT_MASK_MOUSE_MOTION);
+	}
+	for (;;) {
+		for (i = k = 0; i < evcount; i++) {
+			GR_EVENT *ev = &evq[(evhead + i) % evcap];
+
+			if (!up && ev->type == GR_EVENT_TYPE_MOUSE_MOTION &&
+			    ev->mouse.wid == wid) {
+				/* a move and the release at once: that comes
+				 * next. If it doesn't, it got lost (the screen
+				 * was at another console) */
+				if (!ev->mouse.buttons && ++loose > 1)
+					up = 1;
+				*x = ev->mouse.x;
+				*y = ev->mouse.y;
+				got = 1;
+				continue;	/* out of the queue */
+			}
+			if (!up && ev->type == GR_EVENT_TYPE_BUTTON_UP) {
+				up = 1;
+				continue;
+			}
+			evq[(evhead + k++) % evcap] = *ev;
+		}
+		evcount = k;
+		if (got)
+			return 1;
+		if (up) {
+			on = 0;
+			GrSelectEvents(wid, mask);
+			return 0;
+		}
+		simple(SX_IDLE, events_read);	/* show what was drawn */
+		GrFlush();
+		sent_since_idle = 0;
+		read_some(1);
+	}
 }
 
 /*

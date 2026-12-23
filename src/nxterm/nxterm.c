@@ -57,6 +57,9 @@
 #define GR_COLOR_WHITE MWRGB(255, 255, 255)
 
 #define _XOPEN_SOURCE 600
+#if SXLINUX
+#define _GNU_SOURCE
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -234,6 +237,8 @@ int     bgmode, escstate, curx, cury, curon, curvis;
 int     savx, savy, wrap, style;
 #if SXLINUX
 static int wrapnext;            /* the last column was written: wrap first */
+static int wrapcr;              /* ... and then came so many CRs */
+static int raw_input(void);
 #endif
 int     col, row, colmask = 0x7f, rowmask = 0x7f;
 int     sbufcnt = 0;
@@ -300,6 +305,13 @@ static unsigned char sh_sat[MAXROW][MAXCOL];
 static int sh_defer;            /* in a piece of output: draw at the end */
 static int sh_pending;          /* the copy may differ from the window */
 static int sh_erased;           /* cells erased in this piece of output */
+/*
+ * SX-Linux: a row whose text goes on in the next one, because the line was
+ * longer than the window is wide (which was that many columns); 0 for any
+ * other. Copy gives such a line in one piece, or a long command would turn
+ * into two when it's pasted.
+ */
+static unsigned char sh_wr[MAXROW];
 static void sh_sync(void);
 
 /*
@@ -441,6 +453,8 @@ sh_text(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, void *str, int n,
         }
         memcpy(&sh_ch[r][c], s, i);
         memset(&sh_at[r][c], sh_colour(sh_fg) | (sh_colour(sh_bg) << 4), i);
+        if (c + i >= col)
+            sh_wr[r] = 0;
     }
     if (sh_defer) {
         sh_pending = 1;
@@ -487,6 +501,8 @@ sh_fill(GR_WINDOW_ID w, GR_GC_ID gc, int x, int y, int wd, int ht)
         for (r = r0; r < r1; r++) {
             memset(&sh_ch[r][c0], ' ', c1 - c0);
             memset(&sh_at[r][c0], c, c1 - c0);
+            if (c1 >= col)
+                sh_wr[r] = 0;
         }
     }
     if (sh_defer) {
@@ -619,6 +635,8 @@ sh_copy(GR_WINDOW_ID d, GR_GC_ID gc, int x, int y, int wd, int ht,
                 memmove(&sh_sch[r + dr][c0 + dc], &sh_sch[r][c0], n);
                 memmove(&sh_sat[r + dr][c0 + dc], &sh_sat[r][c0], n);
             }
+            if (c1 + dc >= col)
+                sh_wr[r + dr] = dc ? 0 : sh_wr[r];
 #endif
         }
     } else {
@@ -630,6 +648,8 @@ sh_copy(GR_WINDOW_ID d, GR_GC_ID gc, int x, int y, int wd, int ht,
                 memmove(&sh_sch[r + dr][c0 + dc], &sh_sch[r][c0], n);
                 memmove(&sh_sat[r + dr][c0 + dc], &sh_sat[r][c0], n);
             }
+            if (c1 + dc >= col)
+                sh_wr[r + dr] = dc ? 0 : sh_wr[r];
 #endif
         }
     }
@@ -644,6 +664,7 @@ sh_clear(GR_WINDOW_ID w, int exposures)
     memset(sh_ch, ' ', sizeof(sh_ch));
     memset(sh_at, sh_colour(stdforeground) | (sh_colour(stdbackground) << 4),
            sizeof(sh_at));
+    memset(sh_wr, 0, sizeof(sh_wr));
     if (sh_defer) {             /* top: cleared, then written again */
         sh_pending = 1;
         sh_erased += MAXROW * MAXCOL;
@@ -673,6 +694,9 @@ static int hfirst, hcount;              /* oldest line, number of lines */
 static unsigned int hhead;              /* where the next line goes */
 static int view;                        /* lines scrolled back; 0 = live */
 static unsigned char hrow[MAXCOL];
+#if SXLINUX
+static unsigned char hwrap[HIST_LINES]; /* what sh_wr said */
+#endif
 
 static void
 hist_drop(void)
@@ -682,8 +706,10 @@ hist_drop(void)
 }
 
 static void
-hist_add(unsigned char *s, int n)
+hist_add(int r)
 {
+    unsigned char *s = sh_ch[r];
+    int     n = col;
     unsigned int end;
     int     k;
 
@@ -702,6 +728,9 @@ hist_add(unsigned char *s, int n)
     k = (hfirst + hcount) % HIST_LINES;
     hoff[k] = hhead;
     hlen[k] = n;
+#if SXLINUX
+    hwrap[k] = sh_wr[r];
+#endif
     memcpy(hbuf + hhead, s, n);
     hhead = end;
     hcount++;
@@ -721,6 +750,17 @@ disp_chars(int r)
         hrow[c] = c < n ? hbuf[hoff[k] + c] : ' ';
     return hrow;
 }
+
+#if SXLINUX
+/* does row r, as shown, go on in the next one: sh_wr */
+static int
+disp_wrap(int r)
+{
+    if (r >= view)
+        return sh_wr[r - view];
+    return hwrap[(hfirst + hcount - view + r) % HIST_LINES];
+}
+#endif
 
 /* paint the cells in an exposed rectangle from the copy */
 static void
@@ -1050,7 +1090,7 @@ vscrollup(int lines)
     hide_cursor();
     if (scrolltop == 0)         /* SX-ELKS: off the top: into the history */
         for (r = 0; r < lines && r < row; r++)
-            hist_add(sh_ch[r], col);
+            hist_add(r);
     GrCopyArea(w1, gc1, 0, scrolltop * fonh, winw,
                (scrollbottom - (scrolltop - 1) - lines - 1) * fonh, w1, 0,
                (scrolltop + lines) * fonh, MWROP_COPY);
@@ -1825,14 +1865,25 @@ esc0(unsigned char c)
     if (c >= ' ' && c != 127) {
         if (wrapnext) {
             wrapnext = 0;
+            sh_wr[cury] = col;
             curx = 0;
             if (++cury >= scrollbottom) {
                 vscrollup(1);
                 cury = scrollbottom - 1;
             }
         }
-    } else if (c != 0 && c != 7)
+    } else if (c != 0 && c != 7) {
+        /*
+         * While a long command is typed, the shell ends a full row with a
+         * CR and a newline, which arrive as CR CR LF. After a line of a
+         * program just as wide as the window there is only one CR (two
+         * for a DOS text file, but then the keys aren't read one by one).
+         */
+        if (c == 10 && wrapcr == 2 && curx == 0 && raw_input())
+            sh_wr[cury] = col;
+        wrapcr = c == 13 && (wrapnext || wrapcr) ? wrapcr + 1 : 0;
         wrapnext = 0;
+    }
 #endif
     switch (c) {
     case 0:
@@ -2066,22 +2117,40 @@ init(void)
 
 /*
  * SX-ELKS: select text with the mouse (drag), and a right-click menu with
- * Copy and Paste. The clipboard is a file the Text Editor shares. A
- * selection shows inverted; output to the terminal or a key drops it.
+ * Copy and Paste. The clipboard is a file the Text Editor shares.
+ * SX-Linux: Shift and the cursor keys select too, and the clipboard is the
+ * one of all programs (clip.c in ../sxwin), with Ctrl+Shift+C and
+ * Ctrl+Shift+V, since Ctrl+C stops a program. A selection shows inverted;
+ * output to the terminal or any other key drops it.
  * The menu window is drawn with the real Gr calls, written as (GrText)
  * etc., so it doesn't go into the screen copy.
  */
+#if !SXLINUX
 #define CLIP_FILE "/tmp/clipboard"
+#endif
 static int sel_on, sel_drag;            /* a selection shows; being dragged */
 static int sel_r0, sel_c0, sel_r1, sel_c1;      /* anchor and other end */
 static GR_WINDOW_ID pmenu;              /* the right-click menu */
 static GR_GC_ID pgc;
 static int pm_sel = -1;
+#if SXLINUX
+#define PM_W    158
+#else
 #define PM_W    96
+#endif
 #define PM_IH   18
-#define PM_N    2
-#define PM_H    (PM_N * PM_IH + 6)
+#if SXLINUX
+enum { PM_CUT, PM_COPY, PM_PASTE, PM_N };
+static const char *const pm_label[PM_N] = { "Cut", "Copy", "Paste" };
+static const char *const pm_accel[PM_N] = {
+    "Ctrl+Shift+X", "Ctrl+Shift+C", "Ctrl+Shift+V"
+};
+static int pm_on[PM_N];                 /* can it be done now */
+#else
+enum { PM_COPY, PM_PASTE, PM_N };
 static const char *const pm_label[PM_N] = { "Copy", "Paste" };
+#endif
+#define PM_H    (PM_N * PM_IH + 6)
 #define DRAG_EVENTS (GR_EVENT_MASK_BUTTON_DOWN | GR_EVENT_MASK_BUTTON_UP | \
         GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_KEY_DOWN | \
         GR_EVENT_MASK_FOCUS_IN | GR_EVENT_MASK_FOCUS_OUT | \
@@ -2209,23 +2278,122 @@ sel_end(void)
         sel_on = 0;
 }
 
+#if SXLINUX
+/* where the text of a row ends */
+static int
+sel_len(int r)
+{
+    unsigned char *ch = disp_chars(r);
+    int     n = col, w = disp_wrap(r);
+
+    while (n > 0 && ch[n - 1] == ' ')
+        n--;
+    return n > w ? n : w < col ? w : col;
+}
+
+/*
+ * Shift with a cursor key, Home or End: select from the cursor, or go on
+ * with what is selected. Left and Right go from line to line where the
+ * text ends, as in the Text Editor. Returns 0 for any other key.
+ */
+static int
+sel_key(int ch)
+{
+    int     r, c;
+
+    if (ch != MWKEY_LEFT && ch != MWKEY_RIGHT && ch != MWKEY_UP &&
+        ch != MWKEY_DOWN && ch != MWKEY_HOME && ch != MWKEY_END)
+        return 0;
+    if (sel_drag)
+        return 1;
+    hide_cursor();
+    if (!sel_on) {
+        sel_r0 = view ? row - 1 : cury;
+        sel_c0 = view ? sel_len(row - 1) : curx;
+        sel_r1 = sel_r0;
+        sel_c1 = sel_c0;
+        sel_on = 1;
+    }
+    r = sel_r1;
+    c = sel_c1;
+    switch (ch) {
+    case MWKEY_LEFT:
+        if (c > 0)
+            c--;
+        else if (r > 0) {
+            r--;
+            /* where a long line goes on is no place of its own */
+            c = sel_len(r) - (disp_wrap(r) != 0);
+        }
+        break;
+    case MWKEY_RIGHT:
+        if (c < sel_len(r) && !(disp_wrap(r) && c + 1 == sel_len(r)))
+            c++;
+        else if (r < row - 1) {
+            r++;
+            c = 0;
+        }
+        break;
+    case MWKEY_UP:
+        if (r > 0)
+            r--;
+        else
+            c = 0;
+        break;
+    case MWKEY_DOWN:
+        if (r < row - 1)
+            r++;
+        else
+            c = sel_len(r);
+        break;
+    case MWKEY_HOME:
+        c = 0;
+        break;
+    case MWKEY_END:
+        c = sel_len(r);
+        break;
+    }
+    sel_invert();                       /* the old one off, the new one on */
+    sel_r1 = r;
+    sel_c1 = c;
+    sel_invert();
+    return 1;
+}
+#endif
+
 /* write the selected text to the clipboard, spaces at line ends dropped */
 static void
 sel_copy(void)
 {
     int     r0, c0, r1, c1, r, a, b;
+#if !SXLINUX
     FILE   *f;
+#endif
 
     if (!sel_order(&r0, &c0, &r1, &c1))
         return;
+#if SXLINUX
+    SxClipNew();
+#else
     f = fopen(CLIP_FILE, "w");
     if (f == NULL)
         return;
+#endif
     for (r = r0; r <= r1; r++) {
         a = r == r0 ? c0 : 0;
         unsigned char *ch = disp_chars(r);
 
         b = r == r1 ? c1 : col;
+#if SXLINUX
+        if (b > sel_len(r))
+            b = sel_len(r);
+        if (b > a)
+            SxClipAdd(SX_CLIP_TEXT, ch + a, b - a);
+        if (r != r1 && !disp_wrap(r))
+            SxClipAdd(SX_CLIP_TEXT, "\n", 1);
+    }
+    SxClipDone();
+#else
         while (b > a && ch[b - 1] == ' ')
             b--;
         if (b > a)
@@ -2234,8 +2402,190 @@ sel_copy(void)
             fputc('\n', f);
     }
     fclose(f);
+#endif
 }
 
+#if SXLINUX
+/* does the program get each key at once, and shows what is typed itself: the
+ * shell while a command is typed, vi, less. Not one that reads whole lines */
+static int
+raw_input(void)
+{
+    struct termios t;
+
+    return tcgetattr(termfd, &t) == 0 && !(t.c_lflag & (ICANON | ECHO));
+}
+
+/* is the shell waiting for a command, with the line being typed? */
+static int
+at_shell(void)
+{
+    char    b[40], name[16];
+    int     fd, n;
+    pid_t   g;
+
+    if (!raw_input() || (g = tcgetpgrp(termfd)) <= 0)
+        return 0;
+    snprintf(b, sizeof(b), "/proc/%d/comm", (int)g);
+    if ((fd = open(b, O_RDONLY)) < 0)
+        return 0;
+    n = read(fd, name, sizeof(name) - 1);
+    close(fd);
+    name[n > 0 ? n : 0] = '\0';
+    name[strcspn(name, "\n")] = '\0';
+    return !strcmp(name, "sh") || !strcmp(name, "ash") || !strcmp(name, "bash");
+}
+
+/*
+ * Is the selection in the command that is being typed? Then the shell can
+ * take it out: its cursor has to go 'move' characters to the left (or, if
+ * less than 0, to the right), then 'n' Backspaces. The Terminal doesn't
+ * know where the prompt ends, but the shell does and stops there.
+ */
+static int
+sel_typed(int *move, int *n)
+{
+    int     r0, c0, r1, c1, r;
+
+    if (view || sel_drag || !sel_order(&r0, &c0, &r1, &c1))
+        return 0;
+    /* on the cursor's line, all rows of it */
+    for (r = r0 < cury ? r0 : cury; r < r1 || r < cury; r++)
+        if (sh_wr[r] != col)
+            return 0;
+    r = sel_len(r1);
+    if (r1 == cury && r < curx)         /* spaces at the end */
+        r = curx;
+    if (c1 > r)
+        c1 = r;
+    *n = (r1 - r0) * col + c1 - c0;
+    *move = (cury - r1) * col + curx - c1;
+    return *n > 0 && at_shell();
+}
+
+/*
+ * What is being pasted: the shell gets it a piece at a time while its
+ * output is read, since the pty takes only so much. All at once lost the
+ * rest of a long text. A key stops it.
+ */
+#define PASTE_MS        20      /* between two pieces */
+#define PASTE_PIECE     510     /* a multiple of 3: see sel_delete */
+static char *paste_buf;
+static long paste_len, paste_at, paste_t;
+
+static void
+paste_stop(void)
+{
+    free(paste_buf);
+    paste_buf = NULL;
+}
+
+static void
+paste_feed(void)
+{
+    long    n = paste_len - paste_at;
+
+    if (n > PASTE_PIECE)
+        n = PASTE_PIECE;
+    paste_t = ms_now();
+    n = write(termfd, paste_buf + paste_at, n);
+    if (n > 0)
+        paste_at += n;
+    if (paste_at >= paste_len || (n < 0 && errno != EAGAIN && errno != EINTR))
+        paste_stop();
+}
+
+/* delete the selection from the command; 0 if it isn't in there */
+static int
+sel_delete(void)
+{
+    int     move, n, k, m;
+
+    if (!sel_typed(&move, &n))
+        return 0;
+    sel_clear();
+    paste_stop();
+    m = move > 0 ? move : -move;
+    if ((paste_buf = malloc(3 * m + n)) == NULL)
+        return 1;
+    for (k = 0; k < m; k++)
+        memcpy(paste_buf + 3 * k, move > 0 ? "\033[D" : "\033[C", 3);
+    memset(paste_buf + 3 * m, '\b', n);
+    paste_len = 3 * m + n;
+    paste_at = 0;
+    paste_feed();
+    return 1;
+}
+
+/* the files on the clipboard as words for the shell: their full names, in
+ * quotes where they need it; NULL if there are none */
+static char *
+paste_files(void)
+{
+    static const char plain[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "0123456789/._-+,:@%=";
+    int     fd = SxClipOpen(SX_CLIP_FILES);
+    char    dir[512], name[512], path[1026], *out = NULL, *p;
+    size_t  n = 0;
+    FILE   *f, *o;
+
+    if (fd < 0 || (f = fdopen(fd, "r")) == NULL)
+        return NULL;
+    o = open_memstream(&out, &n);
+    if (o && fgets(dir, sizeof(dir), f) && fgets(dir, sizeof(dir), f)) {
+        dir[strcspn(dir, "\n")] = '\0';
+        while (fgets(name, sizeof(name), f)) {
+            name[strcspn(name, "\n")] = '\0';
+            snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") ? dir : "", name);
+            if (ftell(o) > 0)
+                fputc(' ', o);
+            if (path[strspn(path, plain)] == '\0') {
+                fputs(path, o);
+                continue;
+            }
+            fputc('\'', o);
+            for (p = path; *p; p++)
+                if (*p == '\'')
+                    fputs("'\\''", o);
+                else
+                    fputc(*p, o);
+            fputc('\'', o);
+        }
+    }
+    fclose(f);
+    if (o)
+        fclose(o);
+    return out;
+}
+
+/* type the clipboard into the terminal, line ends as Enter */
+static void
+clip_paste(void)
+{
+    long    i, k = 0;
+
+    paste_stop();
+    paste_buf = paste_files();
+    if (!paste_buf)
+        paste_buf = SxClipText(1024 * 1024L);
+    if (!paste_buf)
+        return;
+    /* no control characters: an Esc or a Ctrl+D hidden in a text from
+     * somewhere could do anything */
+    for (i = 0; paste_buf[i]; i++) {
+        unsigned char c = paste_buf[i];
+
+        if (c == '\n')
+            c = '\r';
+        else if ((c < ' ' && c != '\t') || c == 127)
+            continue;
+        paste_buf[k++] = c;
+    }
+    paste_len = k;
+    paste_at = 0;
+    paste_feed();
+}
+#else
 /* type the clipboard into the terminal, line ends as Enter */
 static void
 clip_paste(void)
@@ -2255,13 +2605,18 @@ clip_paste(void)
     }
     fclose(f);
 }
+#endif
 
 static void
 pm_draw_item(int i)
 {
-    int     r0, c0, r1, c1;
     int     y = 3 + i * PM_IH;
+#if SXLINUX
+    int     on = pm_on[i];
+#else
+    int     r0, c0, r1, c1;
     int     on = (i == 0) ? sel_order(&r0, &c0, &r1, &c1) : 1;
+#endif
 
 #if SXLINUX
     (GrSetGCForeground)(pgc, i == pm_sel && on ? C_SEL : MWRGB(192, 192, 192));
@@ -2276,6 +2631,10 @@ pm_draw_item(int i)
 #endif
     (GrText)(pmenu, pgc, 18, y + 3, (void *)pm_label[i], strlen(pm_label[i]),
             GR_TFASCII | GR_TFTOP);
+#if SXLINUX
+    (GrText)(pmenu, pgc, 72, y + 3, (void *)pm_accel[i], strlen(pm_accel[i]),
+            GR_TFASCII | GR_TFTOP);
+#endif
 }
 
 static void
@@ -2310,6 +2669,10 @@ pm_close(void)
 static void
 pm_open(int x, int y)
 {
+#if SXLINUX
+    int     r0, c0, r1, c1;
+
+#endif
     pm_close();
     if (!pgc) {
         pgc = GrNewGC();
@@ -2322,6 +2685,11 @@ pm_open(int x, int y)
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     pm_sel = -1;
+#if SXLINUX
+    pm_on[PM_CUT] = sel_typed(&r0, &c0);
+    pm_on[PM_COPY] = sel_order(&r0, &c0, &r1, &c1);
+    pm_on[PM_PASTE] = SxClipHas(SX_CLIP_TEXT) || SxClipHas(SX_CLIP_FILES);
+#endif
     pmenu = GrNewWindow(w1, x, y, PM_W, PM_H, 0, MWRGB(192, 192, 192), 0);
     GrSelectEvents(pmenu, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
                    GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_MOUSE_MOTION);
@@ -2340,9 +2708,18 @@ static void
 pm_choose(int i)
 {
     pm_close();
-    if (i == 0)
+#if SXLINUX
+    if (i < 0 || !pm_on[i])
+        return;
+    if (i == PM_CUT) {
         sel_copy();
-    else if (i == 1) {
+        sel_delete();
+        return;
+    }
+#endif
+    if (i == PM_COPY)
+        sel_copy();
+    else if (i == PM_PASTE) {
         sel_clear();
         clip_paste();
     }
@@ -2578,9 +2955,12 @@ term_resize(int w, int h)
     if (cury >= nr) {           /* fewer rows: the top ones go to the history */
         k = cury - nr + 1;
         for (r = 0; r < k; r++)
-            hist_add(sh_ch[r], col);
+            hist_add(r);
         memmove(sh_ch[0], sh_ch[k], (MAXROW - k) * MAXCOL);
         memmove(sh_at[0], sh_at[k], (MAXROW - k) * MAXCOL);
+#if SXLINUX
+        memmove(sh_wr, sh_wr + k, MAXROW - k);
+#endif
         cury -= k;
         keep -= k;
         savy -= k;
@@ -2592,6 +2972,9 @@ term_resize(int w, int h)
         for (c = 0; c < MAXCOL; c++)
             if (r >= keep || c >= col)
                 sh_set(r, c, ' ', stdforeground, stdbackground);
+#if SXLINUX
+    memset(sh_wr + keep, 0, MAXROW - keep);
+#endif
     if (nr > row && hcount > 0 && scrolltop == 0) {
         /* more rows: the newest history lines come back at the top */
         k = nr - row;
@@ -2599,12 +2982,18 @@ term_resize(int w, int h)
             k = hcount;
         memmove(sh_ch[k], sh_ch[0], (MAXROW - k) * MAXCOL);
         memmove(sh_at[k], sh_at[0], (MAXROW - k) * MAXCOL);
+#if SXLINUX
+        memmove(sh_wr + k, sh_wr, MAXROW - k);
+#endif
         for (r = k - 1; r >= 0; r--) {
             int     last = (hfirst + hcount - 1) % HIST_LINES;
 
             for (c = 0; c < MAXCOL; c++)
                 sh_set(r, c, c < hlen[last] ? hbuf[hoff[last] + c] : ' ',
                        stdforeground, stdbackground);
+#if SXLINUX
+            sh_wr[r] = hwrap[last];
+#endif
             hhead = hoff[last];
             hcount--;
         }
@@ -2662,6 +3051,16 @@ term(void)
             goto got_event;
         }
 #endif
+#if SXLINUX
+        if (paste_buf) {        /* the next piece, soon */
+            if (ms_now() - paste_t >= PASTE_MS)
+                paste_feed();
+            GrGetNextEventTimeout(&wevent, PASTE_MS);
+            if (wevent.type == GR_EVENT_TYPE_TIMEOUT)
+                continue;
+            goto got_event;
+        }
+#endif
         if (havefocus && !view)
             draw_cursor();
 
@@ -2682,6 +3081,38 @@ got_event:
         case GR_EVENT_TYPE_KEY_DOWN:
             /* deal with special keys */
             kp = (GR_EVENT_KEYSTROKE *) & wevent;
+#if SXLINUX
+            if ((kp->modifiers & MWKMOD_CTRL) && (kp->modifiers & MWKMOD_SHIFT) &&
+                (kp->ch == 3 || kp->ch == 22 || kp->ch == 24)) {
+                pm_close();
+                if (kp->ch == 3) {      /* Ctrl+Shift+C */
+                    sel_copy();
+                } else if (kp->ch == 24) {      /* Ctrl+Shift+X */
+                    int     m, n;
+
+                    if (sel_typed(&m, &n)) {
+                        sel_copy();
+                        sel_delete();
+                    }
+                } else {                /* Ctrl+Shift+V */
+                    sel_clear();
+                    set_view(0);
+                    clip_paste();
+                }
+                break;
+            }
+            if ((kp->modifiers & MWKMOD_SHIFT) &&
+                !(kp->modifiers & (MWKMOD_CTRL | MWKMOD_ALT)) && sel_key(kp->ch)) {
+                pm_close();
+                break;
+            }
+            if ((kp->ch == MWKEY_DELETE || kp->ch == MWKEY_BACKSPACE ||
+                 kp->ch == 127) && sel_delete()) {
+                pm_close();
+                break;
+            }
+            paste_stop();
+#endif
             if (kp->ch & MWKEY_NONASCII_MASK)
                 if (termtype == ANSI) {
                     bufflen = do_special_key_ansi(buf, kp->ch, kp->modifiers);

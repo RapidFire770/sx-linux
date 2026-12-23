@@ -42,6 +42,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <limits.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -118,9 +119,9 @@ static void render_all(void);
 
 /* ---------- the tool bar ---------- */
 
-enum { B_OPEN, B_PRINT, B_IN, B_OUT, B_FIT, B_100, NBTN };
+enum { B_OPEN, B_COPY, B_PRINT, B_IN, B_OUT, B_FIT, B_100, NBTN };
 static const char *const btn_label[NBTN] = {
-	"Open", "Print", "Zoom in", "Zoom out", "Fit", "100%"
+	"Open", "Copy", "Print", "Zoom in", "Zoom out", "Fit", "100%"
 };
 #define BAR_WIDE(i)	((i) == B_PRINT)
 #include "../sxdesk/sxbar.h"
@@ -810,6 +811,30 @@ static int pick_wanted(const char *n)
 	return 0;
 }
 
+/* ---------- copying ---------- */
+
+/* the picture's file, as Files copies one: whole, whatever the zoom, and
+ * with no memory needed. Paint pastes the picture, Files makes a copy */
+static void copy_picture(void)
+{
+	char f[PATH_MAX], *n;
+
+	if (!nlv || !path[0])
+		return;
+	if (!realpath(path, f) || !(n = strrchr(f, '/'))) {
+		say("The file isn't there any more");
+		return;
+	}
+	SxClipNew();
+	SxClipAdd(SX_CLIP_FILES, "copy\n", 5);
+	SxClipAdd(SX_CLIP_FILES, f, n > f ? n - f : 1);
+	SxClipAdd(SX_CLIP_FILES, "\n", 1);
+	SxClipAdd(SX_CLIP_FILES, n + 1, strlen(n + 1));
+	SxClipAdd(SX_CLIP_FILES, "\n", 1);
+	SxClipAdd(SX_CLIP_TEXT, f, strlen(f));
+	say(SxClipDone() < 0 ? "There is no room to copy it" : "Copied");
+}
+
 /* ---------- printing ---------- */
 
 static void print_picture(void)
@@ -875,6 +900,9 @@ static void press(int b)
 		else
 			open_list();
 		break;
+	case B_COPY:
+		copy_picture();
+		break;
 	case B_PRINT:
 		print_picture();
 		break;
@@ -915,6 +943,7 @@ static void key(GR_KEY k)
 	case '1':		press(B_100); break;
 	case 'o': case 'O':	press(B_OPEN); break;
 	case 'p': case 'P':	press(B_PRINT); break;
+	case 3:			press(B_COPY); break;	/* Ctrl+C */
 	case MWKEY_LEFT:	pan_to(px - step, py); break;
 	case MWKEY_RIGHT:	pan_to(px + step, py); break;
 	case MWKEY_UP:		pan_to(px, py - step); break;

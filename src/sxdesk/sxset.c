@@ -2217,7 +2217,7 @@ static int network_key(int ch)
 		ch = '.';
 	if (ch > ' ' && ch < 127 && ch != '.' && (ch < '0' || ch > '9'))
 		return 1;
-	if (field_key(&net_field, ch, NULL)) {
+	if (field_key(&net_field, ch, "^0123456789.")) {
 		/* nothing after the end: changed() compares all of it */
 		s = cur.net4.a[net_f];
 		n = strlen(s);

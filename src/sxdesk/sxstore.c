@@ -118,6 +118,7 @@ static char status[80];
 
 static GR_WINDOW_ID win, dlg;
 static GR_GC_ID gc, gcb;
+#include "sxtheme.h"
 #include "sxfield.h"
 #include "sxpaint.h"
 #ifdef SXLINUX
@@ -233,7 +234,6 @@ static void button(GR_WINDOW_ID w, int x, int y, int wd, const char *label, int 
 
 #include "sxnet.h"
 #include "sxscroll.h"
-#include "sxtheme.h"
 
 static void set_status(const char *s);
 

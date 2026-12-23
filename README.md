@@ -115,6 +115,16 @@ brings one back.
   screen, and it fills that half. With a window on each half, drag the edge
   between them to resize both.
 
+**Cut, copy and paste.** What you cut or copy in one program can be pasted in
+any other, until you cut or copy something else or sign out.
+
+- Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste, and Ctrl+A selects
+  everything. In the Terminal hold Shift too: Ctrl+C stops a program there.
+- In a text box, such as a file's name or the Run box, select text with the
+  mouse, or with Shift and the arrows. A double click selects a word.
+- A file copied in Files is pasted as the file in Files, as the picture in
+  Paint, and as its name with the folder where text goes.
+
 **Next to the clock.** Click any of these for more:
 
 - The two small meters show how busy the processor is (green) and how much
@@ -162,7 +172,14 @@ and Linux) or ext2 (Linux only).
 *Start > System > Terminal, or the desktop icon*
 
 A command line in a window. The scroll bar and the mouse wheel go back 1000
-lines. Drag over text to select it, and right-click for Copy and Paste.
+lines.
+
+- Select text with the mouse, or with Shift and the arrows, Home and End.
+  Ctrl+Shift+C copies it and Ctrl+Shift+V pastes. A right-click has a menu
+  with the same.
+- In the command you are typing, Delete or Backspace removes what is
+  selected, and Ctrl+Shift+X cuts it.
+- Ctrl+C stops the program that runs.
 
 Put your own shortcuts in `.bashrc` in your home folder, such as
 `alias ll='ls -lha'`. They work in every Terminal you open after that. The
@@ -177,8 +194,8 @@ Type `sl` to send a steam train across the window.
 Files*
 
 - Cut, copy and paste with the Edit menu, a right-click or Ctrl+X, C and V.
-  The clipboard is shared with the Terminal.
-- Select with the mouse, or with Shift and the arrows, Home and End.
+- Select with the mouse, or with Shift and the arrows, Home and End. Ctrl+A
+  selects everything.
 - Edit > Word Wrap turns the wrapping of long lines on and off.
 - Edit > Markdown Preview shows a Markdown file laid out, with headings,
   lists and links. Esc goes back to editing.
@@ -202,6 +219,7 @@ Shows JPEG, PNG, BMP, GIF and PGM/PPM pictures.
 | Show the whole picture | Fit, or F |
 | Show it at full size | 100%, or 1 |
 | Move around | Drag the picture, use the arrows, or drag the blue box in the small overview in the corner. The picture follows when you let go, and Esc brings the box back |
+| Copy the picture | Copy, or Ctrl+C. Paste it in Paint, or in a folder in Files |
 | Stop a slow picture | Esc |
 
 A large photo takes a while on a 386: about 20 to 30 seconds for 12
@@ -225,6 +243,7 @@ colour, the right button in the second.
 | Fill an area | The paint can. "Near" also fills colours that are close, which is best for photos and scans |
 | Write | The text tool: click, then type. Pick the font and size below. Drag the text to move it, and click beside it when it is done |
 | Move or copy a part | Select it and drag it. Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste, also into another Paint window |
+| Paste from another program | Ctrl+V. A picture copied in Files or the Image Viewer comes in as a piece you can drag, and text as a new text |
 | Take a colour from the picture | The dropper |
 | Make another colour | Double-click one of the colours |
 | Turn, flip, resize, crop, brighten, or make it grey | The Image menu |
@@ -293,6 +312,7 @@ You can end your own programs. For the system's, an administrator types
 
 - **Calculator** (Start > Accessories): click the buttons or type. It works
   out each step as you go, like a pocket calculator, so 2 + 3 * 4 is 20.
+  Ctrl+C copies the number, and Ctrl+V pastes one.
 - **Fractal** (Start > Graphics): draws the Mandelbrot set and says how long
   it took, with the 387 math chip or with the 386 alone. Click to zoom in and
   right-click to zoom out.
