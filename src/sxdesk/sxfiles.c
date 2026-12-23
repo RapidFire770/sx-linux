@@ -1480,8 +1480,26 @@ static void dlg_close(void)
 
 static void message(const char *title, const char *msg)
 {
+	int max = (win_w - 8 < 300 ? win_w - 8 : 300) - 24, i, n, cut;
+
+	/* as many lines as it takes, broken at spaces */
 	memset(dlg_text, 0, sizeof(dlg_text));
-	strncpy(dlg_text[0], msg, sizeof(dlg_text[0]) - 1);
+	for (i = 0; i < 4 && *msg; i++) {
+		char *t = dlg_text[i];
+
+		for (n = cut = 0; msg[n] && n < (int)sizeof(dlg_text[i]) - 1; n++) {
+			t[n] = msg[n];
+			if (msg[n] == ' ')
+				cut = n;
+			if (i < 3 && text_width(t) > max)
+				break;
+		}
+		if (!msg[n] || !cut)		/* the rest, or one long word */
+			cut = n;
+		memset(t + cut, 0, sizeof(dlg_text[i]) - cut);
+		for (msg += cut; *msg == ' '; msg++)
+			;
+	}
 	dlg_open(D_MSG, DO_NONE, title);
 }
 
