@@ -67,6 +67,7 @@
 #define BINDIR		"/usr/bin/"
 #endif
 #define SXPDF		BINDIR "sxpdf"
+#define SXREAD		BINDIR "sxread"
 
 #define CONF_FILE	"/etc/sxstore.conf"	/* the Store's server */
 #define PRINT_MAX	(4L * 1024 * 1024)	/* the server's limit */
@@ -150,6 +151,7 @@ static int list_len;
 static int list_fd = -1;		/* the child asking for the printers */
 static int list_pid;
 static int pdf_fd = -1;			/* sxpdf's output while it works */
+static int saved;			/* the PDF is there: Open and Close */
 static int pdf_pid;
 static char pdf_out[160];		/* what it said */
 static int pdf_len;
@@ -350,6 +352,11 @@ static void checkbox(int x, int y, int on, const char *label, int able)
 static void draw_buttons(void)
 {
 	fill(C_FACE, 0, BTN_Y, WIN_W, BTN_H);
+	if (saved) {
+		button(WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, "Open", 1);
+		button(WIN_W - BTN_W - 10, BTN_Y, BTN_W, "Close", 1);
+		return;
+	}
 	/* the PC draws the previews, from what a printer would get */
 	checkbox(12, BTN_Y + (BTN_H - 13) / 2, preview_on, "Preview first", !is_pdf());
 	button(WIN_W - 2 * BTN_W - 18, BTN_Y, BTN_W, is_pdf() ? "Save PDF" : "Print",
@@ -1186,6 +1193,11 @@ static void pdf_input(void)
 	draw_buttons();
 	say(pdf_out[0] ? pdf_out : "The PDF maker stopped: not enough memory?");
 	if (!strncmp(pdf_out, "Saved ", 6)) {
+		if (access(SXREAD, X_OK) == 0) {
+			saved = 1;
+			draw_buttons();
+			return;
+		}
 		GrFlush();
 		sleep(2);		/* time to read it */
 		leave();
@@ -1242,10 +1254,31 @@ static void list_input(void)
 		new_printer();
 }
 
+/* the PDF that was just made, in the PDF Reader */
+static void open_pdf(void)
+{
+	if (fork() == 0) {
+		execl(SXREAD, "sxread", save_as, (char *)NULL);
+		_exit(127);
+	}
+	leave();
+}
+
+/* something else is chosen after a PDF was saved: the first buttons again */
+static void not_saved(void)
+{
+	if (!saved)
+		return;
+	saved = 0;
+	draw_buttons();
+}
+
 /* Print: a preview first when that is ticked */
 static void print_button(void)
 {
-	if (is_pdf())
+	if (saved)
+		open_pdf();
+	else if (is_pdf())
 		save_pdf();
 	else if (preview_on)
 		open_preview();
@@ -1314,6 +1347,8 @@ static void click(GR_EVENT_BUTTON *e)
 	int x = e->x, y = e->y, k, old = sel;
 
 	GrSetFocus(win);
+	if (y < BTN_Y)
+		not_saved();
 	if (e->changebuttons & (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
 		if (in_rect(x, y, 8, LIST_Y, WIN_W - 16, LIST_H)) {
 			select_row(sel + ((e->changebuttons & GR_BUTTON_SCROLLUP) ? -1 : 1));
@@ -1369,9 +1404,13 @@ static void key(int ch)
 {
 	int old = sel;
 
+	if (ch != MWKEY_ENTER && ch != '\n' && ch != MWKEY_ESCAPE)
+		not_saved();
 	if (pages_focus) {
 		if (ch == MWKEY_ENTER || ch == '\n')
 			print_button();
+		else if (ch == MWKEY_ESCAPE && saved)
+			leave();
 		else if (ch == MWKEY_ESCAPE || ch == '\t')
 			set_pages_focus(0);
 		else if (is_pdf()) {

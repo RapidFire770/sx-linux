@@ -81,7 +81,8 @@ zoom level.
 
 ## New Software:
 -- Built Into the OS --
-- [ ] PDF reader - If a document is too large warn the user it cannot be opened.
+- [x] PDF reader - If a document is too large warn the user it cannot be opened.
+    - Done 2026-12-22 (PR 58): Start > Accessories > PDF Reader, or double-click a PDF in Files. The Print window (after saving a PDF) and the Scan window have an Open button that shows it. It zooms, turns pages, and has the same overview box in the bottom right corner as the Image Viewer. A document or a page that needs more memory than is free gets a message instead. Documents that need a password can't be opened. Checked in QEMU, with 480 documents from other programs and with damaged ones.
 - [ ] Paint and image editor program
 - [x] System monitor application. Shows processes, cpu and memory usage, disk usage. Allow the user to kill an application.
     - Done 2026-12-22 (PR 56): Start > System > System Monitor, or the button in the panel that the meters next to the clock open. Graphs for the processor and the memory, how full each disk is, and a list of what runs, with the window's title, the user, and the processor and memory it uses. A USB stick's free space is counted when you click it, since that takes a while. Click a heading to sort. End Program asks first, and a program that doesn't react can be stopped at once. A user can end their own programs only. Checked in QEMU.

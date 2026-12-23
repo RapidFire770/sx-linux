@@ -7,7 +7,8 @@
  * (off at start, as Josh asked); each tab remembers both folders.
  *
  * Mouse: click selects, double-click opens (a folder opens in place, a
- * text file in the Text Editor, a .jpg in the Image Viewer, a .mid in the
+ * text file in the Text Editor, a .jpg in the Image Viewer, a .pdf in the
+ * PDF Reader, a .mid in the
  * Music Player if it is installed, a program runs). Right-click a file,
  * a folder, the empty part of the list or a tab for a menu. A .tar
  * package installs with sxpkg (in a Terminal).
@@ -510,6 +511,14 @@ static int is_picture(const char *name)
 				return 1;
 	return 0;
 }
+
+/* a document the PDF Reader (sxread) shows */
+static int is_pdf(const char *name)
+{
+	const char *dot = strrchr(name, '.');
+
+	return dot && !strcasecmp(dot, ".pdf");
+}
 #endif
 
 static const char *icon_for(const struct ent *e)
@@ -524,6 +533,8 @@ static const char *icon_for(const struct ent *e)
 #if SXLINUX
 	if (is_picture(e->name) || (dot && !strcmp(dot, ".sxw")))
 		return ic_pic16;
+	if (is_pdf(e->name))
+		return ic_pdf16;
 #else
 	if (dot && (!strcmp(dot, ".jpg") || !strcmp(dot, ".jpeg") ||
 	            !strcmp(dot, ".JPG") || !strcmp(dot, ".sxw")))
@@ -1316,6 +1327,10 @@ static void open_entry(int p, int i, int with_editor)
 #if SXLINUX
 	if (is_picture(e->name)) {
 		run("sxview", path);
+		return;
+	}
+	if (is_pdf(e->name)) {
+		run("sxread", path);
 		return;
 	}
 #else

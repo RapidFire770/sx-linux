@@ -3932,6 +3932,11 @@ typedef struct
 } stbi__resample;
 
 // fast 0..255 * 0..255 => 0..255 rounded multiplication
+// SX-Linux, for the PDF Reader: 0 as upstream; else four colours are CMYK
+// also without an Adobe mark, and 1 = 255 is no ink (as Adobe writes them
+// and upstream takes them), 2 = 255 is full ink, as the PDF says
+static int stbi__sx_cmyk;
+
 static stbi_uc stbi__blinn_8x8(stbi_uc x, stbi_uc y)
 {
    unsigned int t = x*y + 128;
@@ -3953,6 +3958,8 @@ static stbi_uc *load_jpeg_image(stbi__jpeg *z, int *out_x, int *out_y, int *comp
    n = req_comp ? req_comp : z->s->img_n >= 3 ? 3 : 1;
 
    is_rgb = z->s->img_n == 3 && (z->rgb == 3 || (z->app14_color_transform == 0 && !z->jfif));
+   if (stbi__sx_cmyk && z->s->img_n == 4 && z->app14_color_transform < 0)
+      z->app14_color_transform = 0;
 
    if (z->s->img_n == 3 && n < 3 && !is_rgb)
       decode_n = 1;
@@ -4030,7 +4037,22 @@ static stbi_uc *load_jpeg_image(stbi__jpeg *z, int *out_x, int *out_y, int *comp
                   z->YCbCr_to_RGB_kernel(out, y, coutput[1], coutput[2], z->s->img_x, n);
                }
             } else if (z->s->img_n == 4) {
-               if (z->app14_color_transform == 0) { // CMYK
+               if (stbi__sx_cmyk == 2) { // SX-Linux: 255 is full ink
+                  if (z->app14_color_transform == 2) // YCCK: this gives 255 - ink
+                     z->YCbCr_to_RGB_kernel(out, y, coutput[1], coutput[2], z->s->img_x, n);
+                  for (i=0; i < z->s->img_x; ++i) {
+                     stbi_uc m = 255 - coutput[3][i];
+                     if (z->app14_color_transform != 2) {
+                        out[0] = 255 - coutput[0][i];
+                        out[1] = 255 - coutput[1][i];
+                        out[2] = 255 - coutput[2][i];
+                     }
+                     out[0] = stbi__blinn_8x8(out[0], m);
+                     out[1] = stbi__blinn_8x8(out[1], m);
+                     out[2] = stbi__blinn_8x8(out[2], m);
+                     out += n;
+                  }
+               } else if (z->app14_color_transform == 0) { // CMYK
                   for (i=0; i < z->s->img_x; ++i) {
                      stbi_uc m = coutput[3][i];
                      out[0] = stbi__blinn_8x8(coutput[0][i], m);

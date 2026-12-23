@@ -12,8 +12,8 @@ What you get:
 - **A real desktop**: icons, a taskbar, a Start menu, and windows you can
   drag, resize and snap to half of the screen.
 - **Everyday programs**: Files, Terminal, Text Editor, Image Viewer,
-  System Monitor, Calculator, Settings, Minesweeper, Tetris, and a Music
-  Player for the laptop's FM sound chip.
+  PDF Reader, System Monitor, Calculator, Settings, Minesweeper, Tetris,
+  and a Music Player for the laptop's FM sound chip.
 - **Your network**: ssh, telnet and FTP into the laptop, and printing,
   scanning and backups through a PC.
 - **USB sticks**, user accounts with passwords, and updates from the
@@ -209,6 +209,31 @@ megapixels, and 35 to 45 seconds more when you zoom in and it reads the finer
 detail. Very large pictures can't be shown in full detail, because they don't
 fit in memory. JPEGs saved as "progressive" work up to about 1400 x 1400.
 
+### PDF Reader
+
+*Start > Accessories > PDF Reader, or double-click a PDF in Files*
+
+Shows PDF documents: your scans, files you printed to PDF, and most others.
+
+| To do this | Use |
+| --- | --- |
+| Scroll | The mouse wheel or the arrows. At the end of a page it goes on to the next one |
+| Turn pages | < and >, or Page Up and Page Down |
+| Go to a page | Type its number and press Enter |
+| Zoom | - and +, Ctrl with the mouse wheel, or a double-click |
+| Fit the width or the whole page | Width (W) or Page (F) |
+| Move around a page that is bigger than the window | Drag the page, or drag the blue box in the small overview in the corner |
+| Turn a page that lies on its side | Turn, or R |
+| Print | Print, or P |
+
+A page of text shows in a few seconds. A scanned page takes longer, up to half
+a minute, and appears from the top as it is read. The next page is prepared
+while you read.
+
+If a document or a page is too large for the memory that is free, the reader
+says so. Closing other programs can help. Documents that need a password can't
+be opened.
+
 ### Music Player
 
 *Install it from the Store. Then Start > Sound > Music Player*
@@ -263,7 +288,7 @@ You can end your own programs. For the system's, an administrator types
 | Mouse | Use the touchpad, the PS/2 mouse or both (from the next restart), and whether dragging a window shows an outline or the whole window. |
 | Date & Time | The date, time and time zone, and setting the clock from the internet. |
 | Network | An address from the router (DHCP), or one you type yourself. |
-| System | Shows the version, the hardware and the free space. For a USB stick it shows the size; System Monitor can count its free space |
+| System | Shows the version, the hardware and the free space. For a USB stick it shows the size; System Monitor can count its free space. |
 
 These settings are for everyone who uses the laptop. Your desktop icons and
 your settings in Files and the Text Editor are your own.
@@ -313,7 +338,8 @@ and tray. Those extra choices need a Linux or Mac PC.
   packages for it: `sudo apt install cups-filters poppler-utils` on Debian
   and Ubuntu, or `sudo apk add cups-filters poppler-utils` on Alpine.
 - **PDF file (on this laptop)**, the last printer in the list, makes a PDF
-  from a text file or a picture. It needs no printer and no PC.
+  from a text file or a picture. It needs no printer and no PC. Open then
+  shows it in the PDF Reader.
 
 ### Scan
 
@@ -322,7 +348,7 @@ and tray. Those extra choices need a Linux or Mac PC.
 Scans from the glass or the document feeder, in grey or colour, to PDF or
 JPEG. Pages from the feeder go into one PDF. Scans are saved in
 `/data/scans`, or in `scans` in your home folder on a card without `/data`.
-The PC keeps a copy.
+The PC keeps a copy. Open shows what you scanned.
 
 It works with network scanners that speak eSCL, also called AirScan, as most
 printers with a scanner do. If yours isn't found, start the server with its
@@ -385,6 +411,7 @@ In the Terminal:
 | --- | --- |
 | `sxfetch` | Shows the version and the hardware beside a picture of the laptop. |
 | `sxpdf letter.txt` | Makes `letter.pdf` from a text file or a picture. |
+| `sxread letter.pdf 3` | Opens a PDF at page 3. |
 | `sxprint -l` | Lists the printers. `sxprint -t FILE` prints without the window. |
 | `sxscan -l` | Lists the scanners. `sxscan -t` scans without the window. |
 | `sxmusic -t FILE.mid` | Plays a song without the window. |
@@ -444,4 +471,6 @@ Dropbear. Its desktop comes from
 [SX-ELKS](https://github.com/RapidFire770/sx-elks), the system for the Book386
 that came before it.
 
-GPL v2, like Linux and BusyBox. See [LICENSE](LICENSE).
+GPL v2, like Linux and BusyBox. See [LICENSE](LICENSE). The PDF Reader's fonts
+are Liberation and DejaVu, under
+[their own licences](src/sxread/fonts/LICENSE).

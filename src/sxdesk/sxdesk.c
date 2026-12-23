@@ -131,6 +131,9 @@ static const struct {
 } builtin[] = {
 	{ CAT_ACCESSORIES, { "Calculator",   ic_calc16,     A_RUN,   0, "nxcalc" } },
 	{ CAT_ACCESSORIES, { "Clock",        ic_clock16,    A_RUN,   0, "nxclock" } },
+#ifdef SXLINUX
+	{ CAT_ACCESSORIES, { "PDF Reader",   ic_read16,     A_RUN,   0, "sxread" } },
+#endif
 	{ CAT_ACCESSORIES, { "Scan",         ic_scan16,     A_RUN,   0, "sxscan" } },
 	{ CAT_ACCESSORIES, { "Text Editor",  ic_editor16,   A_RUN,   0, "nxedit" } },
 	{ CAT_ACCESSORIES, { "World Map",    ic_world16,    A_RUN,   0, "nxworld" } },
@@ -252,7 +255,7 @@ static int nstart;
 
 /* desktop right-click > Add Icon: the programs that have no icon yet */
 #ifdef SXLINUX
-#define NKNOWN		17
+#define NKNOWN		18
 #else
 #define NKNOWN		15
 #endif
@@ -298,6 +301,7 @@ static const struct dicon known_icons[] = {
 	{ "Scan",         ic_scan32,     ic_scan16,     A_RUN,   "sxscan" },
 	{ "USB Stick",    ic_usb32,      ic_usb16,      A_USB,   NULL },
 #ifdef SXLINUX
+	{ "PDF Reader",   ic_read32,     ic_read16,     A_RUN,   "sxread" },
 	{ "System Monitor", ic_monit32,  ic_monit16,    A_RUN,   "sxmon" },
 	{ "User Accounts", ic_users32,   ic_users16,    A_RUN,   "sxusers" },
 #endif
@@ -1312,6 +1316,7 @@ static const struct {
 	{ "Format USB Stick", ic_usb16 },
 	{ "Help",        ic_help16 },
 #ifdef SXLINUX
+	{ "PDF Reader",  ic_read16 },
 	{ "System Monitor", ic_monit16 },
 	{ "User Accounts", ic_users16 },
 	{ "Permissions", ic_users16 },
