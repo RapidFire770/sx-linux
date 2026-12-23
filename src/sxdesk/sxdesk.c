@@ -252,7 +252,7 @@ static int nstart;
 
 /* desktop right-click > Add Icon: the programs that have no icon yet */
 #ifdef SXLINUX
-#define NKNOWN		16
+#define NKNOWN		17
 #else
 #define NKNOWN		15
 #endif
@@ -281,7 +281,7 @@ struct dicon {
  * are on the desktop are kept in ICONS_FILE, one "column row name" line
  * each.
  */
-static const struct dicon known_icons[NKNOWN] = {
+static const struct dicon known_icons[] = {
 	{ "Terminal",     ic_terminal32, ic_terminal16, A_RUN,   "nxterm" },
 	{ "Files",        ic_files32,    ic_files16,    A_RUN,   "sxfiles" },
 	{ "Text Editor",  ic_editor32,   ic_editor16,   A_RUN,   "nxedit" },
@@ -302,6 +302,8 @@ static const struct dicon known_icons[NKNOWN] = {
 	{ "User Accounts", ic_users32,   ic_users16,    A_RUN,   "sxusers" },
 #endif
 };
+/* one too many for NKNOWN was dropped with only a warning once */
+_Static_assert(NITEMS(known_icons) == NKNOWN, "NKNOWN is not the number of known_icons");
 #define NDEFAULT	8
 #define ICONS_FILE	user_file("sxdesk.icons")	/* see sxuser.h */
 #define MAXICONS	(NKNOWN + MAXAPPS)
