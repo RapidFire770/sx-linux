@@ -4127,7 +4127,7 @@ static void key(int ch, int mods)
 	case 15:	command(C_OPEN); return;
 	case 19:	command(C_SAVE); return;
 	case 16:	command(C_PRINT); return;
-	case 26:	command(C_UNDO); return;
+	case 26:	command(SxKeyMods() & MWKMOD_SHIFT ? C_REDO : C_UNDO); return;
 	case 25:	command(C_REDO); return;
 	case 24:	command(C_CUT); return;
 	case 3:		command(C_COPY); return;

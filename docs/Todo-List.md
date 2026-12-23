@@ -81,7 +81,8 @@ zoom level.
 - [x] Desktop level clipboard for cut, copy and paste across apps with standard ctrl+x, ctrl+c, ctrl+v shortcuts. 
     - Done 2026-12-23 (PR 60): one clipboard for text, pictures and files. What you cut or copy in one program pastes in any other, also after the first one is closed: text between the Text Editor, Terminal, Paint, Calculator and every text box; pictures from the Image Viewer or Files into Paint; files in Files, or as their names in the Terminal and the Text Editor. Text boxes now select with the mouse, Shift and the arrow keys, and Ctrl+A. The Terminal uses Ctrl+Shift+C, V and X, so Ctrl+C still stops a program; there, Shift with the arrow keys highlights, and Delete removes the highlighted part of the command you are typing. Each user has their own clipboard, emptied when they sign out, and passwords can't be copied. Checked in QEMU, also at about the laptop's speed.
     - 2026-12-23: Josh on the laptop: copy and paste between programs works, and so do highlighting and deleting in the Terminal.
-- [ ] Text editor undo and redo and with standard shortcuts.
+- [x] Text editor undo and redo and with standard shortcuts.
+    - Done 2026-12-23 (PR 62): Ctrl+Z takes back the last change and Ctrl+Y (or Ctrl+Shift+Z) does it again; both are in the Edit menu and the right-click menu. Typing goes back a word at a time, up to 1,000 steps, and what was cut or typed over is selected again. "(modified)" goes away when you are back at what was saved. Also fixed: the tails of letters like g and y were cut off after Enter; a file of more than 16,000 lines could be saved over with its end missing. Checked in QEMU.
 
 ## New Software:
 -- Built Into the OS --

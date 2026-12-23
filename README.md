@@ -114,6 +114,8 @@ brings one back.
 - Drag a window until the pointer touches the left or right side of the
   screen, and it fills that half. With a window on each half, drag the edge
   between them to resize both.
+- Close or minimize a window, and the one behind it becomes the active one:
+  what you type goes there.
 
 **Cut, copy and paste.** What you cut or copy in one program can be pasted in
 any other, until you cut or copy something else or sign out.
@@ -194,6 +196,8 @@ Type `sl` to send a steam train across the window.
 Files*
 
 - Cut, copy and paste with the Edit menu, a right-click or Ctrl+X, C and V.
+- Ctrl+Z takes back the last change, a word at a time, and Ctrl+Y does it
+  again. It goes back up to 1,000 steps, also past a Save.
 - Select with the mouse, or with Shift and the arrows, Home and End. Ctrl+A
   selects everything.
 - Edit > Word Wrap turns the wrapping of long lines on and off.
@@ -203,8 +207,8 @@ Files*
   should be.
 
 It opens files of up to 16,000 lines. Lines can have up to 1,000 characters.
-If a line was longer, the editor says so and won't save over the file. Use
-Save As then.
+If a file or a line was longer, the editor says so and won't save over the
+file. Use Save As then.
 
 ### Image Viewer
 

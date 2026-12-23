@@ -824,7 +824,6 @@ void wm_button_up(int x, int y)
 		case B_MIN:
 			/* the frame only: the taskbar brings it back */
 			unmap_win(f);
-			set_focus(root);
 			break;
 		}
 	}

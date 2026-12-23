@@ -152,9 +152,13 @@ static GR_KEYMOD mods(void)
 	       (caps ? MWKMOD_CAPS : 0) | (num ? MWKMOD_NUM : 0);
 }
 
+static int held;		/* the key that is down, the last if several */
+static int held_jumps;		/* focus_jumps when it went down */
+
 static void key(int code, int down)
 {
 	int shift = lshift || rshift, ctrl = lctrl || rctrl, alt = lalt || ralt;
+	int repeat = down && code == held;
 	GR_KEY k = 0;
 
 	switch (code) {
@@ -166,6 +170,20 @@ static void key(int code, int down)
 	case 100: ralt = down; return;
 	case 58: if (down) caps = !caps; return;
 	case 69: if (down) num = !num; return;
+	}
+	/*
+	 * A key held down repeats. When it closed a window (Esc or Enter in
+	 * a message), the repeats are not meant for the window behind it,
+	 * where Enter could open a file or start a program.
+	 */
+	if (repeat) {
+		if (focus_jumps != held_jumps)
+			return;
+	} else if (down) {
+		held = code;
+		held_jumps = focus_jumps;
+	} else if (code == held) {
+		held = 0;
 	}
 	if (code < 58 && plain[code]) {
 		k = (unsigned char)(shift ? shifted[code] : plain[code]);
@@ -224,7 +242,7 @@ static void key(int code, int down)
 	if (alt && k == MWKEY_F4) {
 		/* Alt+F4: close the active window */
 		struct win *f = frame_of(focus);
-		if (down && f && f->client)
+		if (down && !repeat && f && f->client)
 			close_req(f->client);
 		return;
 	}
@@ -270,6 +288,7 @@ static void read_vt(void)
 				/* another console wants the screen */
 				screen_suspend();
 				lshift = rshift = lctrl = rctrl = lalt = ralt = 0;
+				held = 0;
 				modifiers = mods();
 				ioctl(kfd, VT_RELDISP, 1);
 			} else {
