@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -66,6 +67,8 @@
 #define BTN_Y		(PV_Y + PV_H + 14)
 #define BTN_W		80
 #define BTN_H		24
+#define OPEN_X		(LAB_X + BTN_W + 8)
+#define FOLD_X		(OPEN_X + BTN_W + 8)
 #define FOLD_W		100
 #define STAT_Y		(BTN_Y + BTN_H + 10)
 #define WIN_H		(STAT_Y + 18)
@@ -169,12 +172,26 @@ static void draw_choices(void)
 	}
 }
 
+/* what shows the last file: the PDF Reader or the Image Viewer */
+static const char *viewer(void)
+{
+	const char *dot = strrchr(last, '.');
+
+	return dot && !strcasecmp(dot, ".pdf") ? BINDIR "sxread" : BINDIR "sxview";
+}
+
+static int can_open(void)
+{
+	return last[0] && dir[0] && scan_fd < 0 && access(viewer(), X_OK) == 0;
+}
+
 static void draw_buttons(void)
 {
 	fill(C_FACE, 0, BTN_Y, WIN_W, BTN_H);
 	button(LAB_X, BTN_Y, BTN_W, scan_fd >= 0 ? "Scanning" : "Scan",
 	       scan_fd < 0 && nch > 0);
-	button(LAB_X + BTN_W + 8, BTN_Y, FOLD_W, "Open Folder", dir[0] != '\0');
+	button(OPEN_X, BTN_Y, BTN_W, "Open", can_open());
+	button(FOLD_X, BTN_Y, FOLD_W, "Open Folder", dir[0] != '\0');
 	button(WIN_W - BTN_W - 12, BTN_Y, BTN_W, "Close", 1);
 }
 
@@ -682,6 +699,22 @@ static void scan_done(void)
 	draw_buttons();
 }
 
+/* what was scanned last: a PDF in the PDF Reader, a picture in the Image
+ * Viewer */
+static void open_last(void)
+{
+	char f[sizeof(dir) + sizeof(last) + 2];
+	const char *prog = viewer();
+
+	if (!can_open())
+		return;
+	snprintf(f, sizeof(f), "%s/%s", dir, last);
+	if (vfork() == 0) {
+		execl(prog, prog, f, (char *)NULL);
+		_exit(1);
+	}
+}
+
 static void open_folder(void)
 {
 	if (!dir[0])
@@ -708,7 +741,9 @@ static void click(GR_EVENT_BUTTON *e)
 		}
 	if (in_rect(x, y, LAB_X, BTN_Y, BTN_W, BTN_H))
 		do_scan();
-	else if (in_rect(x, y, LAB_X + BTN_W + 8, BTN_Y, FOLD_W, BTN_H))
+	else if (in_rect(x, y, OPEN_X, BTN_Y, BTN_W, BTN_H))
+		open_last();
+	else if (in_rect(x, y, FOLD_X, BTN_Y, FOLD_W, BTN_H))
 		open_folder();
 	else if (in_rect(x, y, WIN_W - BTN_W - 12, BTN_Y, BTN_W, BTN_H))
 		quit();

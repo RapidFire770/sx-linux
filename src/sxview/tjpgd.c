@@ -22,17 +22,18 @@
 / Jun 11, 2021 R0.02a Some performance improvement.
 / Jul 01, 2021 R0.03  Added JD_FASTDECODE option.
 /                     Some performance improvement.
-/ SX-Linux (sxview): grey JPEGs skip the colour sums and fill their empty
-/  colour blocks once; at 1/8 the AC elements are skipped, not stored, and
-/  only the first value of a block is; 1/2 and 1/4 come straight from the
-/  coefficients (block_idct4, block_idct2) instead of a full IDCT that is
-/  then averaged.
+/ SX-Linux (sxview, sxread): the reading of a block, the reduced sizes and
+/  the output are ours, see "from the bits to a block" below; what is left
+/  of the original are the headers and tables, the restart markers and the
+/  8 x 8 IDCT.
 /----------------------------------------------------------------------------*/
 
 #include "tjpgd.h"
 
 
-#if JD_FASTDECODE == 2
+#if JD_FASTDECODE != 2 || JD_FORMAT != 0 || !JD_USE_SCALE || !JD_TBLCLIP
+#error SX-Linux: only these settings are left
+#else
 #define HUFF_BIT	10	/* Bit length to apply fast huffman decode */
 #define HUFF_LEN	(1 << HUFF_BIT)
 #define HUFF_MASK	(HUFF_LEN - 1)
@@ -240,267 +241,29 @@ static JRESULT create_huffman_tbl (	/* 0:OK, !0:Failed */
 			if (!cls && d > 11) return JDR_FMT1;
 			pd[i] = d;
 		}
-#if JD_FASTDECODE == 2
-		{	/* Create fast huffman decode table */
+		{	/* SX-Linux: one kind of table for DC and AC codes: b15..b8
+			 * the length of the code and its data bits together, b7..b0
+			 * zero run and data length; 0xFFFF: maybe a longer code */
 			unsigned int span, td, ti;
-			uint16_t *tbl_ac = 0;
-			uint8_t *tbl_dc = 0;
+			uint16_t *tbl;
 
-			if (cls) {
-				tbl_ac = alloc_pool(jd, HUFF_LEN * sizeof (uint16_t));	/* LUT for AC elements */
-				if (!tbl_ac) return JDR_MEM1;		/* Err: not enough memory */
-				jd->hufflut_ac[num] = tbl_ac;
-				memset(tbl_ac, 0xFF, HUFF_LEN * sizeof (uint16_t));		/* Default value (0xFFFF: may be long code) */
-			} else {
-				tbl_dc = alloc_pool(jd, HUFF_LEN * sizeof (uint8_t));	/* LUT for AC elements */
-				if (!tbl_dc) return JDR_MEM1;		/* Err: not enough memory */
-				jd->hufflut_dc[num] = tbl_dc;
-				memset(tbl_dc, 0xFF, HUFF_LEN * sizeof (uint8_t));		/* Default value (0xFF: may be long code) */
-			}
+			tbl = alloc_pool(jd, HUFF_LEN * sizeof (uint16_t));
+			if (!tbl) return JDR_MEM1;		/* Err: not enough memory */
+			jd->hufflut[num][cls] = tbl;
+			memset(tbl, 0xFF, HUFF_LEN * sizeof (uint16_t));
 			for (i = b = 0; b < HUFF_BIT; b++) {	/* Create LUT */
 				for (j = pb[b]; j; j--) {
 					ti = ph[i] << (HUFF_BIT - 1 - b) & HUFF_MASK;	/* Index of input pattern for the code */
-					if (cls) {
-						td = pd[i++] | ((b + 1) << 8);	/* b15..b8: code length, b7..b0: zero run and data length */
-						for (span = 1 << (HUFF_BIT - 1 - b); span; span--, tbl_ac[ti++] = (uint16_t)td) ;
-					} else {
-						td = pd[i++] | ((b + 1) << 4);	/* b7..b4: code length, b3..b0: data length */
-						for (span = 1 << (HUFF_BIT - 1 - b); span; span--, tbl_dc[ti++] = (uint8_t)td) ;
-					}
+					td = pd[i++];
+					td |= (b + 1 + (td & 15)) << 8;
+					for (span = 1 << (HUFF_BIT - 1 - b); span; span--, tbl[ti++] = (uint16_t)td) ;
 				}
 			}
 			jd->longofs[num][cls] = i;	/* Code table offset for long code */
 		}
-#endif
 	}
 
 	return JDR_OK;
-}
-
-
-
-
-/*-----------------------------------------------------------------------*/
-/* Extract a huffman decoded data from input stream                      */
-/*-----------------------------------------------------------------------*/
-
-static int huffext (	/* >=0: decoded data, <0: error code */
-	JDEC* jd,			/* Pointer to the decompressor object */
-	unsigned int id,	/* Table ID (0:Y, 1:C) */
-	unsigned int cls	/* Table class (0:DC, 1:AC) */
-)
-{
-	size_t dc = jd->dctr;
-	uint8_t *dp = jd->dptr;
-	unsigned int d, flg = 0;
-
-#if JD_FASTDECODE == 0
-	uint8_t bm, nd, bl;
-	const uint8_t *hb = jd->huffbits[id][cls];	/* Bit distribution table */
-	const uint16_t *hc = jd->huffcode[id][cls];	/* Code word table */
-	const uint8_t *hd = jd->huffdata[id][cls];	/* Data table */
-
-
-	bm = jd->dbit;	/* Bit mask to extract */
-	d = 0; bl = 16;	/* Max code length */
-	do {
-		if (!bm) {		/* Next byte? */
-			if (!dc) {	/* No input data is available, re-fill input buffer */
-				dp = jd->inbuf;	/* Top of input buffer */
-				dc = jd->infunc(jd, dp, JD_SZBUF);
-				if (!dc) return 0 - (int)JDR_INP;	/* Err: read error or wrong stream termination */
-			} else {
-				dp++;	/* Next data ptr */
-			}
-			dc--;		/* Decrement number of available bytes */
-			if (flg) {		/* In flag sequence? */
-				flg = 0;	/* Exit flag sequence */
-				if (*dp != 0) return 0 - (int)JDR_FMT1;	/* Err: unexpected flag is detected (may be collapted data) */
-				*dp = 0xFF;				/* The flag is a data 0xFF */
-			} else {
-				if (*dp == 0xFF) {		/* Is start of flag sequence? */
-					flg = 1; continue;	/* Enter flag sequence, get trailing byte */
-				}
-			}
-			bm = 0x80;		/* Read from MSB */
-		}
-		d <<= 1;			/* Get a bit */
-		if (*dp & bm) d++;
-		bm >>= 1;
-
-		for (nd = *hb++; nd; nd--) {	/* Search the code word in this bit length */
-			if (d == *hc++) {	/* Matched? */
-				jd->dbit = bm; jd->dctr = dc; jd->dptr = dp;
-				return *hd;		/* Return the decoded data */
-			}
-			hd++;
-		}
-		bl--;
-	} while (bl);
-
-#else
-	const uint8_t *hb, *hd;
-	const uint16_t *hc;
-	unsigned int nc, bl, wbit = jd->dbit % 32;
-	uint32_t w = jd->wreg & ((1UL << wbit) - 1);
-
-
-	while (wbit < 16) {	/* Prepare 16 bits into the working register */
-		if (jd->marker) {
-			d = 0xFF;	/* Input stream has stalled for a marker. Generate stuff bits */
-		} else {
-			if (!dc) {	/* Buffer empty, re-fill input buffer */
-				dp = jd->inbuf;						/* Top of input buffer */
-				dc = jd->infunc(jd, dp, JD_SZBUF);
-				if (!dc) return 0 - (int)JDR_INP;	/* Err: read error or wrong stream termination */
-			}
-			d = *dp++; dc--;
-			if (flg) {		/* In flag sequence? */
-				flg = 0;	/* Exit flag sequence */
-				if (d != 0) jd->marker = d;	/* Not an escape of 0xFF but a marker */
-				d = 0xFF;
-			} else {
-				if (d == 0xFF) {		/* Is start of flag sequence? */
-					flg = 1; continue;	/* Enter flag sequence, get trailing byte */
-				}
-			}
-		}
-		w = w << 8 | d;	/* Shift 8 bits in the working register */
-		wbit += 8;
-	}
-	jd->dctr = dc; jd->dptr = dp;
-	jd->wreg = w;
-
-#if JD_FASTDECODE == 2
-	/* Table serch for the short codes */
-	d = (unsigned int)(w >> (wbit - HUFF_BIT));	/* Short code as table index */
-	if (cls) {	/* AC element */
-		d = jd->hufflut_ac[id][d];	/* Table decode */
-		if (d != 0xFFFF) {	/* It is done if hit in short code */
-			jd->dbit = wbit - (d >> 8);	/* Snip the code length */
-			return d & 0xFF;	/* b7..0: zero run and following data bits */
-		}
-	} else {	/* DC element */
-		d = jd->hufflut_dc[id][d];	/* Table decode */
-		if (d != 0xFF) {	/* It is done if hit in short code */
-			jd->dbit = wbit - (d >> 4);	/* Snip the code length  */
-			return d & 0xF;	/* b3..0: following data bits */
-		}
-	}
-
-	/* Incremental serch for the codes longer than HUFF_BIT */
-	hb = jd->huffbits[id][cls] + HUFF_BIT;				/* Bit distribution table */
-	hc = jd->huffcode[id][cls] + jd->longofs[id][cls];	/* Code word table */
-	hd = jd->huffdata[id][cls] + jd->longofs[id][cls];	/* Data table */
-	bl = HUFF_BIT + 1;
-#else
-	/* Incremental serch for all codes */
-	hb = jd->huffbits[id][cls];	/* Bit distribution table */
-	hc = jd->huffcode[id][cls];	/* Code word table */
-	hd = jd->huffdata[id][cls];	/* Data table */
-	bl = 1;
-#endif
-	for ( ; bl <= 16; bl++) {	/* Incremental search */
-		nc = *hb++;
-		if (nc) {
-			d = w >> (wbit - bl);
-			do {	/* Search the code word in this bit length */
-				if (d == *hc++) {		/* Matched? */
-					jd->dbit = wbit - bl;	/* Snip the huffman code */
-					return *hd;			/* Return the decoded data */
-				}
-				hd++;
-			} while (--nc);
-		}
-	}
-#endif
-
-	return 0 - (int)JDR_FMT1;	/* Err: code not found (may be collapted data) */
-}
-
-
-
-
-/*-----------------------------------------------------------------------*/
-/* Extract N bits from input stream                                      */
-/*-----------------------------------------------------------------------*/
-
-static int bitext (	/* >=0: extracted data, <0: error code */
-	JDEC* jd,			/* Pointer to the decompressor object */
-	unsigned int nbit	/* Number of bits to extract (1 to 16) */
-)
-{
-	size_t dc = jd->dctr;
-	uint8_t *dp = jd->dptr;
-	unsigned int d, flg = 0;
-
-#if JD_FASTDECODE == 0
-	uint8_t mbit = jd->dbit;
-
-	d = 0;
-	do {
-		if (!mbit) {			/* Next byte? */
-			if (!dc) {			/* No input data is available, re-fill input buffer */
-				dp = jd->inbuf;	/* Top of input buffer */
-				dc = jd->infunc(jd, dp, JD_SZBUF);
-				if (!dc) return 0 - (int)JDR_INP;	/* Err: read error or wrong stream termination */
-			} else {
-				dp++;			/* Next data ptr */
-			}
-			dc--;				/* Decrement number of available bytes */
-			if (flg) {			/* In flag sequence? */
-				flg = 0;		/* Exit flag sequence */
-				if (*dp != 0) return 0 - (int)JDR_FMT1;	/* Err: unexpected flag is detected (may be collapted data) */
-				*dp = 0xFF;		/* The flag is a data 0xFF */
-			} else {
-				if (*dp == 0xFF) {		/* Is start of flag sequence? */
-					flg = 1; continue;	/* Enter flag sequence */
-				}
-			}
-			mbit = 0x80;		/* Read from MSB */
-		}
-		d <<= 1;	/* Get a bit */
-		if (*dp & mbit) d |= 1;
-		mbit >>= 1;
-		nbit--;
-	} while (nbit);
-
-	jd->dbit = mbit; jd->dctr = dc; jd->dptr = dp;
-	return (int)d;
-
-#else
-	unsigned int wbit = jd->dbit % 32;
-	uint32_t w = jd->wreg & ((1UL << wbit) - 1);
-
-
-	while (wbit < nbit) {	/* Prepare nbit bits into the working register */
-		if (jd->marker) {
-			d = 0xFF;	/* Input stream stalled, generate stuff bits */
-		} else {
-			if (!dc) {	/* Buffer empty, re-fill input buffer */
-				dp = jd->inbuf;	/* Top of input buffer */
-				dc = jd->infunc(jd, dp, JD_SZBUF);
-				if (!dc) return 0 - (int)JDR_INP;	/* Err: read error or wrong stream termination */
-			}
-			d = *dp++; dc--;
-			if (flg) {		/* In flag sequence? */
-				flg = 0;	/* Exit flag sequence */
-				if (d != 0) jd->marker = d;	/* Not an escape of 0xFF but a marker */
-				d = 0xFF;
-			} else {
-				if (d == 0xFF) {		/* Is start of flag sequence? */
-					flg = 1; continue;	/* Enter flag sequence, get trailing byte */
-				}
-			}
-		}
-		w = w << 8 | d;	/* Get 8 bits into the working register */
-		wbit += 8;
-	}
-	jd->wreg = w; jd->dbit = wbit - nbit;
-	jd->dctr = dc; jd->dptr = dp;
-
-	return (int)(w >> ((wbit - nbit) % 32));
-#endif
 }
 
 
@@ -593,6 +356,13 @@ static void block_idct (
 
 	/* Process columns */
 	for (i = 0; i < 8; i++) {
+		if (!(src[8 * 1] | src[8 * 2] | src[8 * 3] | src[8 * 4] | src[8 * 5] | src[8 * 6] | src[8 * 7])) {
+			/* SX-Linux: most columns of a scan have nothing here */
+			v0 = src[0];
+			if (v0) src[8 * 1] = src[8 * 2] = src[8 * 3] = src[8 * 4] = src[8 * 5] = src[8 * 6] = src[8 * 7] = v0;
+			src++;
+			continue;
+		}
 		v0 = src[8 * 0];	/* Get even elements */
 		v1 = src[8 * 2];
 		v2 = src[8 * 4];
@@ -701,387 +471,379 @@ static void block_idct (
 
 
 /*-----------------------------------------------------------------------*/
-/* SX-Linux: 1/2 and 1/4 straight from the coefficients                  */
+/* SX-Linux: from the bits to a block of 8, 4, 2 or 1 pixels across       */
 /*-----------------------------------------------------------------------*/
-/* The mean of each 2x2 (or 4x4) square of an 8x8 block is itself a small
- * cosine sum of the coefficients: for 2x2 squares a 4-point IDCT of the
- * coefficients folded in two (u and 8-u), for 4x4 squares only the DC and
- * the odd coefficients count. That is a fraction of the work of the full
- * IDCT plus averaging the 64 pixels afterwards, which made 1/2 and 1/4
- * slower than 1/1 on a 386SX. The inputs carry the Arai scale factors
- * s(u)s(v), so each factor below is the plain cosine divided by s(u).
- * Results go to dst as n x n values (n = 4 or 2), not clipped. */
+/* Upstream reads one code, then its data bits, through a function each,
+ * keeps all 64 values of a block and hands every few pixels to the
+ * program as RGB. A page scanned at 300 dpi has 130,000 blocks, so on a
+ * 386SX that was most of a minute. Here:
+ *
+ * - load_block() keeps the bits in registers and takes two bytes at once.
+ * - The mean of each 2x2 (or 4x4) square of a block is itself a small
+ *   cosine sum of its values: for 2x2 squares a 4-point IDCT of the values
+ *   folded in two (u and 8-u; 4 drops out), for 4x4 squares only the first
+ *   and the odd ones count, each with one factor and a sign. So at 1/2 a
+ *   value is added to one of 16 places and at 1/4 to one of 4, and the
+ *   sums are nearly the pixels. Each component has a table with the
+ *   place and the factor (quantizer included) of its 64 values.
+ * - The pixels go straight into the picture (px, pw x ph, bpp bytes each),
+ *   and the program hears once for each row of blocks. */
 
-static void block_idct4 (int32_t* src, jd_yuv_t* dst)
+#define NOWHERE	255	/* this value isn't needed */
+
+struct jcomp {
+	int32_t q[64];		/* factors, in zigzag order */
+	uint8_t place[80];	/* where each value goes; past 63 for damaged files */
+	uint8_t id;		/* Huffman table */
+	uint8_t bs;		/* this component's own reduction, 0 to 3 */
+};
+
+/* the places and factors for a component at 1/(1 << bs) */
+static void comp_tables (struct jcomp* c, const int32_t* dqf, unsigned int bs)
 {
-	int32_t w[32], g0, g1, g2, g3, t, e0, e1, o0, o1;
-	const int32_t *s;
+	/* cos(u pi / 16) terms over the Arai scale factors, times 1024 */
+	static const int16_t quarter[8] = { 1024, 669, 0, -277, 0, 277, 0, -669 };
+	static const int16_t half[8] = { 1024, 946, 724, 946, 0, -946, -724, -946 };
+	static const uint8_t fold[8] = { 0, 1, 2, 3, 0, 3, 2, 1 };
+	unsigned int z, u, v, i;
+
+	c->bs = bs;
+	memset(c->place, NOWHERE, sizeof (c->place));
+	for (z = 0; z < 64; z++) {
+		i = Zig[z]; u = i & 7; v = i >> 3;
+		c->q[z] = dqf[i];
+		if (bs == 0) {
+			c->place[z] = i;
+		} else if (bs == 1 && u != 4 && v != 4) {
+			c->place[z] = fold[v] * 4 + fold[u];
+			c->q[z] = (int32_t)((int64_t)dqf[i] * half[u] * half[v] >> 20);
+		} else if (bs == 2 && (!u || (u & 1)) && (!v || (v & 1))) {
+			c->place[z] = (v & 1) * 2 + (u & 1);
+			c->q[z] = (int32_t)((int64_t)dqf[i] * quarter[u] * quarter[v] >> 20);
+		}
+	}
+}
+
+/* 1/2: 4 x 4 sums into 4 x 4 pixels. The places carry the factor of the
+ * even part and the larger one of the odd part; 424 is the ratio of the
+ * odd part's two factors (tan 22.5 degrees) times 1024 */
+static void block_idct4 (int32_t* s, jd_yuv_t* dst)
+{
+	int32_t e0, e1, o0, o1, g1, g3;
 	int i;
 
-	for (i = 0; i < 8; i++) {	/* columns: 8 frequencies -> 4 rows */
-		s = src + i;
-		g0 = s[0]; g1 = s[8] - s[56]; g2 = s[16] - s[48]; g3 = s[24] - s[40];
-		t = g2 * 724 >> 10;
-		e0 = g0 + t; e1 = g0 - t;
-		o0 = (g1 * 946 >> 10) + (g3 * 392 >> 10);
-		o1 = (g1 * 392 >> 10) - (g3 * 946 >> 10);
-		w[i] = e0 + o0; w[8 + i] = e1 + o1; w[16 + i] = e1 - o1; w[24 + i] = e0 - o0;
+	for (i = 0; i < 4; i++, s++) {	/* columns */
+		if (!(s[4] | s[8] | s[12])) {
+			s[4] = s[8] = s[12] = s[0];
+			continue;
+		}
+		e0 = s[0] + s[8]; e1 = s[0] - s[8];
+		g1 = s[4]; g3 = s[12];
+		o0 = g1 + (g3 * 424 >> 10); o1 = (g1 * 424 >> 10) - g3;
+		s[0] = e0 + o0; s[4] = e1 + o1; s[8] = e1 - o1; s[12] = e0 - o0;
 	}
-	for (i = 0; i < 4; i++) {	/* rows: 8 frequencies -> 4 columns */
-		s = w + 8 * i;
-		g0 = s[0] + (128L << 8); g1 = s[1] - s[7]; g2 = s[2] - s[6]; g3 = s[3] - s[5];
-		t = g2 * 724 >> 10;
-		e0 = g0 + t; e1 = g0 - t;
-		o0 = (g1 * 946 >> 10) + (g3 * 392 >> 10);
-		o1 = (g1 * 392 >> 10) - (g3 * 946 >> 10);
+	s -= 4;
+	for (i = 0; i < 4; i++, s += 4, dst += 4) {	/* rows */
+		e1 = s[0] + (128L << 8) + 128;
+		e0 = e1 + s[2]; e1 -= s[2];
+		g1 = s[1]; g3 = s[3];
+		o0 = g1 + (g3 * 424 >> 10); o1 = (g1 * 424 >> 10) - g3;
 		dst[0] = (jd_yuv_t)((e0 + o0) >> 8);
 		dst[1] = (jd_yuv_t)((e1 + o1) >> 8);
 		dst[2] = (jd_yuv_t)((e1 - o1) >> 8);
 		dst[3] = (jd_yuv_t)((e0 - o0) >> 8);
-		dst += 4;
 	}
 }
 
-static void block_idct2 (int32_t* src, jd_yuv_t* dst)
+/* at least n bits (25 at most) into the working register, byte by byte:
+ * 0xFF 0 is a data byte, 0xFF and anything else a marker, after which
+ * there are only 1 bits */
+static JRESULT more_bits (JDEC* jd, unsigned int n)
 {
-	int32_t a[2][8], h0, h1;
-	const int32_t *s;
-	int i, r;
+	unsigned int d;
 
-	for (i = 0; i < 8; i += (i ? 2 : 1)) {	/* columns 0, 1, 3, 5, 7 */
-		s = src + i;
-		h0 = s[0];
-		h1 = ((s[8] - s[56]) * 669 >> 10) - ((s[24] - s[40]) * 277 >> 10);
-		a[0][i] = h0 + h1; a[1][i] = h0 - h1;
+	while (jd->dbit < n) {
+		d = 0xFF;
+		if (!jd->marker) {
+			if (!jd->dctr) {	/* Buffer empty, re-fill input buffer */
+				jd->dptr = jd->inbuf;
+				jd->dctr = jd->infunc(jd, jd->dptr, JD_SZBUF);
+				if (!jd->dctr) return JDR_INP;	/* Err: read error or wrong stream termination */
+			}
+			d = *jd->dptr++; jd->dctr--;
+			if (d == 0xFF) {
+				if (!jd->dctr) {
+					jd->dptr = jd->inbuf;
+					jd->dctr = jd->infunc(jd, jd->dptr, JD_SZBUF);
+					if (!jd->dctr) return JDR_INP;
+				}
+				jd->marker = *jd->dptr++; jd->dctr--;
+			}
+		}
+		jd->wreg = jd->wreg << 8 | d;
+		jd->dbit += 8;
 	}
-	for (r = 0; r < 2; r++) {
-		s = a[r];
-		h0 = s[0] + (128L << 8);
-		h1 = ((s[1] - s[7]) * 669 >> 10) - ((s[3] - s[5]) * 277 >> 10);
-		dst[0] = (jd_yuv_t)((h0 + h1) >> 8);
-		dst[1] = (jd_yuv_t)((h0 - h1) >> 8);
-		dst += 2;
+	return JDR_OK;
+}
+
+/* a code longer than HUFF_BIT, from the next 16 bits: its length << 8 and
+ * its data, or 0 */
+static unsigned int long_code (const JDEC* jd, unsigned int id, unsigned int cls, unsigned int bits)
+{
+	const uint8_t *hb = jd->huffbits[id][cls] + HUFF_BIT;				/* Bit distribution table */
+	const uint16_t *hc = jd->huffcode[id][cls] + jd->longofs[id][cls];	/* Code word table */
+	const uint8_t *hd = jd->huffdata[id][cls] + jd->longofs[id][cls];	/* Data table */
+	unsigned int bl, nc;
+
+	for (bl = HUFF_BIT + 1; bl <= 16; bl++) {
+		for (nc = *hb++; nc; nc--, hd++) {
+			if (bits >> (16 - bl) == *hc++) return bl << 8 | *hd;
+		}
+	}
+	return 0;
+}
+
+/* The next code into c, with its data bits at the bottom of w >> nb. The
+ * first test is for all but one code in a hundred the only one. */
+#define SAVE_BITS { \
+	jd->wreg = w; jd->dbit = nb; \
+	jd->dctr -= p - jd->dptr; jd->dptr = p; \
+}
+#define LOAD_BITS { \
+	w = jd->wreg; nb = jd->dbit; p = jd->dptr; \
+	end = jd->marker ? p : p + jd->dctr;	/* none past a marker */ \
+}
+#define NEED(n) { \
+	SAVE_BITS \
+	rc = more_bits(jd, n); \
+	if (rc != JDR_OK) return rc; \
+	LOAD_BITS \
+}
+#define NEXT_CODE(lut, cls) { \
+	if (nb < 16) { \
+		if (end - p >= 2 && p[0] != 0xFF && p[1] != 0xFF) { \
+			w = w << 16 | (uint32_t)p[0] << 8 | p[1]; \
+			p += 2; nb += 16; \
+		} else NEED(16) \
+	} \
+	c = (lut)[w >> (nb - HUFF_BIT) & HUFF_MASK]; \
+	if (nb < c >> 8) { \
+		if (c == 0xFFFF) { \
+			c = long_code(jd, comp->id, cls, w >> (nb - 16) & 0xFFFF); \
+			if (!c) return JDR_FMT1;	/* Err: code not found */ \
+			nb -= c >> 8; \
+			c = (c & 0xFF) | (c & 15) << 8; \
+		} \
+		if (nb < c >> 8) NEED(c >> 8) \
+	} \
+	nb -= c >> 8; \
+}
+
+/* a data length and its bits -> the value */
+#define VALUE(e, s) { \
+	unsigned int m = (1u << (s)) - 1; \
+	e = w >> nb & m; \
+	if ((unsigned int)e <= m >> 1) e -= m;	/* a negative one */ \
+}
+
+/* one block of component cmp, 8 x 8 pixels or as few as it needs */
+static JRESULT load_block (JDEC* jd, unsigned int cmp, jd_yuv_t* bp)
+{
+	const struct jcomp *comp = jd->comp + cmp;
+	const uint16_t *ac = jd->hufflut[comp->id][1];
+	int32_t *tmp = (int32_t*)jd->workbuf;	/* all 0 between two blocks */
+	unsigned int nb, c, z, i;
+	uint8_t *p, *end;
+	uint32_t w;
+	JRESULT rc;
+	int e;
+
+	LOAD_BITS
+	NEXT_CODE(jd->hufflut[comp->id][0], 0)
+	if (c & 15) {	/* the first value: a difference */
+		VALUE(e, c & 15)
+		jd->dcv[cmp] += e;
+	}
+	for (z = 1; z < 64; ) {
+		NEXT_CODE(ac, 1)
+		if (c & 15) {
+			z += c >> 4 & 15;	/* skip a run of zeros */
+			i = comp->place[z];
+			if (i != NOWHERE) {
+				VALUE(e, c & 15)
+				tmp[i] += (int32_t)((uint32_t)e * (uint32_t)comp->q[z]) >> 8;
+			}
+			z++;
+		} else {
+			if (!(c & 0xF0)) break;	/* no more in this block */
+			z += (c >> 4 & 15) + 1;
+		}
+	}
+	SAVE_BITS
+	if (z > 64) return JDR_FMT1;	/* Too long zero run */
+
+	e = (int32_t)((uint32_t)jd->dcv[cmp] * (uint32_t)comp->q[0]) >> 8;
+	switch (comp->bs) {
+	case 0:
+		if (z == 1) {	/* all one colour */
+			uint32_t *o = (uint32_t*)bp;
+			c = (e + (128L << 8)) >> 8 & 0xFFFF;
+			c |= c << 16;
+			for (i = 0; i < 64 * sizeof (jd_yuv_t) / 4; i++) o[i] = c;
+		} else {
+			tmp[0] = e;
+			block_idct(tmp, bp);
+			memset(tmp, 0, 64 * sizeof (int32_t));
+		}
+		break;
+	case 1:
+		if (z == 1) {
+			e = (e + (128L << 8) + 128) >> 8;
+			for (i = 0; i < 16; i++) bp[i] = e;
+		} else {
+			tmp[0] += e;
+			block_idct4(tmp, bp);
+			memset(tmp, 0, 16 * sizeof (int32_t));
+		}
+		break;
+	case 2: {
+		int32_t a = e + tmp[0] + (128L << 8) + 128, b = a - tmp[1];
+		int32_t s = tmp[2] + tmp[3], t = tmp[2] - tmp[3];
+		a += tmp[1];
+		bp[0] = (a + s) >> 8; bp[1] = (b + t) >> 8;
+		bp[2] = (a - s) >> 8; bp[3] = (b - t) >> 8;
+		tmp[0] = tmp[1] = tmp[2] = tmp[3] = 0;
+		break;
+	}
+	default:
+		bp[0] = (e + (128L << 8) + 128) >> 8;
+	}
+	return JDR_OK;
+}
+
+/* the n x n pixels of a block of grey into the picture at x, y */
+static void put_grey (JDEC* jd, const jd_yuv_t* s, unsigned int x, unsigned int y, unsigned int n)
+{
+	uint8_t *o = jd->px + ((size_t)y * jd->pw + x) * jd->bpp;
+	unsigned int i, w, h, bpp = jd->bpp;
+
+	if (x >= jd->pw || y >= jd->ph) return;
+	w = jd->pw - x < n ? jd->pw - x : n;
+	h = jd->ph - y < n ? jd->ph - y : n;
+	if (bpp == 1 && n == 2 && w == 2 && h == 2) {	/* most of a scan at 1/4 */
+		o[0] = BYTECLIP(s[0]); o[1] = BYTECLIP(s[1]);
+		o += jd->pw;
+		o[0] = BYTECLIP(s[2]); o[1] = BYTECLIP(s[3]);
+		return;
+	}
+	for ( ; h; h--, s += n, o += (size_t)jd->pw * bpp) {
+		if (bpp == 1) {
+			for (i = 0; i < w; i++) o[i] = BYTECLIP(s[i]);
+		} else {
+			for (i = 0; i < w; i++) o[3 * i] = o[3 * i + 1] = o[3 * i + 2] = BYTECLIP(s[i]);
+		}
 	}
 }
 
-/*-----------------------------------------------------------------------*/
-/* Load all blocks in an MCU into working buffer                         */
-/*-----------------------------------------------------------------------*/
+/* A pixel's red, green and blue are summed in one number, 10 bits each and
+ * 256 too much so that none goes below 0: what Y, Cr and Cb add to it, by
+ * their low 10 bits, and clip256 for the sums. The 386 has too few
+ * registers for three sums side by side */
+static uint32_t rgb_y[1024], rgb_cr[1024], rgb_cb[1024];
+static uint8_t clip256[1024];
 
-static JRESULT mcu_load (
-	JDEC* jd		/* Pointer to the decompressor object */
-)
+static void colour_tables (void)
 {
-	int32_t *tmp = (int32_t*)jd->workbuf;	/* Block working buffer for de-quantize and IDCT */
-	int d, e;
-	unsigned int blk, nby, i, bc, z, id, cmp, bs;
-	jd_yuv_t *bp;
-	const int32_t *dqf;
+	int i, c;
 
-
-	nby = jd->msx * jd->msy;	/* Number of Y blocks (1, 2 or 4) */
-	bp = jd->mcubuf;			/* Pointer to the first block of MCU */
-
-	for (blk = 0; blk < nby + 2; blk++) {	/* Get nby Y blocks and two C blocks */
-		cmp = (blk < nby) ? 0 : blk - nby + 1;	/* Component number 0:Y, 1:Cb, 2:Cr */
-
-		if (cmp && jd->ncomp != 3) {		/* Clear C blocks if not exist (monochrome image) */
-			/* SX-Linux: nothing else writes them, so once is enough */
-			if (bp[0] != 128 || bp[63] != 128) {
-				for (i = 0; i < 64; bp[i++] = 128) ;
-			}
-
-		} else {							/* Load Y/C blocks from input stream */
-			id = cmp ? 1 : 0;						/* Huffman table ID of this component */
-
-			/* Extract a DC element from input stream */
-			d = huffext(jd, id, 0);					/* Extract a huffman coded data (bit length) */
-			if (d < 0) return (JRESULT)(0 - d);		/* Err: invalid code or input */
-			bc = (unsigned int)d;
-			d = jd->dcv[cmp];						/* DC value of previous block */
-			if (bc) {								/* If there is any difference from previous block */
-				e = bitext(jd, bc);					/* Extract data bits */
-				if (e < 0) return (JRESULT)(0 - e);	/* Err: input */
-				bc = 1 << (bc - 1);					/* MSB position */
-				if (!(e & bc)) e -= (bc << 1) - 1;	/* Restore negative value if needed */
-				d += e;								/* Get current value */
-				jd->dcv[cmp] = (int16_t)d;			/* Save current DC value for next block */
-			}
-			dqf = jd->qttbl[jd->qtid[cmp]];			/* De-quantizer table ID for this component */
-			tmp[0] = d * dqf[0] >> 8;				/* De-quantize, apply scale factor of Arai algorithm and descale 8 bits */
-
-			/* Extract following 63 AC elements from input stream */
-			/* SX-Linux: at 1/8 the AC elements are read but not used */
-			if (!(JD_USE_SCALE && jd->scale == 3)) memset(&tmp[1], 0, 63 * sizeof (int32_t));	/* Initialize all AC elements */
-			z = 1;		/* Top of the AC elements (in zigzag-order) */
-			do {
-				d = huffext(jd, id, 1);				/* Extract a huffman coded value (zero runs and bit length) */
-				if (d == 0) break;					/* EOB? */
-				if (d < 0) return (JRESULT)(0 - d);	/* Err: invalid code or input error */
-				bc = (unsigned int)d;
-				z += bc >> 4;						/* Skip leading zero run */
-				if (z >= 64) return JDR_FMT1;		/* Too long zero run */
-				if (bc &= 0x0F) {					/* Bit length? */
-					d = bitext(jd, bc);				/* Extract data bits */
-					if (d < 0) return (JRESULT)(0 - d);	/* Err: input device */
-					bc = 1 << (bc - 1);				/* MSB position */
-					if (!(d & bc)) d -= (bc << 1) - 1;	/* Restore negative value if needed */
-					if (!(JD_USE_SCALE && jd->scale == 3)) {
-						i = Zig[z];						/* Get raster-order index */
-						tmp[i] = d * dqf[i] >> 8;		/* De-quantize, apply scale factor of Arai algorithm and descale 8 bits */
-					}
-				}
-			} while (++z < 64);		/* Next AC element */
-
-			if (JD_FORMAT != 2 || !cmp) {	/* C components may not be processed if in grayscale output */
-				/* SX-Linux: 1/2 and 1/4 make n x n values a block; a
-				 * colour block that covers two blocks of Y across or
-				 * down gets twice the detail, as at 1/1 */
-				bs = jd->scale;
-				if (JD_USE_SCALE && cmp && nby > 1 && (bs == 1 || bs == 2)) bs--;
-				if (z == 1 || (JD_USE_SCALE && bs == 3)) {	/* If no AC element or scale ratio is 1/8, IDCT can be ommited and the block is filled with DC value */
-					d = (jd_yuv_t)((*tmp / 256) + 128);
-					if (JD_USE_SCALE && bs == 3) {
-						bp[0] = d;	/* SX-Linux: 1/8 reads only this one */
-					} else if (JD_USE_SCALE && bs) {
-						for (i = 0; i < 64u >> (2 * bs); bp[i++] = d) ;	/* SX-Linux: the n x n */
-					} else if (JD_FASTDECODE >= 1) {
-						for (i = 0; i < 64; bp[i++] = d) ;
-					} else {
-						memset(bp, d, 64);
-					}
-				} else if (JD_USE_SCALE && bs == 1) {
-					block_idct4(tmp, bp);	/* SX-Linux */
-				} else if (JD_USE_SCALE && bs == 2) {
-					block_idct2(tmp, bp);	/* SX-Linux */
-				} else {
-					block_idct(tmp, bp);	/* Apply IDCT and store the block to the MCU buffer */
-				}
-			}
-		}
-
-		bp += 64;				/* Next block */
+	if (rgb_y[0]) return;
+	for (i = 0; i < 1024; i++) {
+		c = BYTECLIP(i) + 256;
+		rgb_y[i] = (uint32_t)c << 20 | (uint32_t)c << 10 | c;
+		c -= 256 + 128;
+		rgb_cr[i] = ((uint32_t)((int)(1.402 * 1024) * c / 1024) << 20) -
+			((uint32_t)((int)(0.714 * 1024) * c / 1024) << 10);
+		rgb_cb[i] = (uint32_t)((int)(1.772 * 1024) * c / 1024) -
+			((uint32_t)((int)(0.344 * 1024) * c / 1024) << 10);
+		clip256[i] = BYTECLIP(i - 256);
 	}
-
-	return JDR_OK;	/* All blocks have been loaded successfully */
 }
 
-
-
-
-/*-----------------------------------------------------------------------*/
-/* Output an MCU: Convert YCrCb to RGB and output it in RGB form         */
-/*-----------------------------------------------------------------------*/
-
-static JRESULT mcu_output (
-	JDEC* jd,			/* Pointer to the decompressor object */
-	int (*outfunc)(JDEC*, void*, JRECT*),	/* RGB output function */
-	unsigned int x,		/* MCU location in the image */
-	unsigned int y		/* MCU location in the image */
-)
+/* n x n pixels of Y in colour into the picture at x, y; from cb on, cr 64
+ * further, are cn colour values a row. They stand for one pixel each, or
+ * with half for two across, and every cv / 2 rows down there is another */
+static void put_colour (JDEC* jd, const jd_yuv_t* s, unsigned int x, unsigned int y, unsigned int n,
+			const jd_yuv_t* cb, unsigned int cn, unsigned int half, unsigned int cv)
 {
-	const int CVACC = (sizeof (int) > 2) ? 1024 : 128;	/* Adaptive accuracy for both 16-/32-bit systems */
-	unsigned int ix, iy, mx, my, rx, ry;
-	int yy, cb, cr;
-	jd_yuv_t *py, *pc;
-	uint8_t *pix;
-	JRECT rect;
+	unsigned int w = n, h = n, iy;
+	const jd_yuv_t *c, *ys, *end;
+	uint32_t v, k;
+	uint8_t *o;
 
-
-	mx = jd->msx * 8; my = jd->msy * 8;					/* MCU size (pixel) */
-	rx = (x + mx <= jd->width) ? mx : jd->width - x;	/* Output rectangular size (it may be clipped at right/bottom end of image) */
-	ry = (y + my <= jd->height) ? my : jd->height - y;
-	if (JD_USE_SCALE) {
-		rx >>= jd->scale; ry >>= jd->scale;
-		if (!rx || !ry) return JDR_OK;					/* Skip this MCU if all pixel is to be rounded off */
-		x >>= jd->scale; y >>= jd->scale;
-	}
-	rect.left = x; rect.right = x + rx - 1;				/* Rectangular area in the frame buffer */
-	rect.top = y; rect.bottom = y + ry - 1;
-
-	if (JD_USE_SCALE && JD_FORMAT == 0 && (jd->scale == 1 || jd->scale == 2)) {
-		/* SX-Linux: the blocks hold n x n values already (mcu_load);
-		 * colour blocks n x n or, when subsampled, 2n x 2n */
-		unsigned int n = 8 >> jd->scale, bw = mx / 8, bh = my / 8;
-		unsigned int cn = bw * bh > 1 ? 2 * n : n;
-		unsigned int yx[16], cx[16];
-		const jd_yuv_t *cbp = jd->mcubuf + 64 * bw * bh;
-
-		for (ix = 0; ix < rx; ix++) {
-			yx[ix] = 64 * (ix / n) + ix % n;
-			cx[ix] = ix * cn / (bw * n);
-		}
-		pix = (uint8_t*)jd->workbuf;
-		for (iy = 0; iy < ry; iy++) {
-			const jd_yuv_t *yrow = jd->mcubuf + 64 * bw * (iy / n) + (iy % n) * n;
-			const jd_yuv_t *crow = cbp + (iy * cn / (bh * n)) * cn;
-			if (jd->ncomp == 1) {
-				for (ix = 0; ix < rx; ix++) {
-					yy = BYTECLIP(yrow[yx[ix]]);
-					*pix++ = yy; *pix++ = yy; *pix++ = yy;
-				}
-				continue;
+	if (x >= jd->pw || y >= jd->ph) return;
+	if (w > jd->pw - x) w = jd->pw - x;
+	if (h > jd->ph - y) h = jd->ph - y;
+#define PIXEL(i) { \
+	v = rgb_y[ys[i] & 0x3FF] + k; \
+	o[3 * i + 2] = clip256[v & 0x3FF]; \
+	v >>= 10; \
+	o[3 * i + 1] = clip256[v & 0x3FF]; \
+	o[3 * i] = clip256[v >> 10]; \
+}
+	for (iy = 0; iy < h; iy++, s += n) {
+		o = jd->px + ((size_t)(y + iy) * jd->pw + x) * 3;
+		c = cb + (iy * cv >> 1) * cn;
+		ys = s; end = s + w;
+		if (half) {
+			for ( ; ys < end; ys += 2, o += 6, c++) {
+				k = rgb_cb[c[0] & 0x3FF] + rgb_cr[c[64] & 0x3FF];
+				PIXEL(0)
+				if (ys + 1 == end) break;
+				PIXEL(1)
 			}
-			for (ix = 0; ix < rx; ix++) {
-				yy = yrow[yx[ix]];
-				cb = crow[cx[ix]] - 128;
-				cr = crow[64 + cx[ix]] - 128;
-				*pix++ = /*R*/ BYTECLIP(yy + ((int)(1.402 * CVACC) * cr) / CVACC);
-				*pix++ = /*G*/ BYTECLIP(yy - ((int)(0.344 * CVACC) * cb + (int)(0.714 * CVACC) * cr) / CVACC);
-				*pix++ = /*B*/ BYTECLIP(yy + ((int)(1.772 * CVACC) * cb) / CVACC);
-			}
-		}
-		return outfunc(jd, jd->workbuf, &rect) ? JDR_OK : JDR_INTR;
-	}
-
-
-	if (!JD_USE_SCALE || jd->scale != 3) {	/* Not for 1/8 scaling */
-		pix = (uint8_t*)jd->workbuf;
-
-		if (JD_FORMAT != 2) {	/* RGB output (build an RGB MCU from Y/C component) */
-			for (iy = 0; iy < my; iy++) {
-				pc = py = jd->mcubuf;
-				if (my == 16) {		/* Double block height? */
-					pc += 64 * 4 + (iy >> 1) * 8;
-					if (iy >= 8) py += 64;
-				} else {			/* Single block height */
-					pc += mx * 8 + iy * 8;
-				}
-				py += iy * 8;
-				if (jd->ncomp == 1) {	/* SX-Linux: grey, no colour sums */
-					for (ix = 0; ix < mx; ix++) {
-						if (mx == 16 && ix == 8) py += 64 - 8;
-						yy = BYTECLIP(*py++);
-						*pix++ = yy; *pix++ = yy; *pix++ = yy;
-					}
-					continue;
-				}
-				for (ix = 0; ix < mx; ix++) {
-					cb = pc[0] - 128; 	/* Get Cb/Cr component and remove offset */
-					cr = pc[64] - 128;
-					if (mx == 16) {					/* Double block width? */
-						if (ix == 8) py += 64 - 8;	/* Jump to next block if double block heigt */
-						pc += ix & 1;				/* Step forward chroma pointer every two pixels */
-					} else {						/* Single block width */
-						pc++;						/* Step forward chroma pointer every pixel */
-					}
-					yy = *py++;			/* Get Y component */
-					*pix++ = /*R*/ BYTECLIP(yy + ((int)(1.402 * CVACC) * cr) / CVACC);
-					*pix++ = /*G*/ BYTECLIP(yy - ((int)(0.344 * CVACC) * cb + (int)(0.714 * CVACC) * cr) / CVACC);
-					*pix++ = /*B*/ BYTECLIP(yy + ((int)(1.772 * CVACC) * cb) / CVACC);
-				}
-			}
-		} else {	/* Monochrome output (build a grayscale MCU from Y comopnent) */
-			for (iy = 0; iy < my; iy++) {
-				py = jd->mcubuf + iy * 8;
-				if (my == 16) {		/* Double block height? */
-					if (iy >= 8) py += 64;
-				}
-				for (ix = 0; ix < mx; ix++) {
-					if (mx == 16) {					/* Double block width? */
-						if (ix == 8) py += 64 - 8;	/* Jump to next block if double block height */
-					}
-					if (JD_FASTDECODE >= 1) {
-						*pix++ = BYTECLIP(*py++);	/* Get and store a Y value as grayscale */
-					} else {
-						*pix++ = *py++;				/* Get and store a Y value as grayscale */
-					}
-				}
-			}
-		}
-
-		/* Descale the MCU rectangular if needed */
-		if (JD_USE_SCALE && jd->scale) {
-			unsigned int x, y, r, g, b, s, w, a;
-			uint8_t *op;
-
-			/* Get averaged RGB value of each square correcponds to a pixel */
-			s = jd->scale * 2;	/* Number of shifts for averaging */
-			w = 1 << jd->scale;	/* Width of square */
-			a = (mx - w) * (JD_FORMAT != 2 ? 3 : 1);	/* Bytes to skip for next line in the square */
-			op = (uint8_t*)jd->workbuf;
-			for (iy = 0; iy < my; iy += w) {
-				for (ix = 0; ix < mx; ix += w) {
-					pix = (uint8_t*)jd->workbuf + (iy * mx + ix) * (JD_FORMAT != 2 ? 3 : 1);
-					r = g = b = 0;
-					for (y = 0; y < w; y++) {	/* Accumulate RGB value in the square */
-						for (x = 0; x < w; x++) {
-							r += *pix++;	/* Accumulate R or Y (monochrome output) */
-							if (JD_FORMAT != 2) {	/* RGB output? */
-								g += *pix++;	/* Accumulate G */
-								b += *pix++;	/* Accumulate B */
-							}
-						}
-						pix += a;
-					}							/* Put the averaged pixel value */
-					*op++ = (uint8_t)(r >> s);	/* Put R or Y (monochrome output) */
-					if (JD_FORMAT != 2) {	/* RGB output? */
-						*op++ = (uint8_t)(g >> s);	/* Put G */
-						*op++ = (uint8_t)(b >> s);	/* Put B */
-					}
-				}
-			}
-		}
-
-	} else {	/* For only 1/8 scaling (left-top pixel in each block are the DC value of the block) */
-
-		/* Build a 1/8 descaled RGB MCU from discrete comopnents */
-		pix = (uint8_t*)jd->workbuf;
-		pc = jd->mcubuf + mx * my;
-		cb = pc[0] - 128;		/* Get Cb/Cr component and restore right level */
-		cr = pc[64] - 128;
-		for (iy = 0; iy < my; iy += 8) {
-			py = jd->mcubuf;
-			if (iy == 8) py += 64 * 2;
-			for (ix = 0; ix < mx; ix += 8) {
-				yy = *py;	/* Get Y component */
-				py += 64;
-				if (JD_FORMAT != 2) {
-					*pix++ = /*R*/ BYTECLIP(yy + ((int)(1.402 * CVACC) * cr / CVACC));
-					*pix++ = /*G*/ BYTECLIP(yy - ((int)(0.344 * CVACC) * cb + (int)(0.714 * CVACC) * cr) / CVACC);
-					*pix++ = /*B*/ BYTECLIP(yy + ((int)(1.772 * CVACC) * cb / CVACC));
-				} else {
-					*pix++ = yy;
-				}
+		} else {
+			for ( ; ys < end; ys++, o += 3, c++) {
+				k = rgb_cb[c[0] & 0x3FF] + rgb_cr[c[64] & 0x3FF];
+				PIXEL(0)
 			}
 		}
 	}
+}
 
-	/* Squeeze up pixel table if a part of MCU is to be truncated */
-	mx >>= jd->scale;
-	if (rx < mx) {	/* Is the MCU spans rigit edge? */
-		uint8_t *s, *d;
-		unsigned int x, y;
+/* the MCU at x, y of the reduced picture */
+static JRESULT do_mcu (JDEC* jd, unsigned int x, unsigned int y)
+{
+	unsigned int nby = jd->msx * jd->msy, blk, n = 8 >> jd->scale, cn, ch, cv, bx, by;
+	jd_yuv_t *bp = jd->mcubuf;
+	JRESULT rc;
 
-		s = d = (uint8_t*)jd->workbuf;
-		for (y = 0; y < ry; y++) {
-			for (x = 0; x < rx; x++) {	/* Copy effective pixels */
-				*d++ = *s++;
-				if (JD_FORMAT != 2) {
-					*d++ = *s++;
-					*d++ = *s++;
-				}
-			}
-			s += (mx - rx) * (JD_FORMAT != 2 ? 3 : 1);	/* Skip truncated pixels */
+	if (jd->ncomp == 1 || jd->bpp == 1) {
+		for (blk = 0; blk < nby; blk++) {
+			rc = load_block(jd, 0, bp);
+			if (rc != JDR_OK) return rc;
+			put_grey(jd, bp, x + blk % jd->msx * n, y + blk / jd->msx * n, n);
+		}
+		for (blk = 1; blk < jd->ncomp; blk++) {	/* only read over them */
+			rc = load_block(jd, blk, bp);
+			if (rc != JDR_OK) return rc;
+		}
+		return JDR_OK;
+	}
+	for (blk = 0; blk < nby + 2; blk++, bp += 64) {
+		rc = load_block(jd, blk < nby ? 0 : blk - nby + 1, bp);
+		if (rc != JDR_OK) return rc;
+	}
+	cn = 8 >> jd->comp[1].bs;		/* colour values across and down */
+	ch = 2 * cn / (jd->msx * n);		/* and for two pixels: 1, 2 or 4 */
+	cv = 2 * cn / (jd->msy * n);
+	for (by = 0, blk = 0; by < jd->msy; by++) {
+		for (bx = 0; bx < jd->msx; bx++, blk++) {
+			put_colour(jd, jd->mcubuf + 64 * blk, x + bx * n, y + by * n, n,
+				   jd->mcubuf + 64 * nby + (by * n * cv >> 1) * cn + (bx * n * ch >> 1),
+				   cn, ch == 1, cv);
 		}
 	}
-
-	/* Convert RGB888 to RGB565 if needed */
-	if (JD_FORMAT == 1) {
-		uint8_t *s = (uint8_t*)jd->workbuf;
-		uint16_t w, *d = (uint16_t*)s;
-		unsigned int n = rx * ry;
-
-		do {
-			w = (*s++ & 0xF8) << 8;		/* RRRRR----------- */
-			w |= (*s++ & 0xFC) << 3;	/* -----GGGGGG----- */
-			w |= *s++ >> 3;				/* -----------BBBBB */
-			*d++ = w;
-		} while (--n);
-	}
-
-	/* Output the rectangular */
-	return outfunc(jd, jd->workbuf, &rect) ? JDR_OK : JDR_INTR; 
+	return JDR_OK;
 }
 
 
@@ -1248,27 +1010,44 @@ JRESULT jd_prepare (
 /*-----------------------------------------------------------------------*/
 /* Start to decompress the JPEG picture                                  */
 /*-----------------------------------------------------------------------*/
+/* SX-Linux: into jd->px, jd->pw x jd->ph pixels of jd->bpp bytes (3: RGB,
+ * 1: grey), which the caller sets after jd_prepare(). rowfunc hears of
+ * each finished row of blocks, y0 to y1 - 1, and may stop with 0 */
 
 JRESULT jd_decomp (
 	JDEC* jd,								/* Initialized decompression object */
-	int (*outfunc)(JDEC*, void*, JRECT*),	/* RGB output function */
+	int (*rowfunc)(JDEC*, unsigned int y0, unsigned int y1),
 	uint8_t scale							/* Output de-scaling factor (0 to 3) */
 )
 {
-	unsigned int x, y, mx, my;
+	unsigned int x, y, mx, my, i, bs, y1;
 	uint16_t rst, rsc;
+	struct jcomp *c;
 	JRESULT rc;
 
 
-	if (scale > (JD_USE_SCALE ? 3 : 0)) return JDR_PAR;
+	if (scale > 3) return JDR_PAR;
 	jd->scale = scale;
+	c = alloc_pool(jd, jd->ncomp * sizeof (*c));
+	if (!c) return JDR_MEM1;
+	jd->comp = c;
+	for (i = 0; i < jd->ncomp; i++) {
+		/* a colour block that covers two blocks of Y across or down
+		 * keeps twice the detail, as at 1/1 */
+		bs = scale;
+		if (i && jd->msx * jd->msy > 1 && (bs == 1 || bs == 2)) bs--;
+		if (i && jd->bpp == 1) bs = 3;	/* not wanted: the least work */
+		comp_tables(c + i, jd->qttbl[jd->qtid[i]], bs);
+		c[i].id = i ? 1 : 0;
+	}
+	memset(jd->workbuf, 0, 64 * sizeof (int32_t));
+	colour_tables();
 
 	mx = jd->msx * 8; my = jd->msy * 8;			/* Size of the MCU (pixel) */
 
 	jd->dcv[2] = jd->dcv[1] = jd->dcv[0] = 0;	/* Initialize DC values */
 	rst = rsc = 0;
 
-	rc = JDR_OK;
 	for (y = 0; y < jd->height; y += my) {		/* Vertical loop of MCUs */
 		for (x = 0; x < jd->width; x += mx) {	/* Horizontal loop of MCUs */
 			if (jd->nrst && rst++ == jd->nrst) {	/* Process restart interval if enabled */
@@ -1276,12 +1055,12 @@ JRESULT jd_decomp (
 				if (rc != JDR_OK) return rc;
 				rst = 1;
 			}
-			rc = mcu_load(jd);					/* Load an MCU (decompress huffman coded stream, dequantize and apply IDCT) */
-			if (rc != JDR_OK) return rc;
-			rc = mcu_output(jd, outfunc, x, y);	/* Output the MCU (YCbCr to RGB, scaling and output) */
+			rc = do_mcu(jd, x >> scale, y >> scale);
 			if (rc != JDR_OK) return rc;
 		}
+		y1 = (y + my) >> scale;
+		if (!rowfunc(jd, y >> scale, y1 < jd->ph ? y1 : jd->ph)) return JDR_INTR;
 	}
 
-	return rc;
+	return JDR_OK;
 }

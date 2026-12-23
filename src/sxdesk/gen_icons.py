@@ -592,6 +592,48 @@ def text16():
     return i
 
 
+# ---------- PDF Reader (sxread) ----------
+
+PDF_LETTERS = {                             # 4 x 5
+    'P': ('###.', '#..#', '###.', '#...', '#...'),
+    'D': ('###.', '#..#', '#..#', '#..#', '###.'),
+    'F': ('####', '#...', '###.', '#...', '#...'),
+}
+
+
+def read32():
+    """a page of text with a red band that says PDF"""
+    i = Icon(32)
+    i.poly('k', [(5, 1), (20, 1), (26, 7), (26, 30), (5, 30)])
+    i.poly('w', [(6, 2), (19, 2), (25, 8), (25, 29), (6, 29)])
+    i.poly('l', [(20, 2), (20, 7), (25, 7)], outline='k')   # the folded corner
+    for y in (6, 8, 10, 12):
+        i.line('d', 9, y, 17 if y < 9 else 22, y)
+    for y in (25, 27):
+        i.line('d', 9, y, 22, y)
+    i.fill('r', 2, 14, 29, 22)
+    i.box('k', 2, 14, 29, 22)
+    for k, c in enumerate('PDF'):
+        for y, row in enumerate(PDF_LETTERS[c]):
+            for x, on in enumerate(row):
+                if on == '#':
+                    i.px('w', 8 + k * 6 + x, 16 + y)
+    return i
+
+
+def read16():
+    i = doc16()
+    i.line('d', 5, 3, 7, 3)
+    i.line('d', 5, 5, 10, 5)
+    i.fill('r', 0, 7, 15, 13)
+    for k, c in enumerate('PDF'):
+        for y, row in enumerate(PDF_LETTERS[c]):
+            for x, on in enumerate(row):
+                if on == '#':
+                    i.px('w', 1 + k * 5 + x, 8 + y)
+    return i
+
+
 # ---------- Store (sxstore) ----------
 
 def store32():
@@ -878,6 +920,7 @@ FILE_ICONS = [
     ('folder16', folder16), ('upfolder16', upfolder16), ('home16', home16),
     ('doc16', doc16),
     ('text16', text16), ('exe16', lambda: app16()), ('pic16', lambda: image16()),
+    ('pdf16', lambda: read16()),
 ]
 
 
@@ -900,6 +943,7 @@ ICONS = [
     ('net16', net16), ('netoff16', netoff16), ('info16', info16),
     ('users32', users32), ('users16', users16),
     ('usb32', usb32), ('usb16', usb16),
+    ('read32', read32), ('read16', read16),
     ('monit32', monit32), ('monit16', monit16),
     ('clock32', clock32), ('world32', world32), ('tetris32', tetris32),
     ('app32', app32),

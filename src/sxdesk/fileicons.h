@@ -127,3 +127,21 @@ static const char ic_pic16[] =
 	"kkkkkkkkkkkkkkkk"
 	"................";
 
+static const char ic_pdf16[] =
+	"..kkkkkkkkk....."
+	"..kwwwwwwklkw..."
+	"..kwwwwwwklkk..."
+	"..kwwdddwklwkk.."
+	"..kwwwwwwkkkkk.."
+	"..kwwddddddwwk.."
+	"..kwwwwwwwwwwk.."
+	"rrrrrrrrrrrrrrrr"
+	"rwwwrrwwwrrwwwwr"
+	"rwrrwrwrrwrwrrrr"
+	"rwwwrrwrrwrwwwrr"
+	"rwrrrrwrrwrwrrrr"
+	"rwrrrrwwwrrwrrrr"
+	"rrrrrrrrrrrrrrrr"
+	"..kwwwwwwwwwwk.."
+	"..kkkkkkkkkkkk..";
+

@@ -43,16 +43,6 @@ typedef enum {
 
 
 
-/* Rectangular region in the output image */
-typedef struct {
-	uint16_t left;		/* Left end */
-	uint16_t right;		/* Right end */
-	uint16_t top;		/* Top end */
-	uint16_t bottom;	/* Bottom end */
-} JRECT;
-
-
-
 /* Decompressor object structure */
 typedef struct JDEC JDEC;
 struct JDEC {
@@ -74,25 +64,27 @@ struct JDEC {
 #if JD_FASTDECODE >= 1
 	uint32_t wreg;				/* Working shift register */
 	uint8_t marker;				/* Detected marker (0:None) */
-#if JD_FASTDECODE == 2
 	uint8_t longofs[2][2];		/* Table offset of long code [id][dcac] */
-	uint16_t* hufflut_ac[2];	/* Fast huffman decode tables for AC short code [id] */
-	uint8_t* hufflut_dc[2];		/* Fast huffman decode tables for DC short code [id] */
+	uint16_t* hufflut[2][2];	/* Quick decode tables for the shorter codes [id][dcac] */
 #endif
-#endif
-	void* workbuf;				/* Working buffer for IDCT and RGB output */
+	void* workbuf;				/* Working buffer for IDCT */
 	jd_yuv_t* mcubuf;			/* Working buffer for the MCU */
 	void* pool;					/* Pointer to available memory pool */
 	size_t sz_pool;				/* Size of momory pool (bytes available) */
 	size_t (*infunc)(JDEC*, uint8_t*, size_t);	/* Pointer to jpeg stream input function */
 	void* device;				/* Pointer to I/O device identifiler for the session */
+	/* SX-Linux: where the picture goes, set between jd_prepare() and
+	 * jd_decomp(): pw x ph pixels of bpp bytes, 3 (RGB) or 1 (grey) */
+	uint8_t* px;
+	unsigned int pw, ph, bpp;
+	struct jcomp* comp;			/* tables for each component (jd_decomp) */
 };
 
 
 
 /* TJpgDec API functions */
 JRESULT jd_prepare (JDEC* jd, size_t (*infunc)(JDEC*,uint8_t*,size_t), void* pool, size_t sz_pool, void* dev);
-JRESULT jd_decomp (JDEC* jd, int (*outfunc)(JDEC*,void*,JRECT*), uint8_t scale);
+JRESULT jd_decomp (JDEC* jd, int (*rowfunc)(JDEC*,unsigned int,unsigned int), uint8_t scale);
 
 
 #ifdef __cplusplus

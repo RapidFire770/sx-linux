@@ -131,6 +131,9 @@ static const struct {
 } builtin[] = {
 	{ CAT_ACCESSORIES, { "Calculator",   ic_calc16,     A_RUN,   0, "nxcalc" } },
 	{ CAT_ACCESSORIES, { "Clock",        ic_clock16,    A_RUN,   0, "nxclock" } },
+#ifdef SXLINUX
+	{ CAT_ACCESSORIES, { "PDF Reader",   ic_read16,     A_RUN,   0, "sxread" } },
+#endif
 	{ CAT_ACCESSORIES, { "Scan",         ic_scan16,     A_RUN,   0, "sxscan" } },
 	{ CAT_ACCESSORIES, { "Text Editor",  ic_editor16,   A_RUN,   0, "nxedit" } },
 	{ CAT_ACCESSORIES, { "World Map",    ic_world16,    A_RUN,   0, "nxworld" } },
@@ -252,7 +255,7 @@ static int nstart;
 
 /* desktop right-click > Add Icon: the programs that have no icon yet */
 #ifdef SXLINUX
-#define NKNOWN		16
+#define NKNOWN		18
 #else
 #define NKNOWN		15
 #endif
@@ -281,7 +284,7 @@ struct dicon {
  * are on the desktop are kept in ICONS_FILE, one "column row name" line
  * each.
  */
-static const struct dicon known_icons[NKNOWN] = {
+static const struct dicon known_icons[] = {
 	{ "Terminal",     ic_terminal32, ic_terminal16, A_RUN,   "nxterm" },
 	{ "Files",        ic_files32,    ic_files16,    A_RUN,   "sxfiles" },
 	{ "Text Editor",  ic_editor32,   ic_editor16,   A_RUN,   "nxedit" },
@@ -298,10 +301,13 @@ static const struct dicon known_icons[NKNOWN] = {
 	{ "Scan",         ic_scan32,     ic_scan16,     A_RUN,   "sxscan" },
 	{ "USB Stick",    ic_usb32,      ic_usb16,      A_USB,   NULL },
 #ifdef SXLINUX
+	{ "PDF Reader",   ic_read32,     ic_read16,     A_RUN,   "sxread" },
 	{ "System Monitor", ic_monit32,  ic_monit16,    A_RUN,   "sxmon" },
 	{ "User Accounts", ic_users32,   ic_users16,    A_RUN,   "sxusers" },
 #endif
 };
+/* one too many for NKNOWN was dropped with only a warning once */
+_Static_assert(NITEMS(known_icons) == NKNOWN, "NKNOWN is not the number of known_icons");
 #define NDEFAULT	8
 #define ICONS_FILE	user_file("sxdesk.icons")	/* see sxuser.h */
 #define MAXICONS	(NKNOWN + MAXAPPS)
@@ -1310,6 +1316,7 @@ static const struct {
 	{ "Format USB Stick", ic_usb16 },
 	{ "Help",        ic_help16 },
 #ifdef SXLINUX
+	{ "PDF Reader",  ic_read16 },
 	{ "System Monitor", ic_monit16 },
 	{ "User Accounts", ic_users16 },
 	{ "Permissions", ic_users16 },
