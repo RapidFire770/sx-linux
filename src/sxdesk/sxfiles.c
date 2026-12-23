@@ -136,7 +136,7 @@ static int act;				/* active pane */
 static int two;				/* two panes shown */
 static int win_w = WIN_W0, win_h = WIN_H0;
 
-static GR_WINDOW_ID win, menu, dlg;
+static GR_WINDOW_ID win, dlg;
 static GR_GC_ID gc, gcb;
 #include "sxfield.h"
 #include "sxpaint.h"
@@ -145,6 +145,11 @@ static GR_GC_ID gc, gcb;
 #include "sxuser.h"
 #include "sxtheme.h"
 static int font_h = 13;
+#define MENU_WIN	win
+#define MENU_W		win_w
+#define MENU_H		win_h
+#define NMBARS		3
+#include "sxmenu.h"
 
 /* tar_is_pkg's last answer (reading the file again for every menu
    redraw is slow); load() forgets it */
@@ -672,17 +677,6 @@ static void draw_pane(int p)
 	draw_scrollbar(p);
 }
 
-static void draw_mbar(void)
-{
-	static const char *const names[3] = { "File", "Edit", "View" };
-	int i;
-
-	fill(win, C_FACE, 0, 0, win_w, MBAR_H);
-	for (i = 0; i < 3; i++)
-		text(win, C_BLACK, 8 + i * 40, (MBAR_H - font_h) / 2, names[i]);
-	hline(win, C_DKGRAY, 0, win_w - 1, MBAR_H - 1);
-}
-
 static void draw_tool(void)
 {
 	int y = TOOL_Y + 2;
@@ -791,7 +785,7 @@ static void draw_all(void)
 	int p;
 
 	if (in_paint(0, 0, win_w, MBAR_H))
-		draw_mbar();
+		mbar_draw();
 	if (in_paint(0, TOOL_Y, win_w, TOOL_H))
 		draw_tool();
 	if (in_paint(0, TAB_Y, win_w, TAB_H))
@@ -1990,7 +1984,7 @@ enum {
 	C_NEWTAB, C_CLOSETAB, C_TWO, C_GOTO, C_INSTALL, C_CLOSE,
 	C_TRASH, C_RESTORE, C_PURGE, C_EMPTY, C_HOME, C_SETHOME, C_USB, C_EJECT,
 	C_FORMAT, C_PERMS,
-	C_SELALL, C_MKTAR, C_EXTRACT, C_SEP
+	C_SELALL, C_MKTAR, C_EXTRACT, C_PAINT, C_SEP
 };
 
 /* the one selected entry; -1 if none, several, or ".." */
@@ -2632,6 +2626,10 @@ static void command(int c)
 		if (sel_index() >= 0)
 			open_entry(act, sel_index(), c == C_OPENEDIT);
 		break;
+	case C_PAINT:			/* a picture */
+		if (sel_path(path) == 0)
+			run("sxpaint", path);
+		break;
 	case C_PRINT:			/* the Print window (sxprint) */
 		if (sel_path(path) == 0)
 			run("sxprint", path);
@@ -3020,12 +3018,6 @@ static void dlg_done(int yes)
 
 /* ---------- menus ---------- */
 
-struct mitem {
-	const char *label;
-	const char *key;
-	char cmd;
-};
-
 static const struct mitem file_menu[] = {
 	{ "Open",           "Enter",  C_OPEN },
 	{ "New Folder",     NULL,     C_MKDIR },
@@ -3076,6 +3068,9 @@ static const struct mitem view_menu[] = {
 static const struct mitem item_menu[] = {
 	{ "Open",           NULL,     C_OPEN },
 	{ "Open with Text Editor", NULL, C_OPENEDIT },
+#if SXLINUX
+	{ "Edit in Paint",  NULL,     C_PAINT },
+#endif
 	{ "Print...",       NULL,     C_PRINT },
 	{ NULL,             NULL,     C_SEP },
 	{ "Cut",            NULL,     C_CUT },
@@ -3135,12 +3130,16 @@ static const struct mitem tab_menu[] = {
 	{ "Close Tab",      NULL,     C_CLOSETAB },
 };
 
-#define NITEMS(a)	((int)(sizeof(a) / sizeof((a)[0])))
-#define MI_H		18
-#define SEP_H		8
+static const struct mbar mbars[NMBARS] = {
+	{ "File", file_menu, NITEMS(file_menu) },
+	{ "Edit", edit_menu, NITEMS(edit_menu) },
+	{ "View", view_menu, NITEMS(view_menu) },
+};
 
-static const struct mitem *m_items;
-static int m_n, m_sel = -1, m_w, m_bar = -1;	/* m_bar: which menu bar title */
+static int item_tick(const struct mitem *it)
+{
+	return it->cmd == C_TWO && two;
+}
 
 /* is a menu item usable now */
 static int item_on(const struct mitem *it)
@@ -3152,6 +3151,9 @@ static int item_on(const struct mitem *it)
 #if SXLINUX
 	case C_OPENEDIT:
 		return have && have_prog("nxedit");
+	case C_PAINT:
+		return have && is_picture(path) && have_prog("sxpaint") &&
+		       !is_dir(&panes[act].e[sel_index()]);
 	case C_USB:			/* only with the USB chip */
 		return usb_present();
 	case C_FORMAT:
@@ -3204,173 +3206,6 @@ static int item_on(const struct mitem *it)
 		return ntabs < MAXTABS;
 	}
 	return 1;
-}
-
-static int m_top(int i)
-{
-	int k, y = 3;
-
-	for (k = 0; k < i; k++)
-		y += m_items[k].label ? MI_H : SEP_H;
-	return y;
-}
-
-static void m_draw_item(int i)
-{
-	const struct mitem *it = &m_items[i];
-	int y = m_top(i), on = item_on(it);
-	GR_COLOR fg;
-
-	if (!it->label) {
-		hline(menu, C_DKGRAY, 3, m_w - 4, y + 3);
-		hline(menu, C_WHITE, 3, m_w - 4, y + 4);
-		return;
-	}
-	fill(menu, i == m_sel && on ? C_SEL : C_FACE, 3, y, m_w - 6, MI_H);
-	fg = !on ? C_DKGRAY : i == m_sel ? C_SELTEXT : C_BLACK;
-	if (!on)
-		text(menu, C_WHITE, 21, y + (MI_H - font_h) / 2 + 1, it->label);
-	text(menu, fg, 20, y + (MI_H - font_h) / 2, it->label);
-	if (it->key)
-		text(menu, fg, m_w - 12 - text_width(it->key), y + (MI_H - font_h) / 2, it->key);
-	if (it->cmd == C_TWO && two) {		/* check mark */
-		int cx = 8, cy = y + MI_H / 2;
-
-		GrSetGCForeground(gc, fg);
-		GrLine(menu, gc, cx, cy, cx + 2, cy + 2);
-		GrLine(menu, gc, cx + 2, cy + 2, cx + 6, cy - 2);
-		GrLine(menu, gc, cx, cy + 1, cx + 2, cy + 3);
-		GrLine(menu, gc, cx + 2, cy + 3, cx + 6, cy - 1);
-	}
-}
-
-static void m_draw(void)
-{
-	int i, h = m_top(m_n) + 3;
-
-	fill(menu, C_FACE, 0, 0, m_w, h);
-	raised(menu, 0, 0, m_w, h);
-	for (i = 0; i < m_n; i++)
-		m_draw_item(i);
-}
-
-static void m_close(void)
-{
-	if (menu)
-		GrDestroyWindow(menu);
-	menu = 0;
-	m_bar = -1;
-}
-
-static void m_open(const struct mitem *items, int n, int x, int y, int bar)
-{
-	int i, w, h;
-
-	m_close();
-	m_items = items;
-	m_n = n;
-	m_sel = -1;
-	m_bar = bar;
-	m_w = 100;
-	for (i = 0; i < n; i++) {
-		if (!items[i].label)
-			continue;
-		w = text_width(items[i].label) + 40 + (items[i].key ? text_width(items[i].key) + 16 : 0);
-		if (w > m_w)
-			m_w = w;
-	}
-	h = m_top(n) + 3;
-	if (x + m_w > win_w)
-		x = win_w - m_w;
-	if (y + h > win_h)
-		y = y - h > 0 ? y - h : win_h - h;
-	if (x < 0)
-		x = 0;
-	if (y < 0)
-		y = 0;
-	menu = GrNewWindow(win, x, y, m_w, h, 0, C_FACE, 0);
-	GrSelectEvents(menu, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
-	               GR_EVENT_MASK_BUTTON_UP | GR_EVENT_MASK_MOUSE_MOTION);
-	GrMapWindow(menu);
-	GrRaiseWindow(menu);
-}
-
-static int m_hit(int y)
-{
-	int i;
-
-	for (i = 0; i < m_n; i++)
-		if (m_items[i].label && y >= m_top(i) && y < m_top(i) + MI_H)
-			return i;
-	return -1;
-}
-
-static void m_select(int i)
-{
-	int old = m_sel;
-
-	if (i == old)
-		return;
-	m_sel = i;
-	if (old >= 0)
-		m_draw_item(old);
-	if (i >= 0)
-		m_draw_item(i);
-}
-
-static void m_choose(int i)
-{
-	int c;
-
-	if (i < 0 || !item_on(&m_items[i]))
-		return;
-	c = m_items[i].cmd;
-	m_close();
-	command(c);
-}
-
-static void open_bar_menu(int b)
-{
-	static const struct {
-		const struct mitem *items;
-		int n;
-	} bars[3] = {
-		{ file_menu, NITEMS(file_menu) },
-		{ edit_menu, NITEMS(edit_menu) },
-		{ view_menu, NITEMS(view_menu) },
-	};
-
-	m_open(bars[b].items, bars[b].n, 4 + b * 40, MBAR_H - 1, b);
-}
-
-static void m_key(int ch)
-{
-	int i = m_sel, k;
-
-	if (ch == MWKEY_ESCAPE || ch == 27) {
-		m_close();
-		return;
-	}
-	if (ch == MWKEY_ENTER || ch == '\r') {
-		m_choose(m_sel);
-		return;
-	}
-	if ((ch == MWKEY_LEFT || ch == MWKEY_RIGHT) && m_bar >= 0) {
-		open_bar_menu((m_bar + (ch == MWKEY_LEFT ? 2 : 1)) % 3);
-		return;
-	}
-	if (ch != MWKEY_UP && ch != MWKEY_DOWN)
-		return;
-	for (k = 0; k < m_n; k++) {
-		i += ch == MWKEY_UP ? -1 : 1;
-		if (i < 0)
-			i = m_n - 1;
-		if (i >= m_n)
-			i = 0;
-		if (m_items[i].label && item_on(&m_items[i]))
-			break;
-	}
-	m_select(i);
 }
 
 /* ---------- mouse ---------- */
@@ -3502,9 +3337,7 @@ static void button_down(GR_EVENT_BUTTON *e)
 			return;
 	}
 	if (y < MBAR_H) {				/* menu bar */
-		i = (x - 4) / 40;
-		if (x >= 4 && i < 3)
-			open_bar_menu(i);
+		mbar_press(x);
 		return;
 	}
 	if (y < TAB_Y) {				/* Up, Home, the path */
@@ -3881,7 +3714,7 @@ static void key_down(int ch, int shift)
 		return;
 	case MWKEY_F2:       command(C_RENAME); return;
 	case MWKEY_F5:       command(C_REFRESH); return;
-	case MWKEY_F10:      open_bar_menu(0); return;
+	case MWKEY_F10:      mbar_open(0); return;
 	case MWKEY_TAB:
 		if (two)
 			set_active(!act);
@@ -4017,7 +3850,7 @@ int main(int argc, char **argv)
 			if (ev.exposure.wid == win)
 				expose_add(&ev.exposure);
 			else if (menu && ev.exposure.wid == menu)
-				m_draw();
+				m_event(&ev);
 			else if (dlg && ev.exposure.wid == dlg)
 				dlg_draw();
 			break;
@@ -4046,7 +3879,7 @@ int main(int argc, char **argv)
 				drag_pane = -1;
 				GrSelectEvents(win, WIN_EVENTS);
 			} else if (menu && ev.button.wid == menu)
-				m_choose(m_hit(ev.button.y));
+				m_event(&ev);
 			break;
 		case GR_EVENT_TYPE_MOUSE_MOTION:
 			if (dnd_pane >= 0 && ev.mouse.wid == win && !dlg)
@@ -4058,11 +3891,8 @@ int main(int argc, char **argv)
 				if (GrQueueLength() == 0)
 					mark_drag(ev.mouse.x, ev.mouse.y);
 			}
-			else if (menu && ev.mouse.wid == menu) {
-				int i = m_hit(ev.mouse.y);
-
-				m_select(i >= 0 && item_on(&m_items[i]) ? i : -1);
-			}
+			else if (menu && ev.mouse.wid == menu)
+				m_event(&ev);
 			break;
 		case GR_EVENT_TYPE_KEY_DOWN:
 			key_down(ev.keystroke.ch,

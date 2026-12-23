@@ -9,15 +9,17 @@
  * colour number a pixel (fb) and sent with GrArea; when the picture moves,
  * what stays is copied on the screen and only the new edges are drawn.
  *
- * The program has sxbar.h, and gives these:
+ * The program has sxbar.h (or sxdraw.h and TB_H), and gives these:
  *
  *   disp_w(), disp_h()       the picture's size at this zoom
  *   render(x0, y0, x1, y1)   draw that part of the view into fb
  *   pan_shape(&w, &h)        the picture's proportions
  *   pan_ready()              there is a picture, and it is on the screen
  *
- * and before including this, if it wants more room under the picture's end
- * than none: PAN_BELOW, in rows.
+ * and before including this, if it wants more room than none under the
+ * picture's end or right of it: PAN_BELOW and PAN_RIGHT, in pixels. With
+ * PAN_CORNER a picture smaller than the view sits in its top left corner,
+ * not in its middle.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -26,6 +28,9 @@
 
 #ifndef PAN_BELOW
 #define PAN_BELOW	0
+#endif
+#ifndef PAN_RIGHT
+#define PAN_RIGHT	0
 #endif
 
 #define PAN_BG		8		/* around the picture: dark grey */
@@ -52,24 +57,27 @@ static int ov_rx, ov_ry, ov_rw, ov_rh;	/* the outline as last drawn */
 static int ov_drag;		/* the outline is dragged; the view waits */
 static long ov_px, ov_py;	/* where it would take the view's corner */
 
+/* one side of it: where a view of v pixels may be on d of them, with room
+ * for more pixels after the end */
+static long clamp_side(long p, long d, int v, int more)
+{
+#ifdef PAN_CORNER
+	long most = d - v + more > 0 ? d - v + more : 0;
+#else
+	long most = d - v + more;
+
+	if (d <= v)
+		return -(v - d) / 2;
+#endif
+	return p < 0 ? 0 : p > most ? most : p;
+}
+
 /* keep a corner in bounds; a picture smaller than the view sits in its
  * middle */
 static void clamp_corner(long *x, long *y)
 {
-	long dw = disp_w(), dh = disp_h();
-
-	if (dw <= vw)
-		*x = -(vw - dw) / 2;
-	else if (*x < 0)
-		*x = 0;
-	else if (*x > dw - vw)
-		*x = dw - vw;
-	if (dh <= vh)
-		*y = -(vh - dh) / 2;
-	else if (*y < 0)
-		*y = 0;
-	else if (*y > dh - vh + PAN_BELOW)
-		*y = dh - vh + PAN_BELOW;
+	*x = clamp_side(*x, disp_w(), vw, PAN_RIGHT);
+	*y = clamp_side(*y, disp_h(), vh, PAN_BELOW);
 }
 
 static void clamp_pan(void)

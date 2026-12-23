@@ -70,8 +70,9 @@ fi
 # the group wheel only. Set at every start, since a System Update or a
 # restore writes them as plain files.
 chmod 600 /etc/shadow
-mkdir -p /home /trash /run/sudo
-chmod 1777 /trash
+mkdir -p /home /trash /run/sudo /var/tmp
+chmod 1777 /trash /var/tmp
+rm -f /var/tmp/sxpaint-*	# what Paint copied, when it was too big for /tmp
 chmod 700 /run/sudo
 chown root:0 /usr/bin/sudo && chmod 4755 /usr/bin/sudo
 for f in sxmount sxset sxstore sxpkg sxbackup sxformat; do

@@ -26,6 +26,7 @@
 /src/sxsound/sxsound
 __pycache__/
 /src/sxview/sxview
+/src/sxpaint/sxpaint
 /src/sxread/sxread
 /src/sxdesk/sxlogin
 /src/sxdesk/sxmount

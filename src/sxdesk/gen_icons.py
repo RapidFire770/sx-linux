@@ -636,6 +636,46 @@ def read16():
 
 # ---------- Store (sxstore) ----------
 
+# ---------- Paint (sxpaint) ----------
+
+def paint32():
+    """a palette with colours on it, and a brush"""
+    i = Icon(32)
+    i.oval('k', 1, 6, 28, 29)
+    i.oval('o', 2, 7, 27, 28)
+    i.oval('y', 2, 7, 25, 26)
+    i.oval('o', 3, 8, 26, 27)
+    i.oval('k', 17, 19, 23, 25)             # the thumb's hole
+    i.oval('l', 18, 20, 22, 24)
+    for c, x, y in (('R', 6, 15), ('b', 11, 21), ('G', 9, 10), ('w', 5, 20)):
+        i.oval('k', x - 1, y - 1, x + 4, y + 4)
+        i.oval(c, x, y, x + 3, y + 3)
+    # the brush, from its tip up to the right
+    i.poly('k', [(13, 17), (17, 10), (28, 0), (31, 3), (21, 14), (14, 18)])
+    i.poly('r', [(20, 9), (28, 1), (30, 3), (22, 11)])
+    i.line('R', 20, 8, 27, 1)
+    i.poly('l', [(17, 11), (19, 9), (22, 12), (20, 14)])
+    i.poly('C', [(14, 16), (16, 13), (18, 15), (15, 17)])
+    return i
+
+
+def paint16():
+    i = Icon(16)
+    i.oval('k', 0, 4, 13, 15)
+    i.oval('y', 1, 5, 12, 14)
+    i.fill('R', 3, 8, 4, 9)
+    i.fill('b', 3, 11, 4, 12)
+    i.fill('G', 6, 12, 7, 13)
+    i.fill('w', 9, 11, 10, 12)
+    i.poly('k', [(6, 10), (7, 7), (13, 0), (15, 2), (9, 9)])
+    i.line('r', 9, 6, 13, 2)
+    i.line('R', 10, 6, 14, 2)
+    i.px('C', 7, 8)
+    i.px('C', 8, 8)
+    i.px('C', 7, 9)
+    return i
+
+
 def store32():
     """a parcel with a green arrow coming down into it"""
     i = Icon(32)
@@ -944,6 +984,7 @@ ICONS = [
     ('users32', users32), ('users16', users16),
     ('usb32', usb32), ('usb16', usb16),
     ('read32', read32), ('read16', read16),
+    ('paint32', paint32), ('paint16', paint16),
     ('monit32', monit32), ('monit16', monit16),
     ('clock32', clock32), ('world32', world32), ('tetris32', tetris32),
     ('app32', app32),
