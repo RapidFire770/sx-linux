@@ -171,7 +171,8 @@ static void put(struct client *c, int type, const void *data, size_t n)
 	h.pad = 0;
 	h.len = sizeof(h) + n;
 	memcpy(c->out + c->outlen, &h, sizeof(h));
-	memcpy(c->out + c->outlen + sizeof(h), data, n);
+	if (n)
+		memcpy(c->out + c->outlen + sizeof(h), data, n);
 	c->outlen += sizeof(h) + n;
 }
 
@@ -228,6 +229,9 @@ static void do_newwin(struct client *c, struct sx_req *r, size_t len)
 			title[x->titlelen] = 0;
 		}
 	}
+	/* over the whole screen, to catch the click that closes a menu */
+	if (x->inputonly && parent == root)
+		x->props |= SX_WM_PROPS_POPUP;
 	new_win(r->id, parent, c, r->a[0], r->a[1], r->a[2], r->a[3], r->a[4],
 		r->a[5], r->a[6], x->props, title, x->inputonly);
 	free(title);
@@ -242,7 +246,8 @@ static void do_setprops(struct win *w, struct sx_req *r, size_t len)
 		return;
 	win_serial++;
 	if (p->flags & GR_WM_FLAGS_PROPS) {
-		w->props = p->props;
+		w->props = (p->props & ~SX_WM_PROPS_OWNED) |
+			(w->ownerid ? SX_WM_PROPS_OWNED : 0);
 		if (f)
 			f->props = p->props;
 	}
@@ -598,9 +603,10 @@ static void handle(struct client *c, struct sx_hdr *h)
 		w = own_win(c, r->id);
 	switch (h->type) {
 	case SX_HELLO: {
-		uint32_t base = (uint32_t)(c->slot + 1) << SX_IDSHIFT;
+		uint32_t base[2] = { (uint32_t)(c->slot + 1) << SX_IDSHIFT,
+			SX_VERSION };
 		c->pid = r->a[0];
-		reply(c, &base, sizeof(base));
+		reply(c, base, sizeof(base));
 		break;
 	}
 	case SX_NEWWIN:
@@ -744,6 +750,43 @@ static void handle(struct client *c, struct sx_hdr *h)
 	case SX_FULLDRAG:
 		wm_full_drag = r->a[0] != 0;
 		break;
+	case SX_OWNER:
+		if (w)
+			set_owner(w, find_win(r->a[0]), r->a[1]);
+		break;
+	case SX_GETOWNER: {
+		uint32_t id = w ? w->ownerid : 0;
+		reply(c, &id, sizeof(id));
+		break;
+	}
+	case SX_MINSIZE:
+		if (w) {
+			w->minw = r->a[0];
+			w->minh = r->a[1];
+		}
+		break;
+	case SX_SETICON:
+		if (w && len >= sizeof(*r) + SX_ICONSIZE) {
+			if (!w->icon)
+				w->icon = malloc(SX_ICONSIZE);
+			if (w->icon)
+				memcpy(w->icon, r + 1, SX_ICONSIZE);
+			win_serial++;
+		}
+		break;
+	case SX_GETICON:
+		reply(c, w ? w->icon : NULL, w && w->icon ? SX_ICONSIZE : 0);
+		break;
+	case SX_TRAY: {
+		static GR_WINDOW_ID tray;
+		uint32_t id;
+
+		if (r->a[0] && w)
+			tray = w->id;
+		id = find_win(tray) ? tray : 0;
+		reply(c, &id, sizeof(id));
+		break;
+	}
 	case SX_INJECTPTR:
 		mouse_event(r->a[0] < 0 ? 0 : r->a[0] >= SW ? SW - 1 : r->a[0],
 			    r->a[1] < 0 ? 0 : r->a[1] >= SH ? SH - 1 : r->a[1],

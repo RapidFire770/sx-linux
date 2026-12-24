@@ -36,3 +36,6 @@ __pycache__/
 /src/sxfetch/sxfetch
 /src/sxdesk/sxusers
 /src/sxdesk/sxmon
+/src/sxui/examples/hello
+/src/sxui/examples/todo
+/src/sxui/examples/timer

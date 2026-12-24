@@ -15,6 +15,8 @@
  *   parent.
  * - When the window with the keyboard goes away, the one behind it gets
  *   it (focus_next), as on Windows 95. Nano-X left it with none.
+ * - A dialog in a window of its own (SxSetOwner) stays in front of the
+ *   window it belongs to, and is hidden and shown with it.
  * What is different: a top-level window keeps its picture, so it is
  * exposed once, when first shown, not each time something uncovers it.
  *
@@ -31,6 +33,8 @@ int focus_jumps;		/* grows when focus_next() moves the focus */
 long win_serial;			/* grows when any window changes */
 int buttons;			/* buttons held now */
 GR_KEYMOD modifiers;
+
+static void raise_owned(struct win *f);
 
 static struct win *hash[256];
 static struct win *mousewin;	/* window under the pointer */
@@ -80,6 +84,72 @@ struct win *top_of(struct win *w)
 static int is_top(struct win *w)
 {
 	return w == root || w->parent == root;
+}
+
+/* a menu, a list or a tip that is open for a moment: not a change that the
+ * desktop wants to look at */
+static int is_popup(struct win *w)
+{
+	return w->parent == root &&
+		(w->props & SX_WM_PROPS_POPUP) == SX_WM_PROPS_POPUP;
+}
+
+/* ---- dialogs and the windows they belong to ---- */
+
+/* the frame of the window that frame f's dialog belongs to, or NULL */
+static struct win *owner_frame(struct win *f)
+{
+	struct win *o = f->client && f->client->ownerid ?
+		find_win(f->client->ownerid) : NULL;
+
+	return o && o != f->client ? frame_of(o) : NULL;
+}
+
+/* before w is shown: it is a dialog of owner's */
+void set_owner(struct win *w, struct win *owner, int modal)
+{
+	struct win *o = owner, *f;
+	int n;
+
+	if (!o || w->frame || w->parent != root)
+		return;
+	/* two that own each other would send typed_in() round for ever */
+	for (n = 0; o; n++) {
+		f = frame_of(o);
+		if (f)
+			o = f->client;
+		if (o == w || n >= 8)
+			return;
+		o = o->ownerid ? find_win(o->ownerid) : NULL;
+	}
+	w->ownerid = owner->id;
+	w->modal = modal != 0;
+	w->props |= SX_WM_PROPS_OWNED;
+}
+
+/* does frame s belong to f, or to a dialog of f, and so on? */
+static int belongs(struct win *s, struct win *f)
+{
+	int n;
+
+	for (n = 0; n < 8 && s && (s = owner_frame(s)); n++)
+		if (s == f)
+			return 1;
+	return 0;
+}
+
+/* the open dialog that keeps frame f from being used, or NULL */
+static struct win *modal_of(struct win *f)
+{
+	struct win *s;
+
+	if (!f->client)
+		return NULL;
+	for (s = root->child; s; s = s->sib)
+		if (s->mapped && s->client && s->client->modal &&
+		    owner_frame(s) == f)
+			return s;
+	return NULL;
 }
 
 /* outer rectangle (with the border) in screen coordinates */
@@ -328,7 +398,7 @@ void deliver_update(struct win *w, int utype)
 	ev.update.height = w->h;
 	ev.update.utype = utype;
 	deliver(w, &ev);
-	if (w->parent) {
+	if (w->parent && !is_popup(w)) {
 		ev.update.type = GR_EVENT_TYPE_CHLD_UPDATE;
 		ev.update.wid = w->parent->id;
 		deliver(w->parent, &ev);
@@ -491,7 +561,8 @@ void destroy_win(struct win *w)
 	struct grab **gp, *g;
 	struct evsel *e;
 
-	win_serial++;
+	if (!is_popup(w))
+		win_serial++;
 	if (w == root)
 		return;
 	while (w->child)
@@ -526,6 +597,7 @@ void destroy_win(struct win *w)
 		w->client->frame = NULL;
 	pic_free(&w->pic);
 	free(w->title);
+	free(w->icon);
 	free(w);
 	if (frame) {
 		frame->client = NULL;
@@ -537,9 +609,10 @@ void destroy_win(struct win *w)
 
 void map_win(struct win *w)
 {
-	struct win *t;
+	struct win *t, *s;
 
-	win_serial++;
+	if (!is_popup(w))
+		win_serial++;
 	if (w == root || w->mapped)
 		return;
 	/* a program's top-level window gets a frame when first shown */
@@ -567,17 +640,30 @@ void map_win(struct win *w)
 	deliver_update(w, GR_UPDATE_MAP);
 	if (w->frame && !w->frame->mapped)
 		map_win(w->frame);
+	/* the dialogs that were hidden with it */
+	if (w->client) {
+		for (s = root->child; s; s = s->sib)
+			if (!s->mapped && s->client && s->client->mapped &&
+			    owner_frame(s) == w)
+				map_win(s);
+		raise_owned(w);
+	}
 	pointer_moved();
 }
 
 void unmap_win(struct win *w)
 {
-	struct win *t;
+	struct win *t, *s;
 	struct rect o;
 
-	win_serial++;
+	if (!is_popup(w))
+		win_serial++;
 	if (w == root || !w->mapped)
 		return;
+	if (w->client)
+		for (s = root->child; s; s = s->sib)
+			if (s->mapped && owner_frame(s) == w)
+				unmap_win(s);
 	o = outer(w);
 	w->mapped = 0;
 	t = top_of(w);
@@ -602,15 +688,33 @@ void unmap_win(struct win *w)
 	pointer_moved();
 }
 
+/* the dialogs of frame f go in front of it, those of a dialog last */
+static void raise_owned(struct win *f)
+{
+	struct win *s, *d[16];
+	int n = 0;
+
+	for (s = f->sib; s && n < 16; s = s->sib)
+		if (s->mapped && owner_frame(s) == f)
+			d[n++] = s;
+	while (n > 0)		/* from the back, so they keep their order */
+		raise_win(d[--n]);
+}
+
 void raise_win(struct win *w)
 {
-	struct win *p;
+	struct win *p, *top;
 
-	win_serial++;
+	if (!is_popup(w))
+		win_serial++;
 	if (w->frame)
 		w = w->frame;
 	p = w->parent;
-	if (!p || p->child == w)
+	/* already in front, but for its own dialogs */
+	for (top = p ? p->child : NULL; top && top != w && w->client &&
+	     belongs(top, w); top = top->sib)
+		;
+	if (!p || top == w)
 		return;
 	if (p == root && w->mapped && !w->inputonly) {
 		/*
@@ -631,6 +735,8 @@ void raise_win(struct win *w)
 	unlink_win(w);
 	w->sib = p->child;
 	p->child = w;
+	if (w->client)
+		raise_owned(w);
 	if (!w->mapped || p == root)
 		return;
 	if (drawable(w)) {
@@ -802,7 +908,11 @@ void set_focus(struct win *w)
  */
 struct win *typed_in(struct win *f)
 {
-	struct win *t = find_win(f->keys);
+	struct win *t = modal_of(f);
+
+	if (t)			/* a dialog that has to be answered first */
+		return typed_in(t);
+	t = find_win(f->keys);
 
 	return t && inside(t, f->client) && realized(t) ? t : f->client;
 }

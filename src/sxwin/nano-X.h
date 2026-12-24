@@ -181,6 +181,13 @@ typedef struct {
 #define GR_WM_PROPS_CAPTION	0x20000000L
 #define GR_WM_PROPS_CLOSEBOX	0x10000000L
 #define GR_WM_PROPS_MAXIMIZE	0x08000000L
+/*
+ * sxwin only. POPUP: a menu, a drop-down list, a tip: no frame, and the
+ * desktop isn't told about it (it looks at every window again after a
+ * change). OWNED: a dialog (SxSetOwner), which has no taskbar button.
+ */
+#define SX_WM_PROPS_POPUP	(0x00000100L | GR_WM_PROPS_NODECORATE)
+#define SX_WM_PROPS_OWNED	0x00000200L
 
 #define GR_WM_FLAGS_PROPS	0x0001
 #define GR_WM_FLAGS_TITLE	0x0002
@@ -682,6 +689,22 @@ void		SxMerge(int on);
 void		SxServerStats(long *paint, long *reqs);
 void		SxTitleFont(int large);
 void		SxFullDrag(int on);
+/*
+ * For dialogs, icons and the tray. A dialog in a window of its own stays in
+ * front of its owner and goes away and comes back with it; with modal, a
+ * click on the owner activates the dialog. Call SxSetOwner() before
+ * GrMapWindow(). An icon is 16 x 16 letters (src/sxdesk/gen_icons.py). The
+ * tray is the desktop's window beside the clock: a program puts an icon
+ * there by making a 16 x 16 child of SxTray(), at x -20; the desktop moves
+ * it to its place. 0: there is no desktop.
+ */
+void		SxSetOwner(GR_WINDOW_ID wid, GR_WINDOW_ID owner, int modal);
+GR_WINDOW_ID	SxGetOwner(GR_WINDOW_ID wid);
+void		SxSetMinSize(GR_WINDOW_ID wid, GR_SIZE width, GR_SIZE height);
+void		SxSetIcon(GR_WINDOW_ID wid, const char *art);
+int		SxGetIcon(GR_WINDOW_ID wid, char *art);
+GR_WINDOW_ID	SxTray(void);
+void		SxSetTray(GR_WINDOW_ID wid);
 GR_KEYMOD	SxKeyMods(void);
 int		SxTrackMouse(GR_WINDOW_ID wid, GR_COORD *x, GR_COORD *y);
 

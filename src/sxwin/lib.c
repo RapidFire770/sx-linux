@@ -33,6 +33,7 @@
 
 static int sock = -1;
 static uint32_t idbase, nextid;
+static uint32_t version;		/* the server's SX_VERSION */
 
 static unsigned char *obuf;		/* requests not yet sent */
 static size_t olen, ocap;
@@ -264,6 +265,7 @@ int GrOpen(void)
 	r->a[0] = getpid();
 	rep = wait_reply();
 	idbase = rep[0];
+	version = replylen >= 2 * sizeof(*rep) ? rep[1] : 0;
 	nextid = idbase + 1;
 	return sock;
 }
@@ -671,7 +673,7 @@ int SxTrackMouse(GR_WINDOW_ID wid, GR_COORD *x, GR_COORD *y)
  * pty): GrGetNextEvent returns GR_EVENT_TYPE_FDINPUT when one can be read.
  * Server events go first, so a busy pty can't starve the keyboard.
  */
-#define MAXFDS	4
+#define MAXFDS	16
 static int infds[MAXFDS], ninfds;
 
 void GrRegisterInput(int fd)
@@ -1400,4 +1402,78 @@ void SxTitleFont(int large)
 
 	if (r)
 		r->a[0] = large;
+}
+
+/* ---- dialogs, icons, the tray ---- */
+
+/* Questions only a server that knows them answers: see SX_VERSION. */
+static uint32_t ask_id(int type, GR_WINDOW_ID wid, int a0)
+{
+	struct sx_req *r;
+	uint32_t *rep;
+
+	if (version < 1 || !(r = simple(type, wid)))
+		return 0;
+	r->a[0] = a0;
+	rep = wait_reply();
+	return rep && replylen >= sizeof(*rep) ? *rep : 0;
+}
+
+void SxSetOwner(GR_WINDOW_ID wid, GR_WINDOW_ID owner, int modal)
+{
+	struct sx_req *r = simple(SX_OWNER, wid);
+
+	if (r) {
+		r->a[0] = owner;
+		r->a[1] = modal;
+	}
+}
+
+GR_WINDOW_ID SxGetOwner(GR_WINDOW_ID wid)
+{
+	return ask_id(SX_GETOWNER, wid, 0);
+}
+
+void SxSetMinSize(GR_WINDOW_ID wid, GR_SIZE width, GR_SIZE height)
+{
+	struct sx_req *r = simple(SX_MINSIZE, wid);
+
+	if (r) {
+		r->a[0] = width;
+		r->a[1] = height;
+	}
+}
+
+void SxSetIcon(GR_WINDOW_ID wid, const char *art)
+{
+	struct sx_req *r = req(SX_SETICON, sizeof(*r) + SX_ICONSIZE);
+
+	if (r) {
+		r->id = wid;
+		memcpy(r + 1, art, SX_ICONSIZE);
+	}
+}
+
+/* the icon goes into art (16 x 16 letters); 0: the window has none */
+int SxGetIcon(GR_WINDOW_ID wid, char *art)
+{
+	void *rep;
+
+	if (version < 1 || !simple(SX_GETICON, wid))
+		return 0;
+	rep = wait_reply();
+	if (!rep || replylen < SX_ICONSIZE)
+		return 0;
+	memcpy(art, rep, SX_ICONSIZE);
+	return 1;
+}
+
+GR_WINDOW_ID SxTray(void)
+{
+	return ask_id(SX_TRAY, 0, 0);
+}
+
+void SxSetTray(GR_WINDOW_ID wid)
+{
+	ask_id(SX_TRAY, wid, 1);
 }

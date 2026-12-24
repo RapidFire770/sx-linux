@@ -5,12 +5,12 @@
 # Format USB Stick, sxscan, Scan, sxlogin, the sign-in window, sxusers,
 # User Accounts, sxmon, System Monitor, and sxmount, the USB stick for
 # users, are new on SX-Linux. All use the Nano-X style library of
-# ../sxwin, which build.sh builds first. build.sh passes CC (musl-gcc),
+# ../sxwin, and sxmsg that of ../sxui, which build.sh builds first. build.sh passes CC (musl-gcc),
 # CFLAGS and DESTDIR.
 # icons.h is made by gen_icons.py and the wallpapers by mkwall.py and
 # mkart.py (Pillow); all are kept in git, so the build needs no Python.
-# On a PC: make CC=gcc CFLAGS=-O2 LDSTATIC= after building ../sxwin the
-# same way, then run with ../sxwin/sxwin in SXWIN_HEADLESS mode.
+# On a PC: make CC=gcc CFLAGS=-O2 LDSTATIC= after building ../sxwin and
+# ../sxui the same way, then run with ../sxwin/sxwin in SXWIN_HEADLESS mode.
 CC ?= cc
 CFLAGS ?= -Os
 DESTDIR ?= /
@@ -19,6 +19,7 @@ LDSTATIC ?= -static
 CRYPT ?=
 
 SXWIN = ../sxwin
+SXUI = ../sxui
 DEFS = -DSXLINUX=1 -DUNIX=1 -I$(SXWIN)
 WARN = -Wall -Wno-unused-function -Wno-unused-result -Wno-format-truncation
 LIBS = $(SXWIN)/libnano-X.a
@@ -30,8 +31,9 @@ all: sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup sxprint sxformat sxscan
 sxdesk: sxdesk.c icons.h sxconf.h sxcpu.h sxcat.h sxopl.h sxfield.h sxuser.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxdesk.c $(LIBS)
 
-sxmsg: sxmsg.c $(LIBS)
-	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxmsg.c $(LIBS)
+sxmsg: sxmsg.c $(SXUI)/libsxui.a $(SXUI)/sxui.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) -I$(SXUI) $(WARN) -o $@ sxmsg.c \
+		$(SXUI)/libsxui.a $(LIBS)
 
 sxfiles: sxfiles.c fileicons.h sxfield.h sxpaint.h sxopl.h sxusb.h sxuser.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxfiles.c $(LIBS)

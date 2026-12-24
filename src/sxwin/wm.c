@@ -222,6 +222,13 @@ static void caption(struct win *f, int *cx, int *cy, int *cw)
 	*cw = f->w - 2 * o;
 }
 
+/* the last box of a title bar: a dialog has only the close box, since it
+ * goes away and comes back with the window it belongs to */
+static int last_box(struct win *f)
+{
+	return f->client && f->client->ownerid ? B_CLOSE : B_MIN;
+}
+
 static int box_x(struct win *f, int which)
 {
 	int cx, cy, cw, bx;
@@ -318,7 +325,7 @@ void wm_draw(struct win *f)
 			int n = strlen(c->title);
 			struct rect tc[128];
 			int i, k = 0, lim = (p & GR_WM_PROPS_CLOSEBOX) ?
-				box_x(f, B_MIN) - 2 : x + w - 2;
+				box_x(f, last_box(f)) - 2 : x + w - 2;
 			/* the title stops before the boxes */
 			for (i = 0; i < nfclip; i++) {
 				tc[k] = fclip[i];
@@ -338,9 +345,11 @@ void wm_draw(struct win *f)
 			}
 		}
 		if (p & GR_WM_PROPS_CLOSEBOX) {
-			draw_box(f, B_CLOSE, drag.mode == BOX && drag.f == f && drag.box == B_CLOSE);
-			draw_box(f, B_MAX, drag.mode == BOX && drag.f == f && drag.box == B_MAX);
-			draw_box(f, B_MIN, drag.mode == BOX && drag.f == f && drag.box == B_MIN);
+			int which;
+
+			for (which = B_CLOSE; which <= last_box(f); which++)
+				draw_box(f, which, drag.mode == BOX &&
+					 drag.f == f && drag.box == which);
 		}
 		y += CYCAPTION;
 		if (p & GR_WM_PROPS_APPFRAME)
@@ -491,6 +500,21 @@ static void restore_under(struct win *f, int x, int y)
 	wm_draw(f);
 }
 
+/* the smallest a frame may be: some programs say what they need */
+static int min_w(struct win *f)
+{
+	int m = f->client ? f->client->minw + f->w - f->client->w : 0;
+
+	return m > MINW ? m : MINW;
+}
+
+static int min_h(struct win *f)
+{
+	int m = f->client ? f->client->minh + f->h - f->client->h : 0;
+
+	return m > MINH ? m : MINH;
+}
+
 /* ---- the edges of a frame ---- */
 
 /* which edges of frame f the frame-relative point lx, ly is on (1 left,
@@ -596,7 +620,7 @@ int wm_button_down(struct win *f, int x, int y, int b)
 	caption(f, &cx, &cy, &cw);
 	if ((p & GR_WM_PROPS_CAPTION) && ly >= cy && ly < cy + CYCAPTION) {
 		if (p & GR_WM_PROPS_CLOSEBOX)
-			for (which = B_CLOSE; which <= B_MIN; which++) {
+			for (which = B_CLOSE; which <= last_box(f); which++) {
 				int bx = box_x(f, which);
 				if (lx >= bx && lx < bx + CXBOX && ly >= cy + 2 &&
 				    ly < cy + 2 + CYBOX) {
@@ -709,15 +733,15 @@ void wm_motion(int x, int y)
 	} else if (drag.mode == SIZE) {
 		int nx = drag.ox, ny = drag.oy, nw = drag.ow, nh = drag.oh;
 		if (drag.edges & 1) {
-			if (dx > drag.ow - MINW)
-				dx = drag.ow - MINW;
+			if (dx > drag.ow - min_w(f))
+				dx = drag.ow - min_w(f);
 			nx += dx;
 			nw -= dx;
 		}
 		if (drag.edges & 2) {
 			nw += dx;
-			if (nw < MINW)
-				nw = MINW;
+			if (nw < min_w(f))
+				nw = min_w(f);
 		}
 		/* the snapped window beside it keeps at least MINW */
 		if (drag.partner && find_win(drag.partner->id)) {
@@ -730,15 +754,15 @@ void wm_motion(int x, int y)
 			}
 		}
 		if (drag.edges & 4) {
-			if (dy > drag.oh - MINH)
-				dy = drag.oh - MINH;
+			if (dy > drag.oh - min_h(f))
+				dy = drag.oh - min_h(f);
 			ny += dy;
 			nh -= dy;
 		}
 		if (drag.edges & 8) {
 			nh += dy;
-			if (nh < MINH)
-				nh = MINH;
+			if (nh < min_h(f))
+				nh = min_h(f);
 		}
 		drag.nx = nx;
 		drag.ny = ny;

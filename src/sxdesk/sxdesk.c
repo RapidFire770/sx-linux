@@ -45,6 +45,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <sys/select.h>
@@ -229,18 +230,35 @@ static const struct mitem start_tail[] = {
  * /data/lib/<id>/icon32.txt and icon16.txt: the same letters as icons.h,
  * one per pixel (see gen_icons.py). Without icon16.txt the small icon is
  * made from the big one.
+ *
+ * On SX-Linux each user can have entries of their own as well, which need no
+ * administrator: ~/.apps/<id>.app has the same lines, but run= is a command
+ * for the shell, and the icon is ~/.apps/<id>.icon, 32 x 32 letters. The
+ * library sxui writes them (ui_start_menu()). check_apps() sees a change in
+ * either folder by itself.
  */
 #define APPS_DIR	"/data/apps"
 #define APPS_BIN	"/data/bin/"
 #define APPS_LIB	"/data/lib/"
+#ifdef SXLINUX
+#define MAXAPPS		40
+#define MAXINCAT	20		/* what fits on the screen in a menu */
+#define APP_ID		30
+#define APP_RUN		160
+#else
 #define MAXAPPS		12
+#define MAXINCAT	12
+#define APP_ID		8
+#define APP_RUN		40
+#endif
 #define NBUILTIN	NITEMS(builtin)
 static int napps;
 
 struct app {
-	char id[9];
+	char id[APP_ID + 1];
 	char name[24];
-	char run[40];
+	char run[APP_RUN];
+	char user;		/* from ~/.apps */
 	char cat;
 	char term;
 	char tried32;		/* looked for icon32.txt already */
@@ -1204,6 +1222,10 @@ static void tray_text(char *buf, int size)
 }
 
 static int tray_x, tray_w;
+static int icons_w;		/* of the tray box: what programs' icons take */
+#ifdef SXLINUX
+static int ntrayicons;
+#endif
 static int ntasks;			/* open windows on the taskbar */
 static void draw_tasks(void);
 
@@ -1305,24 +1327,63 @@ static int update_net(void)
 #define METERS_W	0
 #endif
 
+/*
+ * The icons that programs put beside the clock are 16 x 16 windows of theirs
+ * in the taskbar (SxTray(), ui_tray() in sxui): count them and put them in
+ * their places, the newest one at the left. Clicks go to the program.
+ */
+#ifdef SXLINUX
+#define TRAYICON_W	19
+
+static int place_icons(int x, int move)
+{
+	GR_WINDOW_INFO wi;
+	GR_WINDOW_ID w;
+	int n = 0;
+
+	GrGetWindowInfo(bar, &wi);
+	for (w = wi.child; w; w = wi.sibling) {		/* the newest first */
+		GrGetWindowInfo(w, &wi);
+		if (wi.wid != w)
+			break;
+		if (!wi.mapped)
+			continue;
+		if (move && (wi.x != x + n * TRAYICON_W || wi.y != METER_Y))
+			GrMoveWindow(w, x + n * TRAYICON_W, METER_Y);
+		n++;
+	}
+	return n;
+}
+#endif
+
 static void draw_tray(void)
 {
 	char buf[40];
-	int w;
+	int w, icons = 0, left = tray_x - icons_w;
 
 	tray_text(buf, sizeof(buf));
 	w = text_width(buf) + 18 + METERS_W;
-	if (w < tray_w)			/* got narrower: clear the old part */
-		fill(bar, C_FACE, tray_x, START_Y, tray_w - w, START_H);
-	if (w != tray_w && tray_w && ntasks) {
+#ifdef SXLINUX
+	icons = ntrayicons * TRAYICON_W + (ntrayicons ? 3 : 0);
+#endif
+	if (w != tray_w || icons != icons_w) {
+		int was = tray_w;
+
 		tray_w = w;
 		tray_x = scr_w - tray_w - 2;
-		draw_tasks();
+		icons_w = icons;
+		if (was && tray_x - icons_w > left)	/* got narrower */
+			fill(bar, C_FACE, left, START_Y, tray_x - icons_w - left,
+			     START_H);
+		if (was && ntasks)
+			draw_tasks();
+#ifdef SXLINUX
+		place_icons(tray_x - icons_w + 6, 1);
+#endif
 	}
-	tray_w = w;
-	tray_x = scr_w - tray_w - 2;
-	fill(bar, C_FACE, tray_x + 1, START_Y + 1, tray_w - 2, START_H - 2);
-	box3d(bar, tray_x, START_Y, tray_w, START_H, C_DKGRAY, C_WHITE);
+	left = tray_x - icons_w;
+	fill(bar, C_FACE, left + 1, START_Y + 1, tray_w + icons_w - 2, START_H - 2);
+	box3d(bar, left, START_Y, tray_w + icons_w, START_H, C_DKGRAY, C_WHITE);
 	text(bar, C_BLACK, tray_x + 9 + METERS_W, START_Y + 4, buf);
 #ifdef SXLINUX
 	draw_meters(1);
@@ -1341,6 +1402,7 @@ struct task {
 	char mapped;			/* 0 = minimized */
 	char title[TASK_TITLE];
 	const char *icon;
+	char *own;			/* the icon that the program gave it */
 	int fit_w;			/* button width fit_len was made for */
 	int fit_len;			/* characters of title that fit */
 };
@@ -1383,7 +1445,7 @@ static int is_ours(GR_WINDOW_ID w);
 
 static int task_button_w(void)
 {
-	int avail = tray_x - 4 - TASK_X0;
+	int avail = tray_x - icons_w - 4 - TASK_X0;
 	int w;
 
 	if (!ntasks)
@@ -1391,6 +1453,18 @@ static int task_button_w(void)
 	w = (avail - 3 * (ntasks - 1)) / ntasks;
 	return w > 150 ? 150 : w;
 }
+
+#ifdef SXLINUX
+/* a program's menu or list, open for a moment: it may cover the taskbar */
+static int is_popup(const GR_WINDOW_INFO *wi)
+{
+	return (wi->props & SX_WM_PROPS_POPUP) == SX_WM_PROPS_POPUP;
+}
+#define OWNED		SX_WM_PROPS_OWNED
+#else
+#define is_popup(wi)	0
+#define OWNED		0
+#endif
 
 /* find the windows the WM framed; returns 1 if the list changed */
 static void raise_bar(void);
@@ -1413,11 +1487,14 @@ static int scan_tasks(void)
 		if (w == bar)
 			seen_bar = 1;
 		else if (!seen_bar && !is_ours(w) && ci.mapped &&
+		    !is_popup(&ci) &&
 		    ci.y + ci.height > scr_h - BAR_H)
 			bar_covered = 1;
 		if (is_ours(w) || !ci.child)
 			continue;
 		GrGetWindowInfo(ci.child, &cl);
+		if (cl.props & OWNED)	/* a dialog: its owner has the button */
+			continue;
 		/* a minimized frame is unmapped but its program's window isn't */
 		if (!cl.mapped || !(cl.props & GR_WM_PROPS_CAPTION) ||
 		    ci.child == dlg || ci.child == rdlg)
@@ -1436,6 +1513,7 @@ static int scan_tasks(void)
 			if (cont[j] == tasks[i].cont)
 				break;
 		if (j == n) {
+			free(tasks[i].own);
 			changed = 1;
 			continue;
 		}
@@ -1471,6 +1549,15 @@ static int scan_tasks(void)
 			if (apps[t].icon16 && !apps[t].term &&
 			    !strncmp(nt[k].title, apps[t].name, strlen(apps[t].name)))
 				nt[k].icon = apps[t].icon16;
+#ifdef SXLINUX
+		nt[k].own = malloc(16 * 16);
+		if (nt[k].own && SxGetIcon(client[i], nt[k].own)) {
+			nt[k].icon = nt[k].own;
+		} else {
+			free(nt[k].own);
+			nt[k].own = NULL;
+		}
+#endif
 		k++;
 	}
 	if (changed) {
@@ -1493,7 +1580,8 @@ static void draw_tasks(void)
 	int i, x = TASK_X0;
 	char buf[TASK_TITLE + 3];
 
-	fill(bar, C_FACE, TASK_X0, START_Y, tray_x - 2 - TASK_X0, START_H);
+	fill(bar, C_FACE, TASK_X0, START_Y, tray_x - icons_w - 2 - TASK_X0,
+	     START_H);
 	if (bw < 24)
 		return;
 	for (i = 0; i < ntasks; i++, x += bw + 3) {
@@ -1551,7 +1639,7 @@ static void raise_bar(void)
 			cat_pos = pos;
 		else if (w == bar)
 			bar_pos = pos;
-		else if (wi.mapped && first_other < 0)
+		else if (wi.mapped && first_other < 0 && !is_popup(&wi))
 			first_other = pos;
 	}
 	if (bar_pos < 0 || (first_other >= 0 && first_other < bar_pos)) {
@@ -1584,8 +1672,9 @@ static void raise_bar(void)
 
 #ifdef SXLINUX
 /*
- * The window with the keyboard may be a dialog inside a program's window:
- * then that window is the active one, and its button the pressed one.
+ * The window with the keyboard may be a dialog, inside a program's window or
+ * in a window of its own that belongs to it: then the program's window is the
+ * active one, and its button the pressed one.
  */
 static GR_WINDOW_ID focus_task(GR_WINDOW_ID f)
 {
@@ -1599,7 +1688,7 @@ static GR_WINDOW_ID focus_task(GR_WINDOW_ID f)
 		GrGetWindowInfo(f, &wi);
 		if (wi.wid != f)		/* closed just now */
 			break;
-		f = wi.parent;
+		f = wi.props & SX_WM_PROPS_OWNED ? SxGetOwner(f) : wi.parent;
 	}
 	return f;
 }
@@ -2366,11 +2455,21 @@ static void drag_end(void)
 
 /* ---------- actions ---------- */
 
-/* start an installed program: run= names a program in /data/bin */
+/* start an installed program: run= names a program in /data/bin, or in a
+ * user's own entry it is a command for the shell */
 static void run_app(const char *cmd, int term)
 {
-	char line[56];
+	char line[APP_RUN + 16];
+	int i;
 
+	for (i = 0; i < napps; i++)
+		if (apps[i].run == cmd && apps[i].user) {
+			if (term)
+				run("nxterm", cmd);
+			else
+				run_sh(cmd);
+			return;
+		}
 	snprintf(line, sizeof(line), APPS_BIN "%s", cmd);
 	if (term)
 		run("nxterm", line);
@@ -2406,17 +2505,33 @@ static void app_value(const char *text, const char *key, char *out, int max)
 	}
 }
 
+/* the folder of the user's own entries */
+static const char *apps_home(void)
+{
+	static char path[260];
+	const char *h = getenv("HOME");
+
+	if (!path[0])
+		snprintf(path, sizeof(path), "%s/.apps", h && *h ? h : "/root");
+	return path;
+}
+
 /*
  * A package's icon file: size x size art letters (anything else, such as
  * line ends, is skipped). NULL if it is missing, short or out of memory.
  */
-static char *load_art(const char *id, int size)
+static char *load_art(const struct app *a, int size)
 {
-	char path[40], buf[128];
+	char path[300], buf[128];
 	int fd, n, i, got = 0, need = size * size;
 	char *art;
 
-	snprintf(path, sizeof(path), APPS_LIB "%s/icon%d.txt", id, size);
+	if (!a->user)
+		snprintf(path, sizeof(path), APPS_LIB "%s/icon%d.txt", a->id, size);
+	else if (size == 32)
+		snprintf(path, sizeof(path), "%s/%s.icon", apps_home(), a->id);
+	else
+		return NULL;
 	fd = open(path, O_RDONLY);
 	if (fd < 0)
 		return NULL;
@@ -2442,7 +2557,7 @@ static const char *app_icon32(struct app *a)
 {
 	if (!a->tried32) {
 		a->tried32 = 1;
-		a->icon32 = load_art(a->id, 32);
+		a->icon32 = load_art(a, 32);
 	}
 	return a->icon32 ? a->icon32 : a->term ? ic_terminal32 : ic_app32;
 }
@@ -2453,7 +2568,7 @@ static void load_icon16(struct app *a)
 	const char *big;
 	int x, y, k;
 
-	a->icon16 = load_art(a->id, 16);
+	a->icon16 = load_art(a, 16);
 	if (a->icon16)
 		return;
 	big = app_icon32(a);
@@ -2478,36 +2593,23 @@ static void load_icon16(struct app *a)
 	a->tried32 = 0;
 }
 
-/*
- * The Start menu and its category submenus: the built-in programs, then
- * what is installed on /data.
- */
-static void load_apps(void)
+/* the entries in one folder */
+static void read_apps(const char *dir, int user)
 {
 	static char text[512];
-	char path[40], val[16];
-	struct mitem *it;
-	DIR *d;
+	char path[300], val[16];
+	DIR *d = opendir(dir);
 	struct dirent *de;
-	int n, fd, i, k, c, first;
+	int n, fd, i;
 
-	for (i = 0; i < napps; i++) {	/* again after an install */
-		for (k = 0; k < ntasks; k++)
-			if (tasks[k].icon == apps[i].icon16)
-				tasks[k].icon = ic_app16;
-		free(apps[i].icon16);
-		free(apps[i].icon32);
-	}
-	memset(apps, 0, sizeof(apps));
-	napps = 0;
-	d = opendir(APPS_DIR);
 	while (d && (de = readdir(d)) != NULL && napps < MAXAPPS) {
 		struct app *a = &apps[napps];
 
 		n = strlen(de->d_name);
-		if (n < 5 || n > 12 || strcmp(de->d_name + n - 4, ".app"))
+		if (n < 5 || n > (user ? APP_ID : 8) + 4 ||
+		    strcmp(de->d_name + n - 4, ".app"))
 			continue;
-		snprintf(path, sizeof(path), APPS_DIR "/%s", de->d_name);
+		snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
 		fd = open(path, O_RDONLY);
 		if (fd < 0)
 			continue;
@@ -2519,19 +2621,61 @@ static void load_apps(void)
 			continue;
 		app_value(text, "name", a->name, sizeof(a->name));
 		if (!a->name[0])
-			strcpy(a->name, a->run);
+			memcpy(a->name, a->run, sizeof(a->name) - 1);
+		n = strlen(de->d_name) - 4;
+		memcpy(a->id, de->d_name, n);
+		a->id[n] = '\0';
+		/* the user's own one instead of the Store's */
+		for (i = 0; i < napps && strcmp(apps[i].id, a->id); i++)
+			;
+		if (i < napps)
+			continue;
 		app_value(text, "term", val, sizeof(val));
 		a->term = val[0] == 'y';
 		app_value(text, "category", val, sizeof(val));
 		a->cat = cat_find(val);
-		n = strlen(de->d_name) - 4;
-		memcpy(a->id, de->d_name, n);
-		a->id[n] = '\0';
+		a->user = user;
 		load_icon16(a);
 		napps++;
 	}
 	if (d)
 		closedir(d);
+}
+
+/* when an entry was last added to a folder or taken away */
+static time_t apps_seen[2];
+
+static void apps_changed(time_t *t)
+{
+	struct stat st;
+
+	t[0] = stat(APPS_DIR, &st) < 0 ? 0 : st.st_mtime;
+	t[1] = stat(apps_home(), &st) < 0 ? 0 : st.st_mtime;
+}
+
+/*
+ * The Start menu and its category submenus: the built-in programs, then
+ * what is installed on /data and the user's own entries.
+ */
+static void load_apps(void)
+{
+	struct mitem *it;
+	int i, k, c, first;
+
+	for (i = 0; i < napps; i++) {	/* again after an install */
+		for (k = 0; k < ntasks; k++)
+			if (tasks[k].icon == apps[i].icon16)
+				tasks[k].icon = ic_app16;
+		free(apps[i].icon16);
+		free(apps[i].icon32);
+	}
+	memset(apps, 0, sizeof(apps));
+	napps = 0;
+#ifdef SXLINUX
+	apps_changed(apps_seen);
+	read_apps(apps_home(), 1);
+#endif
+	read_apps(APPS_DIR, 0);
 	/* sorted by name */
 	for (i = 1; i < napps; i++)
 		for (k = i; k > 0 && strcmp(apps[k - 1].name, apps[k].name) > 0; k--) {
@@ -2551,7 +2695,8 @@ static void load_apps(void)
 			    installed(builtin[i].it.act, builtin[i].it.arg))
 				*it++ = builtin[i].it;
 		for (i = 0; i < napps; i++) {
-			if (apps[i].cat != c)
+			if (apps[i].cat != c ||
+			    it - submenus[SUB_CAT + c].items >= MAXINCAT)
 				continue;
 			if (first && it != submenus[SUB_CAT + c].items) {
 				memset(it, 0, sizeof(*it));
@@ -2653,6 +2798,21 @@ static void sigusr1(int sig)
 
 static void close_menu(int level);
 
+#ifdef SXLINUX
+/* a program has put an icon in the tray, or taken one away */
+static void update_trayicons(void)
+{
+	int n = place_icons(0, 0);
+
+	if (n != ntrayicons) {
+		ntrayicons = n;
+		draw_tray();
+	} else if (n) {
+		place_icons(tray_x - icons_w + 6, 1);
+	}
+}
+#endif
+
 static void reload_settings(void)
 {
 	reload_wanted = 0;
@@ -2664,6 +2824,28 @@ static void reload_settings(void)
 	GrClearArea(desk, 0, 0, scr_w, scr_h - BAR_H, GR_TRUE);
 	draw_tray();			/* the time zone may have changed */
 }
+
+#ifdef SXLINUX
+/* has an entry been added or taken away (every 3 s)? */
+static void check_apps(void)
+{
+	time_t t[2], now = time(NULL);
+	int i, changed = 0;
+
+	apps_changed(t);
+	for (i = 0; i < 2; i++) {
+		/* in the last second: there may be more to come */
+		if (t[i] >= now - 1 && t[i] <= now)
+			return;
+		changed |= t[i] != apps_seen[i];
+	}
+	if (!changed || menus[0].wid || dlg || rdlg)
+		return;
+	load_apps();
+	load_icons();
+	GrClearArea(desk, 0, 0, scr_w, scr_h - BAR_H, GR_TRUE);
+}
+#endif
 
 /* ---------- menus ---------- */
 
@@ -4173,6 +4355,12 @@ static void handle(GR_EVENT *ev)
 		break;
 
 	case GR_EVENT_TYPE_CHLD_UPDATE:
+#ifdef SXLINUX
+		if (ev->update.wid == bar) {	/* a program's tray icon */
+			update_trayicons();
+			break;
+		}
+#endif
 		/* a new window appeared: keep the taskbar (and menus) on top */
 		if (ev->update.utype == GR_UPDATE_MAP && !is_ours(ev->update.subwid))
 			raise_bar();
@@ -4252,7 +4440,13 @@ int main(int argc, char **argv)
 	drag_events(0);
 	bar = GrNewWindowEx(GR_WM_PROPS_NODECORATE, "taskbar", GR_ROOT_WINDOW_ID,
 		0, scr_h - BAR_H, scr_w, BAR_H, C_FACE);
+#ifdef SXLINUX
+	GrSelectEvents(bar, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
+		GR_EVENT_MASK_CHLD_UPDATE);
+	SxSetTray(bar);
+#else
 	GrSelectEvents(bar, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN);
+#endif
 	GrSelectEvents(GR_ROOT_WINDOW_ID, GR_EVENT_MASK_CHLD_UPDATE);
 
 	GrMapWindow(desk);
@@ -4305,6 +4499,9 @@ int main(int argc, char **argv)
 		now = time(NULL);
 		if (now >= next_trash) {
 			check_trash();
+#ifdef SXLINUX
+			check_apps();
+#endif
 			next_trash = now + 3;
 		}
 #ifdef SXLINUX
