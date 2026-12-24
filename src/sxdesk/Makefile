@@ -36,8 +36,8 @@ sxmsg: sxmsg.c $(LIBS)
 sxfiles: sxfiles.c fileicons.h sxfield.h sxpaint.h sxopl.h sxusb.h sxuser.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxfiles.c $(LIBS)
 
-sxset: sxset.c sxconf.h sxfield.h sxpaint.h sxopl.h sxradio.h $(LIBS)
-	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxset.c $(LIBS)
+sxset: sxset.c sxconf.h sxuser.h sxacct.h sxfield.h sxpaint.h sxopl.h sxradio.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxset.c $(LIBS) $(CRYPT)
 
 sxfract: sxfract.c $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxfract.c $(LIBS)
@@ -57,7 +57,7 @@ sxscan: sxscan.c sxnet.h sxpaint.h sxchoice.h sxdraw.h sxfield.h sxpick.h sxuser
 sxformat: sxformat.c sxfield.h sxpaint.h sxradio.h sxusb.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxformat.c $(LIBS)
 
-sxlogin: sxlogin.c sxacct.h sxfield.h $(LIBS)
+sxlogin: sxlogin.c sxacct.h sxconf.h sxuser.h sxfield.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxlogin.c $(LIBS) $(CRYPT)
 
 sxusers: sxusers.c sxacct.h sxfield.h sxpaint.h sxradio.h sxscroll.h sxchoice.h $(LIBS)
@@ -69,9 +69,9 @@ sxmon: sxmon.c sxpaint.h sxtheme.h sxscroll.h $(LIBS)
 sxmount: sxmount.c sxusb.h
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxmount.c
 
-# rcS makes sxmount, sxset, sxstore and sxformat setuid root for the group
-# wheel (mode 4750), and sxusers and sxbackup for everybody (4755), at every
-# start: see AGENTS.md, User accounts.
+# rcS makes sxmount, sxstore and sxformat setuid root for the group wheel
+# (mode 4750), and sxusers, sxbackup and sxset for everybody (4755), at
+# every start: see AGENTS.md, User accounts.
 install: all
 	install -d $(DESTDIR)/usr/bin $(DESTDIR)/usr/share/sxdesk
 	install -m 755 sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup sxprint sxformat sxscan \

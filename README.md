@@ -341,8 +341,12 @@ You can end your own programs. For the system's, an administrator types
 | Network | An address from the router (DHCP), or one you type yourself. |
 | System | Shows the version, the hardware and the free space. For a USB stick it shows the size; System Monitor can count its free space. |
 
-These settings are for everyone who uses the laptop. Your desktop icons and
-your settings in Files and the Text Editor are your own.
+The wallpaper, colours, sounds, Terminal look and window dragging are your
+own: every user can choose them, and Backup saves them with your files. A new
+user starts with the look that root has.
+
+The clock, the network, and which mouse to use are for the whole laptop. Only
+an administrator sees those.
 
 ## Connect it to a PC
 
@@ -446,9 +450,9 @@ through Set Up with the same user name, restore the backup, and restart.
 
 *Start > System > User Accounts*
 
-The account you make in Set Up is an **administrator**. It can change
-Settings, use the Store and USB sticks, and back up the whole laptop. A
-**standard user** can't, but has their own password, files, desktop and
+The account you make in Set Up is an **administrator**. It can set the clock
+and the network, use the Store and USB sticks, and back up the whole laptop. A
+**standard user** can't, but has their own password, files, desktop, look and
 backups.
 
 - **Users**: make, change or delete an account, set its password, make it an

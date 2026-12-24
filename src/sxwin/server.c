@@ -741,6 +741,9 @@ static void handle(struct client *c, struct sx_hdr *h)
 	case SX_TITLEFONT:
 		wm_title_font = r->a[0] != 0;
 		break;
+	case SX_FULLDRAG:
+		wm_full_drag = r->a[0] != 0;
+		break;
 	case SX_INJECTPTR:
 		mouse_event(r->a[0] < 0 ? 0 : r->a[0] >= SW ? SW - 1 : r->a[0],
 			    r->a[1] < 0 ? 0 : r->a[1] >= SH ? SH - 1 : r->a[1],

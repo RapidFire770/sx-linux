@@ -1384,6 +1384,15 @@ void SxScreenShot(const char *path)
 	wait_reply();
 }
 
+/* a title-bar drag moves the whole window (1) or an outline (0) */
+void SxFullDrag(int on)
+{
+	struct sx_req *r = simple(SX_FULLDRAG, 0);
+
+	if (r)
+		r->a[0] = on;
+}
+
 /* title bars in the large bold font (1) or the normal one (0) */
 void SxTitleFont(int large)
 {

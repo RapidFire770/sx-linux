@@ -40,16 +40,8 @@ int bk_nfiles, bk_nbad;
 
 int bk_whoami(void)
 {
-	char buf[ACCT_LINE], s[16];
-	FILE *f = fopen(PASSWD, "r");
-
 	bk_me.uid = getuid();
-	bk_me.name[0] = '\0';
-	while (f && !bk_me.name[0] && fgets(buf, sizeof(buf), f))
-		if (line_field(buf, 2, s, sizeof(s)) && s[0] && (uid_t)atoi(s) == bk_me.uid)
-			line_field(buf, 0, bk_me.name, sizeof(bk_me.name));
-	if (f)
-		fclose(f);
+	uid_name(bk_me.uid, bk_me.name, sizeof(bk_me.name));
 	/* after a System Update the program isn't root until a restart */
 	bk_me.admin = bk_me.name[0] && geteuid() == 0 && in_wheel(bk_me.name);
 	if (!bk_me.admin && (setgid(getgid()) < 0 || setuid(getuid()) < 0 ||

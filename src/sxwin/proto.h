@@ -83,6 +83,7 @@ enum {
 	SX_FRAME,	/* the program goes on, but its drawing so far belongs
 			   on the screen -> SX_PAINTED; id as for SX_IDLE */
 	SX_SERIAL,	/* -> reply int: changes when any window does */
+	SX_FULLDRAG,	/* a[0] 1: a title-bar drag moves the whole window */
 	SX_NREQ
 };
 

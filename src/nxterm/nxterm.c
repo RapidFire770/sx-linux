@@ -87,6 +87,7 @@
 #endif
 #endif
 #if SXLINUX
+#include "../sxdesk/sxuser.h"
 #include "../sxdesk/sxtheme.h"	/* the right-click menu's selected item */
 #endif
 
@@ -126,11 +127,17 @@
 
 #define TITLE "Terminal"
 /*
- * SX-ELKS: the terminal look comes from $NXTERM_LOOK or /etc/nxterm.look:
+ * SX-ELKS: the terminal look comes from $NXTERM_LOOK or /etc/nxterm.look
+ * (SX-Linux: ~/.nxterm.look, or that one if the user has none: sxuser.h):
  *   white  black text on white (default)
  *   black  white text on black
  *   green  green text on black
  */
+#if SXLINUX
+#define LOOK_FILE	pref_file("nxterm.look")
+#else
+#define LOOK_FILE	"/etc/nxterm.look"
+#endif
 static GR_COLOR stdforeground = BLACK;
 static GR_COLOR stdbackground = WHITE;
 
@@ -142,7 +149,7 @@ load_look(void)
     int     fd, n;
 
     if (!s) {
-        fd = open("/etc/nxterm.look", O_RDONLY);
+        fd = open(LOOK_FILE, O_RDONLY);
         if (fd >= 0) {
             n = read(fd, buf, sizeof(buf) - 1);
             close(fd);
@@ -165,7 +172,7 @@ load_look(void)
 
 #if SXLINUX
 /*
- * The text size, from $NXTERM_FONT or /etc/nxterm.font (Settings):
+ * The text size, from $NXTERM_FONT or ~/.nxterm.font (Settings):
  * "large" is the PC's own 8x16 text font, with 76 columns so the window
  * fits the screen; anything else the usual 6x13.
  */
@@ -179,7 +186,7 @@ load_font(void)
     int     fd, n;
 
     if (!s) {
-        fd = open("/etc/nxterm.font", O_RDONLY);
+        fd = open(pref_file("nxterm.font"), O_RDONLY);
         if (fd >= 0) {
             n = read(fd, buf, sizeof(buf) - 1);
             close(fd);

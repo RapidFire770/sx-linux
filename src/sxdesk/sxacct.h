@@ -1,7 +1,7 @@
 /*
  * sxacct.h - the account files: /etc/passwd, /etc/shadow, /etc/group and
  * the home folders. Used by sxlogin (Set Up on the first start and the
- * sign-in) and sxusers (User Accounts).
+ * sign-in), sxusers (User Accounts), sxbackup and sxset (who may do what).
  *
  * Accounts are uid 1000 and up, primary group users (100), home
  * /home/NAME; an administrator is a member of the group wheel (10), which
@@ -246,6 +246,21 @@ ACCT_FN int in_wheel(const char *name)
 
 	return !strcmp(name, "root") ||
 	       (get_field(GROUP, "wheel", 3, list, sizeof(list)) && in_list(list, name));
+}
+
+/* the account with this number; 0 if there is none */
+ACCT_FN int uid_name(uid_t uid, char *name, int size)
+{
+	char buf[ACCT_LINE], s[16];
+	FILE *f = fopen(PASSWD, "r");
+
+	name[0] = '\0';
+	while (f && !name[0] && fgets(buf, sizeof(buf), f))
+		if (line_field(buf, 2, s, sizeof(s)) && s[0] && (uid_t)atoi(s) == uid)
+			line_field(buf, 0, name, size);
+	if (f)
+		fclose(f);
+	return name[0] != '\0';
 }
 
 /* put NAME in a group, or take it out (group NULL: out of all of them) */

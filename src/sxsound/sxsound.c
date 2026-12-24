@@ -45,7 +45,7 @@ int main(int ac, char **av)
 	}
 	printf("FM sound chip (%s): %s\n", OPL_DEV,
 	       opl_kind == 3 ? "OPL3, 18 voices" : "OPL2, 9 voices");
-	printf("Desktop sounds are %s (%s).\n", snd_on() ? "on" : "off", SOUND_FILE);
+	printf("Desktop sounds are %s (Settings > Desktop).\n", snd_on() ? "on" : "off");
 	for (i = 0; i < 9; i += 3) {	/* a C major chord, rising */
 		opl_note(60 + i / 3 * 12);
 		opl_note(64 + i / 3 * 12);

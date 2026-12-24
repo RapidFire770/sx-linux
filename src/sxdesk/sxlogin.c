@@ -42,6 +42,7 @@
 static GR_GC_ID gc;
 #include "sxfield.h"
 #include "sxacct.h"
+#include "sxconf.h"
 
 #ifndef BINDIR
 #define BINDIR		"/usr/bin/"
@@ -501,6 +502,7 @@ static void power(int reboot)
 static void sign_in(void)
 {
 	char *name = fld[F_NAME].s, found[40];
+	unsigned char col[NTCOLS];
 	int r;
 
 	if (!name[0]) {
@@ -526,6 +528,7 @@ static void sign_in(void)
 	GrUnmapWindow(win);
 	GrFlush();
 	r = run_session(name);
+	use_look(col);			/* the user had their own */
 	syslog(LOG_NOTICE, "%s signed out", name);
 	if (r == SXDESK_POWEROFF || r == SXDESK_REBOOT) {
 		GrMapWindow(win);
@@ -652,6 +655,7 @@ int main(void)
 {
 	GR_EVENT ev;
 	char hash[160];
+	unsigned char col[NTCOLS];
 	int i;
 
 	openlog("sxlogin", 0, LOG_AUTH);
@@ -690,6 +694,7 @@ int main(void)
 		field_init(&fld[F_NAME].f, fld[F_NAME].s, LINE, 0);
 	}
 
+	use_look(col);			/* the laptop's: root's settings */
 	win_w = 380;
 	win_h = 200;
 	win = GrNewWindowEx(GR_WM_PROPS_APPFRAME | GR_WM_PROPS_CAPTION |
