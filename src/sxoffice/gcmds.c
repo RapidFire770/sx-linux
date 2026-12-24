@@ -14,6 +14,7 @@
 #include <math.h>
 #include "celltext.h"
 #include "grid.h"
+#include "book.h"
 #include "func.h"
 
 #define TOO_MANY 60000			/* new cells in one go: 1 MB */
@@ -733,13 +734,14 @@ void do_delete(int cols)
 	   cols ? from : a.c0 && !whole_rows(&a) ? a.c0 : s->left);
 }
 
-/* as high as it has to be, if the user didn't say how high */
-static int high_for(struct sheet *s, int row)
+/* as high as it has to be, if the user didn't say how high; at: on the way
+ * through all rows, or NULL */
+static int high_for(struct sheet *s, int row, struct rows *at)
 {
 	int c, h = s->high, usual = xfs[0].size;
 
 	for (c = 0; c < s->ncol; c++) {
-		const struct cell *k = cell_at(s, row, c);
+		const struct cell *k = at ? rows_cell(at, c) : cell_at(s, row, c);
 		const struct area *m;
 		const struct xf *x;
 		int need, w, i;
@@ -762,22 +764,31 @@ static int high_for(struct sheet *s, int row)
 	return h > 8000 ? 8000 : h;
 }
 
+static void fit_row(struct sheet *s, int row, struct rows *at)
+{
+	struct rowat *q = row_at(s, row);
+	int h;
+
+	if (q && q->set)
+		return;
+	h = high_for(s, row, at);
+	if (h != (q ? q->high : s->high))
+		set_row(s, row, h, q ? q->hidden : 0, 0, q ? q->style : 0);
+}
+
 void fit_rows(struct sheet *s, int r0, int r1)
 {
-	int r;
+	struct rows all;
 
-	if (r1 > last_row(s))
-		r1 = last_row(s);
-	for (r = r0; r <= r1; r++) {
-		struct rowat *q = row_at(s, r);
-		int h;
-
-		if (q && q->set)
-			continue;
-		h = high_for(s, r);
-		if (h != (q ? q->high : s->high))
-			set_row(s, r, h, q ? q->hidden : 0, 0, q ? q->style : 0);
+	if (r1 - r0 < 30) {
+		for (; r0 <= r1 && r0 <= last_row(s); r0++)
+			fit_row(s, r0, NULL);
+		return;
 	}
+	rows_start(&all, s);
+	while (rows_next(&all))
+		if (all.row >= r0 && all.row <= r1)
+			fit_row(s, all.row, &all);
 }
 
 void fit_new(struct sheet *s)
@@ -843,7 +854,7 @@ void do_size(int cols, int from, int to, int size)
 			to = end > from + 200 ? end : from + 200;
 		for (i = from; i <= to; i++) {
 			struct rowat *q = row_at(s, i);
-			int h = size < 0 ? high_for(s, i) : size;
+			int h = size < 0 ? high_for(s, i, NULL) : size;
 
 			set_row(s, i, h ? h : q ? q->high : s->high,
 				(q ? q->hidden & 2 : 0) | !h, size > 0, q ? q->style : 0);
@@ -1703,32 +1714,65 @@ static int cell_has(struct sheet *s, int row, int col, int big, int formulas)
 	return 0;
 }
 
+/*
+ * The next cell that has something, row by row: only the cells there are, or
+ * one far down would take the time of all the empty ones above it. at[] says
+ * where it is in each column; the last cell was at row, col (row -1: none).
+ */
+static int next_filled(const struct sheet *s, int back, int *at, int *row, int *col)
+{
+	int i, d = back ? -1 : 1, best = -1;
+
+	if (*row >= 0)				/* more in this row? */
+		for (i = *col + d; i >= 0 && i < s->ncol; i += d)
+			if (at[i] >= 0 && at[i] < s->col[i].n && s->col[i].c[at[i]].row == *row)
+				goto here;
+	for (i = 0; i < s->ncol; i++)
+		if (at[i] >= 0 && at[i] < s->col[i].n) {
+			int r = s->col[i].c[at[i]].row;
+
+			if (best < 0 || (back ? r > best : r < best))
+				best = r;
+		}
+	if (best < 0)
+		return 0;
+	for (i = back ? s->ncol - 1 : 0; at[i] < 0 || at[i] >= s->col[i].n ||
+	     s->col[i].c[at[i]].row != best; i += d)
+		;
+	*row = best;
+here:
+	*col = i;
+	at[i] += d;
+	return 1;
+}
+
 int find_next(const char *s, int back, int big, int formulas)
 {
 	struct sheet *sh = SH;
-	int rows, cols, r = sh->row, c = sh->col0, n;
+	int r = -1, c = -1, i, round, *at;
 
 	if (!s[0] || !edit_done())
 		return 0;
 	pattern(s, big);
-	extent(sh, &rows, &cols);
-	for (n = 0; n <= rows; n++) {		/* once around, by rows */
-		if (r >= rows)
-			r = rows - 1, c = back ? cols : cols - 1;
-		for (c += back ? -1 : 1; c >= 0 && c < cols; c += back ? -1 : 1)
-			if (r >= 0 && cell_has(sh, r, c, big, formulas)) {
+	at = xalloc((sh->ncol + 1) * sizeof(*at));
+	for (i = 0; i < sh->ncol; i++)		/* the first one after this cell */
+		at[i] = back ? col_first(&sh->col[i], sh->row + (i < sh->col0)) - 1 :
+			col_first(&sh->col[i], sh->row + (i <= sh->col0));
+	for (round = 0; round < 2; round++) {	/* and then from the start */
+		while (next_filled(sh, back, at, &r, &c)) {
+			if (cell_has(sh, r, c, big, formulas)) {
+				free(at);
 				go(r, c);
 				return 1;
 			}
-		r += back ? -1 : 1;
-		if (r >= rows)
-			r = 0;
-		if (r < 0)
-			r = rows - 1;
-		c = back ? cols : -1;
+			if (round && r == sh->row && c == sh->col0)
+				break;
+		}
+		for (i = 0; i < sh->ncol; i++)
+			at[i] = back ? sh->col[i].n - 1 : 0;
+		r = -1;
 	}
-	if (cell_has(sh, sh->row, sh->col0, big, formulas))
-		return 1;			/* only here */
+	free(at);
 	say("Not found");
 	return 0;
 }

@@ -177,10 +177,7 @@ static const char *loses(const char *e)
 
 static void before(void)
 {
-	if (editing) {
-		editing = 0;
-		box_w = 0;
-	}
+	edit_drop();
 	clip_drop();
 	chart_sel = NULL;
 }

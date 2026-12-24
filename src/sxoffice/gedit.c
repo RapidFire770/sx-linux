@@ -99,7 +99,7 @@ static void write_part(struct ui *c, struct pixfont *f, int a, int b, int x, int
 		       int foot)
 {
 	static struct ink ink;
-	int k, sel0 = caret < mark ? caret : mark, sel1 = caret < mark ? mark : caret, i, seen = 1;
+	int k, sel0 = caret < mark ? caret : mark, sel1 = caret < mark ? mark : caret, i, at, seen = 1;
 	static u16 one[MOST + 4];
 	struct ui *g = grid;
 
@@ -119,12 +119,12 @@ static void write_part(struct ui *c, struct pixfont *f, int a, int b, int x, int
 			if (t != k)		/* a letter that takes the same room */
 				one[i - a] = 0;
 		}
-		for (i = a; i < b; ) {
+		for (i = a, at = x; i < b && at < w; ) {
 			int from = i, c1 = u16_get(text, n, &i);
 
 			if (one[from - a])
-				ink_text(&ink, f, one + from - a, i - from, x + wide(f, a, from), foot);
-			(void)c1;
+				ink_text(&ink, f, one + from - a, i - from, at, foot);
+			at += adv(f, c1);
 		}
 		if (!k && sel0 < sel1 && sel1 > a && sel0 < b) {
 			int s0 = x + wide(f, a, sel0 > a ? sel0 : a);
@@ -1127,11 +1127,12 @@ static void line_mouse(struct ui *w, const struct ui_mouse *m)
 /* a cell, an area, a name or a sheet's name with one of them */
 static int go_place(struct ui *w, int key, int keys)
 {
-	const char *s = ui_text(w);
+	char s[300];
 	struct area a;
 	int sheet = SH->id, i;
 
 	(void)keys;
+	snprintf(s, sizeof(s), "%s", ui_text(w));	/* edit_done() changes it */
 	if (key == UI_KEY_ESC) {
 		ui_focus(grid);
 		line_sync();
