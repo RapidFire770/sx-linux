@@ -19,8 +19,9 @@
  * only knows how to read: then it is mounted read-only and usb_readonly
  * is set. Format USB Stick (sxformat) makes FAT32 or ext2 sticks.
  * Only root may mount: a user's programs run the setuid helper sxmount
- * (sxmount.c, for the group wheel), which mounts a FAT stick as the user's
- * own, so the user can write to it.
+ * (sxmount.c), which mounts a FAT stick as the user's own, so the user can
+ * write to it, and mounts it again for the next user who opens it. What is
+ * on a stick is anybody's work: no setuid programs or device files from it.
  */
 #ifndef SXUSB_H
 #define SXUSB_H
@@ -54,9 +55,14 @@ static int umount(const char *m) { (void)m; return 0; }
 #endif
 #endif
 #ifdef SXLINUX
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef MS_NOSUID
+#define MS_NOSUID	2
+#define MS_NODEV	4
+#endif
 #endif
 
 #define USB_DIR		"/usb"
@@ -148,25 +154,74 @@ static const char *usb_helper(const char *arg)
 		usb_readonly = 1;
 		return NULL;
 	}
-	return msg[0] ? msg : "Only an administrator (the group wheel) can use the USB stick.";
+	/* sxmount isn't root's program yet: rcS makes it so (System Update) */
+	return msg[0] ? msg : "Restart the laptop once, then it can use the USB stick.";
 }
 #endif
 
+/* is it a FAT stick that was mounted for another user, who alone may write */
+static int usb_others(void)
+{
+	char line[300];
+	struct stat st;
+	FILE *f;
+	int fat = 0;
+
+	if (getuid() == 0 || stat(USB_DIR, &st) < 0 || st.st_uid == getuid() ||
+	    !(f = fopen("/proc/mounts", "r")))
+		return 0;
+	while (fgets(line, sizeof(line), f))
+		if (strstr(line, " " USB_DIR " vfat "))
+			fat = 1;
+	fclose(f);
+	return fat;
+}
+
+/*
+ * A new ext2 to ext4 stick has one empty folder that belongs to root: let
+ * every user put files there. One with something on it stays as it is.
+ */
+static void usb_share(void)
+{
+	struct dirent *de;
+	struct stat st;
+	DIR *d;
+	int empty = 1;
+
+	if (stat(USB_DIR, &st) < 0 || st.st_uid != 0 || (st.st_mode & 022) ||
+	    !(d = opendir(USB_DIR)))
+		return;
+	while (empty && (de = readdir(d)) != NULL)
+		empty = !strcmp(de->d_name, ".") || !strcmp(de->d_name, "..") ||
+			!strcmp(de->d_name, "lost+found");
+	closedir(d);
+	if (empty)
+		chmod(USB_DIR, 01777);
+}
+
 static const char *usb_mount(void)
 {
-	char opts[40];
+	const int flags = MS_NOSUID | MS_NODEV;
+	char opts[60];
 	int i, fd;
 
-	if (usb_mounted())
+	if (usb_mounted() && !usb_others())
 		return NULL;
 #ifndef SXUSB_DIRECT
 	if (geteuid() != 0)
 		return usb_helper(NULL);
+#else
+	if (geteuid() != 0)
+		return "Restart the laptop once, then it can use the USB stick.";
 #endif
+	/* in use by the other user's programs: it can be read as it is */
+	if (usb_mounted() && umount(USB_DIR) < 0)
+		return NULL;
 	/* a FAT stick belongs to the user who asked for it (sxmount) */
 	opts[0] = '\0';
 	if (getuid() != 0)
-		snprintf(opts, sizeof(opts), "uid=%d,gid=%d", (int)getuid(), (int)getgid());
+		snprintf(opts, sizeof(opts), "uid=%d,gid=%d,umask=022", (int)getuid(),
+			 (int)getgid());
 	mkdir(USB_DIR, 0755);
 	fd = open("/dev/usba", O_RDONLY);	/* starts the stick */
 	if (fd < 0) {
@@ -179,14 +234,19 @@ static const char *usb_mount(void)
 		return "There is no USB chip (or no USB driver) on this computer.";
 	}
 	usb_readonly = 0;
-	for (i = 0; usb_dev[i]; i++)
-		if (mount(usb_dev[i], USB_DIR, "vfat", 0, opts[0] ? opts : NULL) == 0 ||
-		    mount(usb_dev[i], USB_DIR, "ext4", 0, NULL) == 0 ||
-		    (mount(usb_dev[i], USB_DIR, "ext4", MS_RDONLY, NULL) == 0 &&
-		     (usb_readonly = 1))) {
-			close(fd);
-			return NULL;
+	for (i = 0; usb_dev[i]; i++) {
+		if (mount(usb_dev[i], USB_DIR, "vfat", flags, opts[0] ? opts : NULL) < 0) {
+			if (mount(usb_dev[i], USB_DIR, "ext4", flags, NULL) == 0)
+				usb_share();
+			else if (mount(usb_dev[i], USB_DIR, "ext4", flags | MS_RDONLY,
+				       NULL) == 0)
+				usb_readonly = 1;
+			else
+				continue;
 		}
+		close(fd);
+		return NULL;
+	}
 		/* no such partition, or not FAT or ext: try the next */
 	close(fd);
 	return "The stick has no FAT, FAT32 or ext part this computer reads.";

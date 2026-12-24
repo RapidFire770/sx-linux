@@ -23,10 +23,9 @@
  * before the users were everybody's; an administrator is offered to take
  * them over (ask_adopt).
  *
- * On a USB stick, which only administrators can use (sxusb.h), it is
- * sxbackup/NAME-USER.tar, without a password. Backup mounts the stick itself
- * and unmounts it again when done if it wasn't mounted before, so the stick
- * can be pulled out right after.
+ * On a USB stick (sxusb.h) it is sxbackup/NAME-USER.tar, without a password.
+ * Backup mounts the stick itself and unmounts it again when done if it wasn't
+ * mounted before, so the stick can be pulled out right after.
  *
  * Delete... removes the chosen backup (asks first). The server moves it to a
  * folder deleted, so a slip can be undone on the PC; on the USB stick the
@@ -297,7 +296,7 @@ static void draw_top(void)
 		snprintf(buf, sizeof(buf), "Server %.30s", server);
 	else
 		strcpy(buf, "Server (none set yet)");
-	if (!bk_me.admin || !usb_present())	/* the server is the only place */
+	if (!usb_present())		/* the server is the only place */
 		text(win, C_BLACK, 8, (TOP_H - font_h) / 2 + 2, buf);
 	else {
 		sx_radio(win, gc, 8, (TOP_H - 12) / 2 + 2, !to_usb);
@@ -1292,7 +1291,7 @@ static void click(GR_EVENT_BUTTON *e)
 		select_row(sel + ((e->changebuttons & GR_BUTTON_SCROLLUP) ? -1 : 1));
 		return;
 	}
-	if (bk_me.admin && usb_present() && y < TOP_H && (x < USB_X) == to_usb) {
+	if (usb_present() && y < TOP_H && (x < USB_X) == to_usb) {
 		to_usb = x >= USB_X;	/* the other place */
 		nbk = sel = top = 0;
 		draw_top();

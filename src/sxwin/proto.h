@@ -34,9 +34,19 @@ enum { SX_EVENT = 1, SX_REPLY,
 	SX_PAINTED	/* the screen shows the frame (SX_FRAME) */
 };
 
-/* program to server */
+/*
+ * program to server
+ *
+ * A program on the card can be older than the server (a Store package,
+ * somebody's own program) or, until the next System Update, newer. So
+ * requests are only ever added at the end, their fields don't change, and
+ * a program asks for an answer to a new one only if SX_HELLO's reply says
+ * that the server knows it (SX_VERSION).
+ */
+#define SX_VERSION	1	/* 1: SX_OWNER up to SX_TRAY */
+
 enum {
-	SX_HELLO = 1,	/* pid -> reply idbase */
+	SX_HELLO = 1,	/* pid -> reply idbase, SX_VERSION (none: 0) */
 	SX_NEWWIN,
 	SX_DESTROY,
 	SX_MAP,
@@ -84,6 +94,14 @@ enum {
 			   on the screen -> SX_PAINTED; id as for SX_IDLE */
 	SX_SERIAL,	/* -> reply int: changes when any window does */
 	SX_FULLDRAG,	/* a[0] 1: a title-bar drag moves the whole window */
+	SX_OWNER,	/* a dialog's window: a[0] the window it belongs to,
+			   a[1] 1: that one can't be used meanwhile */
+	SX_GETOWNER,	/* -> reply id or 0 */
+	SX_MINSIZE,	/* a[0], a[1]: the user can't make it smaller */
+	SX_SETICON,	/* then SX_ICONSIZE art letters: for the taskbar */
+	SX_GETICON,	/* -> reply the letters, or empty */
+	SX_TRAY,	/* a[0] 1: this window is the tray (the desktop's)
+			   -> reply the tray's id, 0 without a desktop */
 	SX_NREQ
 };
 
@@ -124,6 +142,8 @@ struct sx_props {
 	uint32_t bordercolor;
 	uint32_t titlelen;
 };
+
+#define SX_ICONSIZE	(16 * 16)
 
 struct sx_screen {
 	int32_t xpos, ypos;

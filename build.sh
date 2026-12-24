@@ -8,7 +8,8 @@
 #   ./build.sh fetch      fetch the upstream trees only
 #   ./build.sh kernel     rebuild the kernel (after fetch)
 #   ./build.sh userland   rebuild musl, BusyBox, Dropbear and src/
-#   ./build.sh image      rebuild only the card image
+#   ./build.sh image      rebuild only the card image, the Store packages and
+#                         the kit for writing programs
 #
 # Needs: gcc with 32-bit support (gcc-multilib), make, git, flex, bison,
 # bc, autoconf, mtools, dosfstools, e2fsprogs (mke2fs -d), syslinux,
@@ -69,7 +70,7 @@ input_time() {
 # change with the program: a fixed "1.2" left a player on the card that
 # couldn't reach the sound chip any more, with no update to click.
 pkg_version() {
-	TZ=UTC date -d "@$(input_time "src/$1" src/sxwin 'src/sxdesk/*.h')" +%y%m%d.%H%M
+	TZ=UTC date -d "@$(input_time "src/$1" src/sxwin src/sxui 'src/sxdesk/*.h')" +%y%m%d.%H%M
 }
 
 fetch() {
@@ -185,22 +186,22 @@ userland() {
 	for p in dbclient ssh dropbearkey scp; do ln -sf dropbearmulti "$STAGE/usr/bin/$p"; done
 
 	log "Our programs"
-	# Store packages (src/sxmusic) go to $W/pkg, not on the card; image
-	# packs them
+	# Store packages (src/sxmusic, src/sxui/examples) go to $W/pkg, not on
+	# the card; image packs them
 	rm -rf "$W/pkg"
-	# the display server first: the others link with its library
-	for mk in "$TOP"/src/sxwin/Makefile "$TOP"/src/*/Makefile; do
-		case "$mk" in
-		*/src/sxwin/Makefile)
-			[ -z "${sxwin_done:-}" ] || continue
-			sxwin_done=1 ;;
-		esac
-		echo "  $(basename "$(dirname "$mk")")"
+	# the display server and the library for programs first: the others
+	# link with their libraries
+	local done_already=" "
+	for p in sxwin sxui $(ls "$TOP/src"); do
+		case "$done_already" in *" $p "*) continue ;; esac
+		done_already="$done_already$p "
+		[ -f "$TOP/src/$p/Makefile" ] || continue
+		echo "  $p"
 		# clean first: objects left by a host test build are 64-bit
-		make -C "$(dirname "$mk")" -s clean
-		make -C "$(dirname "$mk")" -s CC="$SYSROOT/bin/musl-gcc" CFLAGS="$I386_CFLAGS" \
+		make -C "$TOP/src/$p" -s clean
+		make -C "$TOP/src/$p" -s CC="$SYSROOT/bin/musl-gcc" CFLAGS="$I386_CFLAGS" \
 			SYSROOT="$SYSROOT" DESTDIR="$STAGE" PKGDIR="$W/pkg" \
-			PKGVERSION="$(pkg_version "$(basename "$(dirname "$mk")")")" install
+			PKGVERSION="$(pkg_version "$p")" install
 	done
 }
 
@@ -248,6 +249,8 @@ image() {
 	done
 	log "System Update"
 	"$TOP/tools/mksysupdate.sh" "$STAGE" "$OUT/LINUX" "$sysver" "$OUT" "${pkgs[@]}"
+	log "Kit for writing programs"
+	"$TOP/tools/mksdk.sh" "$SYSROOT" "$STAGE" "$sysver" "$OUT/sx-linux-sdk.tar.gz"
 }
 
 case "${1:-all}" in
@@ -256,5 +259,5 @@ kernel) kernel ;;
 userland) userland ;;
 image) image ;;
 all) fetch; userland; kernel; image ;;
-*) sed -n '2,14p' "$0"; exit 1 ;;
+*) sed -n '2,15p' "$0"; exit 1 ;;
 esac

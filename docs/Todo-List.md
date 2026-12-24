@@ -7,9 +7,12 @@
 - [x] Scan app seemed to freeze up. I could minimize and display it again but it would not let me close it or click on any of the buttons in the application.
 - [x] Music player says it cannot find the FM Chip anymore after one of our previous changes, gives message "No FM sound chip found (port 0x388)". The desktop startup, shutdown and notification sounds still work. Look into the ALSA driver for the audio chip that is mentioned in the plan as a future option so that programs don't have to write the chip ports directly.
     - Done 2026-12-21 (PR 46): the player on the card was from before the user accounts, when it still ran as root; as your account it wasn't allowed to use the chip. The Store didn't offer a newer one, because its version number never changed: now it changes with the program, so the Store shows an update (Store > Update All). The kernel now has ALSA's AdLib driver for the chip, and the desktop's sounds and the Music Player play through it instead of writing the chip's ports; every account may use it, and a player that is stopped or killed can't leave a note ringing. Checked in QEMU, and on the laptop by Josh.
-- [ ] Cannot empty trash if a folder has been deleted and is in the trash. Just get error "Can't delete folder trash."
-- [ ] Normal users cannot mount and use a USB stick.
-- [ ] Text editor seems to have an issue displaying all the lines of this To-do list. It stops displaying part way through the user backups item in the Features section but displaying the markdown preview shows the whole document.
+- [x] Cannot empty trash if a folder has been deleted and is in the trash. Just get error "Can't delete folder trash."
+    - Done 2026-12-24 (PR 65): every user has a Trash of their own now. The shared one could only be emptied by root: a user may not remove what is not theirs from it, or the Trash folder itself. What you deleted before moves into your Trash when you sign in. Folders go with everything in them, and if something can't be deleted, the rest still goes. Checked in QEMU.
+- [x] Normal users cannot mount and use a USB stick.
+    - Done 2026-12-24 (PR 65): every user can open, write to and eject a USB stick, and Backup can save to it for a standard user too. Format USB Stick stays with administrators. If another user opened the stick before you, it is handed over to you. Checked in QEMU with a FAT32 and a Linux stick; the real stick is still to try on the laptop.
+- [x] Text editor seems to have an issue displaying all the lines of this To-do list. It stops displaying part way through the user backups item in the Features section but displaying the markdown preview shows the whole document.
+    - Done 2026-12-24 (PR 65): with Word Wrap on, the window could only start at the beginning of a line, so with lines as long as these it never got to the end. It moves by rows now. Page Up and Page Down did nothing at all: they move a page. Checked in QEMU with this list.
 
 ## Performance:
 - [x] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
@@ -26,9 +29,12 @@
     - In progress 2026-12-19 (PR 40): Josh's `sxdemo bus` test showed the video chip already does 16-bit transfers, so screen writes are only about a third of a whole-screen paint; the rest is the processor. Now: the desktop paints as soon as a program has finished drawing (every click and key waited 20-30 ms before); paints go in bands of 16 rows with all four colour planes at a time, so a window no longer shows odd half-drawn colours while it is painted (the smeary look); scrolling in a window moves the lines that stay inside video memory, all planes at once, instead of painting them again; window moves use the same faster copy. `sxwtest bench` now also says how much of each step was painting. Checked in QEMU (the screen after scrolling matches a full repaint); to be judged on the laptop.
     - 2026-12-19: Josh's `sxwtest bench` on the laptop showed the one-write method slower (whole screen 138 ms against 120, a screen of text 173 against 119): finding the plain areas costs the 386 more than the screen writes it saves. It is off from PR 37; the Text Editor's scrolling change stays. Next speed work cuts the processor's own work.
     - In progress 2026-12-19 (PR 35): plain-coloured areas (window backgrounds, the desktop, the empty part of each line) now go to the screen in one write instead of four, which should cut the time a whole-screen paint takes from about 100 ms to about half (estimated from earlier laptop timings; same pixels in QEMU). The Text Editor scrolls by moving the lines that stay and drawing only the new ones. `sxwtest bench` in the Terminal now prints the timings both ways; to be confirmed on the laptop.
-- [ ] Hide the files that are usually hidden on Linux (.filename) by default in the file manager and use ctrl+H as the shortcut to show and hide them.
-- [ ] Add a keyboard shortcuts to turn dual pane mode on and off in the file browser.
-- [ ] Text editor keyboard shortcuts for turning word wrap on and off and the markdown preview.
+- [x] Hide the files that are usually hidden on Linux (.filename) by default in the file manager and use ctrl+H as the shortcut to show and hide them.
+    - Done 2026-12-24 (PR 65): names that start with a dot are hidden when Files opens. Ctrl+H or View > Hidden Files shows and hides them, and the line at the bottom says how many are hidden. Checked in QEMU.
+- [x] Add a keyboard shortcuts to turn dual pane mode on and off in the file browser.
+    - Done 2026-12-24 (PR 65): F3 turns the two panes on and off. Checked in QEMU.
+- [x] Text editor keyboard shortcuts for turning word wrap on and off and the markdown preview.
+    - Done 2026-12-24 (PR 65): Ctrl+W for Word Wrap and Ctrl+E for the Markdown Preview; both are in the Edit menu. Checked in QEMU.
 
 ## Features:
 - [x] Image viewer should update the zoom percentage display before changing the actual image zoom. Right now when using the scroll wheel it is hard to tell how far your zooming in until after its already trying to change the image
@@ -103,4 +109,5 @@ zoom level.
 -- Installable from Software Store --
 - [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
 -- Other --
-- [ ] Easy to use API / Libraries for developing software to work with our desktop environment. GUI building, start menu entries and tray icons. 
+- [x] Easy to use API / Libraries for developing software to work with our desktop environment. GUI building, start menu entries and tray icons.
+    - Done 2026-12-24 (PR 65): a C library, `sxui`, for windows with buttons, text boxes, lists, menus, tabs and dialogs that place and draw themselves, icons by the clock with their own menus, entries in the user's own Start menu, settings, sounds and the clipboard. A small program is about 20 lines. A kit in the nightly release (`sx-linux-sdk.tar.gz`) builds programs on a Linux PC and shows them on the desktop in the browser; the guide is `docs/Programming.md`. The Store has two example programs, a To-Do List and a Timer. Checked in the PC preview with random clicks and keys, and in QEMU with two users.

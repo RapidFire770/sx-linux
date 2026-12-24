@@ -1,0 +1,36 @@
+#!/bin/sh
+# sxcc - builds a C program for the Book386 on a Linux PC.
+#
+#	sxcc -o hello hello.c
+#	sxcc -c part.c
+#
+# It is the PC's own gcc, told to make 386 code and to use the C library
+# (musl) and the desktop's libraries of this kit, so all of gcc's options
+# work. Programs are static: one file, nothing else to install.
+set -e
+here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+gcc=${GCC:-gcc}
+case "$(uname -m)" in
+x86_64 | i?86) ;;
+*) echo "sxcc: this needs a PC with an Intel or AMD processor" >&2; exit 1 ;;
+esac
+command -v "$gcc" >/dev/null || {
+	echo "sxcc: gcc is missing (sudo apt install gcc)" >&2; exit 1; }
+
+link=1
+[ $# -gt 0 ] || link=
+for a in "$@"; do
+	case "$a" in
+	-c | -S | -E | -M | -MM | --version | -v) link= ;;
+	esac
+done
+
+# before the caller's options, which can change them
+set -- -m32 -march=i386 -mtune=i386 -mno-mmx -mno-sse -fcf-protection=none \
+	-fno-stack-protector -fomit-frame-pointer -fno-pic -Os \
+	-nostdinc -isystem "$here/include" "$@"
+[ -n "$link" ] || exec "$gcc" "$@"
+lib=$here/lib
+exec "$gcc" -static -no-pie -nostdlib -s "$lib/crt1.o" "$lib/crti.o" "$@" \
+	-L"$lib" -lsxui -lnano-X -Wl,--start-group -lc -lgcc -Wl,--end-group \
+	"$lib/crtn.o"

@@ -78,6 +78,10 @@ struct win {
 	int snapped;		/* 1 left half, 2 right half of the screen */
 	int rx, ry, rw, rh;	/* frame before it was maximized or snapped */
 	GR_WINDOW_ID keys;	/* a frame: the window in it last typed into */
+	GR_WINDOW_ID ownerid;	/* a dialog: the window it belongs to */
+	int modal;		/* and which can't be used while it is open */
+	int minw, minh;		/* the user can't make it smaller */
+	char *icon;		/* SX_ICONSIZE art letters for the taskbar */
 	struct win *hashnext;
 };
 
@@ -200,6 +204,7 @@ GR_EVENT_MASK sel_mask(struct win *w, struct client *c);
 void deliver_update(struct win *w, int utype);
 void set_focus(struct win *w);
 struct win *typed_in(struct win *f);
+void set_owner(struct win *w, struct win *owner, int modal);
 void focus_next(void);
 void mouse_event(int x, int y, int newbuttons);
 void key_event(GR_WINDOW_ID wid, GR_KEY key, GR_KEYMOD mods, int scancode,
