@@ -270,7 +270,7 @@ static void as_root(int on)
 /* may this user change the accounts (as the files say now) */
 static void find_me(void)
 {
-	char buf[ACCT_LINE], s[16], list[ACCT_LINE];
+	char buf[ACCT_LINE], s[16];
 	FILE *f = fopen(PASSWD, "r");
 
 	my_name[0] = '\0';
@@ -279,8 +279,7 @@ static void find_me(void)
 			line_field(buf, 0, my_name, sizeof(my_name));
 	if (f)
 		fclose(f);
-	is_admin = me == 0 || (my_name[0] && get_field(GROUP, "wheel", 3, list, sizeof(list)) &&
-			       in_list(list, my_name));
+	is_admin = me == 0 || (my_name[0] && in_wheel(my_name));
 }
 
 /* ---------- the accounts, as the files have them ---------- */

@@ -45,8 +45,8 @@ sxfract: sxfract.c $(LIBS)
 sxstore: sxstore.c fileicons.h sxcat.h sxfield.h sxpaint.h sxnet.h sxscroll.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxstore.c $(LIBS)
 
-sxbackup: sxbackup.c sxnet.h sxradio.h sxusb.h $(LIBS)
-	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxbackup.c $(LIBS)
+sxbackup: sxbackup.c bkfiles.c bkfiles.h sxacct.h sxfield.h sxnet.h sxradio.h sxusb.h $(LIBS)
+	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxbackup.c bkfiles.c $(LIBS) $(CRYPT)
 
 sxprint: sxprint.c sxnet.h sxpaint.h sxfield.h sxchoice.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxprint.c $(LIBS)
@@ -69,8 +69,8 @@ sxmon: sxmon.c sxpaint.h sxtheme.h sxscroll.h $(LIBS)
 sxmount: sxmount.c sxusb.h
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxmount.c
 
-# rcS makes sxmount, sxset, sxstore, sxbackup and sxformat setuid root for
-# the group wheel (mode 4750), and sxusers for everybody (4755), at every
+# rcS makes sxmount, sxset, sxstore and sxformat setuid root for the group
+# wheel (mode 4750), and sxusers and sxbackup for everybody (4755), at every
 # start: see AGENTS.md, User accounts.
 install: all
 	install -d $(DESTDIR)/usr/bin $(DESTDIR)/usr/share/sxdesk

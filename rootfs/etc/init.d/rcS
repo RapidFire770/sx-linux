@@ -67,7 +67,7 @@ if [ -b /dev/sda3 ]; then
 fi
 
 # User accounts: only root reads the passwords. sudo, and the programs a
-# user's desktop needs root for (Settings, Store and its installer, Backup,
+# user's desktop needs root for (Settings, Store and its installer,
 # Format USB Stick, the USB stick's mount), are setuid root, the latter for
 # the group wheel only. Set at every start, since a System Update or a
 # restore writes them as plain files.
@@ -78,12 +78,14 @@ chmod 1777 /trash /var/tmp
 rm -rf /var/tmp/.clip-* /var/tmp/sxpaint-*
 chmod 700 /run/sudo
 chown root:0 /usr/bin/sudo && chmod 4755 /usr/bin/sudo
-for f in sxmount sxset sxstore sxpkg sxbackup sxformat; do
+for f in sxmount sxset sxstore sxpkg sxformat; do
 	[ -f /usr/bin/$f ] && chown root:10 /usr/bin/$f && chmod 4750 /usr/bin/$f
 done
-# User Accounts: everybody, for their own password and files (it asks
-# who runs it, and works as root only for what that user may do).
-[ -f /usr/bin/sxusers ] && chown root:0 /usr/bin/sxusers && chmod 4755 /usr/bin/sxusers
+# User Accounts and Backup: everybody, for their own password and files
+# (they ask who runs them, and are root only for what that user may do).
+for f in sxusers sxbackup; do
+	[ -f /usr/bin/$f ] && chown root:0 /usr/bin/$f && chmod 4755 /usr/bin/$f
+done
 # A user can't make a link to a file that isn't theirs, or have root
 # follow theirs in /tmp.
 echo 1 > /proc/sys/fs/protected_hardlinks

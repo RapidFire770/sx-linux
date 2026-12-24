@@ -239,6 +239,15 @@ static void edit_member(char *l, void *arg)
 			sprintf(p + strlen(p), "%s%s", *p ? "," : "", q);
 }
 
+/* is NAME an administrator (or root), as the files say now */
+ACCT_FN int in_wheel(const char *name)
+{
+	char list[ACCT_LINE];
+
+	return !strcmp(name, "root") ||
+	       (get_field(GROUP, "wheel", 3, list, sizeof(list)) && in_list(list, name));
+}
+
 /* put NAME in a group, or take it out (group NULL: out of all of them) */
 ACCT_FN int set_member(const char *group, const char *name, int on)
 {
@@ -455,13 +464,13 @@ static void copy_conf(const char *home, const char *name, int uid)
 }
 
 /*
- * The home folder, /home/NAME. Returns -1 if it can't be made, 1 if a
- * real folder was there already (an account of that name was deleted,
- * its files kept: they still have the old number), else 0.
+ * The home folder, /home/NAME; dir gets where it really is. Returns -1 if it
+ * can't be made, 1 if a real folder was there already (an account of that
+ * name was deleted, its files kept: they still have the old number), else 0.
  */
-static int make_home(const char *name, int uid)
+static int home_dir(const char *name, int uid, char *dir, int size)
 {
-	char home[160], dir[160];
+	char home[160];
 	struct stat st;
 	int old = 0, owners = data_owners(), there;
 
@@ -474,11 +483,11 @@ static int make_home(const char *name, int uid)
 	}
 	if (!there && data_mounted() && (owners || uid == FIRST_UID)) {
 		mkdir(SYSROOT "/data/home", 0755);
-		snprintf(dir, sizeof(dir), SYSROOT "/data/home/%s", name);
+		snprintf(dir, size, SYSROOT "/data/home/%s", name);
 		if (symlink(dir + strlen(SYSROOT), home) < 0)
 			return -1;
 	} else {
-		strcpy(dir, home);
+		snprintf(dir, size, "%s", home);
 		owners = 1;
 	}
 	if (mkdir(dir, 0755) < 0) {
@@ -490,10 +499,21 @@ static int make_home(const char *name, int uid)
 	if (owners && chown(dir, uid, USERS_GID) < 0)
 		return -1;
 #endif
+	return old;
+}
+
+/* a new account's home folder, with some settings in it; as home_dir() */
+static int make_home(const char *name, int uid)
+{
+	char dir[160];
+	int old = home_dir(name, uid, dir, sizeof(dir));
+
+	if (old < 0)
+		return -1;
 	/* the desktop as root has it: icons, Files' panes, word wrap */
-	copy_conf(home, "sxdesk.icons", uid);
-	copy_conf(home, "sxfiles.panes", uid);
-	copy_conf(home, "sxedit.wrap", uid);
+	copy_conf(dir, "sxdesk.icons", uid);
+	copy_conf(dir, "sxfiles.panes", uid);
+	copy_conf(dir, "sxedit.wrap", uid);
 	return old;
 }
 
