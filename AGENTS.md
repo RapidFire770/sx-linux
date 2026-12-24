@@ -404,6 +404,12 @@ SX-ELKS programs port with small changes; the server underneath is new.
   title bar lights up for nothing. The repeats of a key that was held
   while the focus moved this way are dropped (`held` in `input.c`), so one
   Enter or Alt+F4 doesn't go on into the next window.
+- A frame remembers which window in it had the keyboard last (`keys`), and
+  `typed_in` gives it back to that one: after a click on the window, in
+  `focus_next`, and for `GrSetFocus` with the frame's id, which sxdesk's
+  taskbar uses. With the program's window id a dialog open in it would lose
+  the keyboard. The other way round, `GrGetFocus` may answer with a dialog
+  inside a window: `focus_task` in `sxdesk.c` finds the window it is in.
 - Four fonts (`sx_fonts[]` in `common.h`; a request's font is its index,
   a GrCreateFontEx id is the index + 1): `System` (Microwindows'
   winFreeSansSerif 11x13, MPL/GPL), `SystemFixed` (X 6x13, public

@@ -199,6 +199,7 @@ void select_events(struct win *w, struct client *c, GR_EVENT_MASK mask);
 GR_EVENT_MASK sel_mask(struct win *w, struct client *c);
 void deliver_update(struct win *w, int utype);
 void set_focus(struct win *w);
+struct win *typed_in(struct win *f);
 void focus_next(void);
 void mouse_event(int x, int y, int newbuttons);
 void key_event(GR_WINDOW_ID wid, GR_KEY key, GR_KEYMOD mods, int scancode,

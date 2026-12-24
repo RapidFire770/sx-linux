@@ -1546,12 +1546,39 @@ static void raise_bar(void)
 		GrRaiseWindow(menus[2].wid);
 }
 
+#ifdef SXLINUX
+/*
+ * The window with the keyboard may be a dialog inside a program's window:
+ * then that window is the active one, and its button the pressed one.
+ */
+static GR_WINDOW_ID focus_task(GR_WINDOW_ID f)
+{
+	GR_WINDOW_INFO wi;
+	int i;
+
+	while (f && f != GR_ROOT_WINDOW_ID && !is_ours(f)) {
+		for (i = 0; i < ntasks; i++)
+			if (tasks[i].client == f || tasks[i].cont == f)
+				return tasks[i].client;
+		GrGetWindowInfo(f, &wi);
+		if (wi.wid != f)		/* closed just now */
+			break;
+		f = wi.parent;
+	}
+	return f;
+}
+#endif
+
 /* rescan windows and focus; redraw the buttons if anything changed */
 static void update_tasks(int force)
 {
 	GR_WINDOW_ID f = GrGetFocus();
 	int changed = scan_tasks();
 	int i;
+
+#ifdef SXLINUX
+	f = focus_task(f);
+#endif
 
 	/* the window in front may have changed its title (Files does), and
 	 * so may the one that was, just before another came to the front
@@ -1605,6 +1632,16 @@ static void minimize(struct task *t)
 #endif
 }
 
+/* the keyboard goes to t's window */
+static void focus_to(struct task *t)
+{
+#ifdef SXLINUX
+	GrSetFocus(t->cont);	/* sxwin: to a dialog that is open in it */
+#else
+	GrSetFocus(t->client);
+#endif
+}
+
 /* Restore, Minimize or Close from a taskbar button's menu */
 static void task_action(char act)
 {
@@ -1617,7 +1654,7 @@ static void task_action(char act)
 	case A_TASK_RESTORE:
 		GrMapWindow(t->cont);
 		GrRaiseWindow(t->cont);
-		GrSetFocus(t->client);
+		focus_to(t);
 		raise_bar();
 		break;
 	case A_TASK_MIN:
@@ -1641,12 +1678,12 @@ static void task_click(int px)
 	if (!t->mapped) {			/* restore */
 		GrMapWindow(t->cont);
 		GrRaiseWindow(t->cont);
-		GrSetFocus(t->client);
+		focus_to(t);
 	} else if (task_active(t)) {
 		minimize(t);
 	} else {				/* bring to the front */
 		GrRaiseWindow(t->cont);
-		GrSetFocus(t->client);
+		focus_to(t);
 	}
 	raise_bar();
 	update_tasks(1);

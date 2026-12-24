@@ -797,6 +797,17 @@ void set_focus(struct win *w)
 }
 
 /*
+ * Frame f becomes the active window: which window in it gets the keyboard.
+ * The one that had it last, such as an open dialog, or the program's.
+ */
+struct win *typed_in(struct win *f)
+{
+	struct win *t = find_win(f->keys);
+
+	return t && inside(t, f->client) && realized(t) ? t : f->client;
+}
+
+/*
  * The window with the keyboard is closed, minimized or hidden: the next
  * one behind it becomes the active one, and the keyboard goes where it
  * was in there (a dialog, say). With none left on the screen the desktop
@@ -804,7 +815,7 @@ void set_focus(struct win *w)
  */
 void focus_next(void)
 {
-	struct win *f, *w, *t, *bottom = root;
+	struct win *f, *w, *bottom = root;
 
 	focus_jumps++;
 	for (f = root->child; f; f = f->sib) {	/* top to bottom */
@@ -820,8 +831,7 @@ void focus_next(void)
 		if (!w->mapped || (leaving && w->owner == leaving) ||
 		    (w->props & GR_WM_PROPS_NOFOCUS))
 			continue;
-		t = find_win(f->keys);
-		set_focus(t && inside(t, w) && realized(t) ? t : w);
+		set_focus(typed_in(f));
 		return;
 	}
 	set_focus(bottom);
@@ -1001,7 +1011,7 @@ void mouse_event(int x, int y, int newb)
 			if (t != root && t->client) {
 				raise_win(t);
 				if (!focus || !inside(focus, t))
-					set_focus(t->client);
+					set_focus(typed_in(t));
 				if (mw == t && wm_button_down(t, x, y, down)) {
 					pointer_shape(mw, x, y);
 					return;
