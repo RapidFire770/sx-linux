@@ -46,6 +46,7 @@ static GR_GC_ID gc;
 #include "sxpaint.h"
 #include "sxradio.h"
 #include "sxacct.h"
+#include "sxtrash.h"
 #define CHOICE_MAX	2
 #define CHOICE_VALS	64
 #include "sxchoice.h"
@@ -1363,21 +1364,39 @@ static void delete_home(const char *name)
 	tree(AT_FDCWD, home, &c, 1, 1);
 }
 
+/* and what they had in the Trash: a new user may get the same number */
+static void delete_trash(int uid)
+{
+	char dir[TRASH_LEN + sizeof(SYSROOT)];
+	struct change c = { 1, -1, -1, -1 };
+	struct stat st;
+	int k;
+
+	for (k = 0; k < 2; k++) {
+		trash_path(dir, k, uid);
+		if (lstat(dir, &st) == 0)
+			tree(AT_FDCWD, dir, &c, 1, 1);
+	}
+}
+
 static void delete_user(void)
 {
 	char name[40], buf[120];
-	int r, homes = d_check;
+	int r, homes = d_check, uid;
 
 	if (!can_delete())
 		return;
 	strcpy(name, us[cur()].name);
+	uid = us[cur()].uid;
 	d_tell(homes ? "Deleting the account and its files..." : "Deleting the account...", 0);
 	nfail = 0;
 	as_root(1);
 	r = del_line(PASSWD, 0644, name) | del_line(SHADOW, 0600, name) |
 	    set_member(NULL, name, 0);
-	if (!r && homes && valid_name(name))
+	if (!r && homes && valid_name(name)) {
 		delete_home(name);
+		delete_trash(uid);
+	}
 	as_root(0);
 	sync();
 	syslog(LOG_NOTICE, "%s deleted the account %s%s", my_name, name,

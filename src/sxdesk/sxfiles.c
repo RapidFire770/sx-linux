@@ -19,6 +19,7 @@
  * Ctrl+C/X/V copy, cut and paste, Ctrl+T new tab, Ctrl+W close tab,
  * with Shift the keys that move select on the way, Space marks the file
  * and moves on, Esc clears the marks,
+ * F3 two panes or one, Ctrl+H shows or hides the hidden files (.name),
  * Ctrl+L (or a click on the path) goes to a folder you type, a letter
  * jumps to the next name starting with it. (The ELKS keyboard driver has
  * no F-keys or PgUp/PgDn; those are in the menus too.)
@@ -119,6 +120,7 @@ struct pane {
 	int anchor;			/* where Shift selects from, while nmark */
 	int range;			/* marked with Shift or a drag, not one by one */
 	int full;			/* more than MAXENT: some not shown */
+	int hidden;			/* files left out: their names start with . */
 	int x, w;			/* on screen */
 };
 
@@ -134,6 +136,7 @@ static struct tab tabs[MAXTABS];
 static int ntabs, cur;			/* tabs, the one shown */
 static int act;				/* active pane */
 static int two;				/* two panes shown */
+static int show_hidden;			/* the .names too (Ctrl+H) */
 static int win_w = WIN_W0, win_h = WIN_H0;
 
 static GR_WINDOW_ID win, dlg;
@@ -144,6 +147,7 @@ static GR_GC_ID gc, gcb;
 #include "sxopl.h"
 #include "sxusb.h"
 #include "sxuser.h"
+#include "sxtrash.h"
 static int font_h = 13;
 #define MENU_WIN	win
 #define MENU_W		win_w
@@ -398,6 +402,7 @@ static void load(int p)
 	pp->e = ents[p];
 	pp->n = 0;
 	pp->full = 0;
+	pp->hidden = 0;
 	pp->nmark = 0;
 	memset(ents[p], 0, sizeof(ents[p]));	/* no marks left over */
 	pkg_path[0] = '\0';
@@ -424,6 +429,12 @@ static void load(int p)
 		if (!strcmp(de->d_name, "trash") &&
 		    (!strcmp(pp->path, "/") || !strcmp(pp->path, "/data")))
 			continue;
+#ifdef SXLINUX
+		if (de->d_name[0] == '.' && !show_hidden) {
+			pp->hidden++;
+			continue;
+		}
+#endif
 		if (pp->n >= MAXENT) {
 			pp->full = 1;
 			break;
@@ -757,10 +768,12 @@ static void draw_tabs(void)
 static void draw_status(void)
 {
 	struct pane *pp = &panes[act];
-	char buf[80];
+	char buf[100], hid[24] = "";
 	int y = win_h - STAT_H;
 	int files = pp->n - (strcmp(pp->path, "/") && pp->path[0] == '/' ? 1 : 0);
 
+	if (pp->hidden)
+		snprintf(hid, sizeof(hid), ", %d hidden", pp->hidden);
 	fill(win, C_FACE, 0, y, win_w, STAT_H);
 	sunken(win, 2, y + 1, win_w - 4, STAT_H - 2);
 	if (status_msg[0])
@@ -772,11 +785,11 @@ static void draw_status(void)
 		char sz[16];
 
 		size_text(sz, &pp->e[pp->sel]);
-		snprintf(buf, sizeof(buf), "%d items%s    %s  %s", files,
-		         pp->full ? " shown" : "", pp->e[pp->sel].name, sz);
+		snprintf(buf, sizeof(buf), "%d items%s%s    %s  %s", files,
+		         pp->full ? " shown" : "", hid, pp->e[pp->sel].name, sz);
 	} else
-		snprintf(buf, sizeof(buf), "%d items%s", files,
-		         pp->full ? " shown (the folder has more)" : "");
+		snprintf(buf, sizeof(buf), "%d items%s%s", files,
+		         pp->full ? " shown (the folder has more)" : "", hid);
 	text_fit(win, C_BLACK, 6, y + (STAT_H - font_h) / 2, buf, win_w - 12);
 }
 
@@ -1684,6 +1697,69 @@ static int copy_tree(const char *from, const char *to, int depth)
 	return r;
 }
 
+#ifdef SXLINUX
+/*
+ * Delete name in the folder dir (AT_FDCWD: name is a path) and all in it.
+ * From folder to folder, so it doesn't matter how long the path of what is
+ * in there gets. A folder its owner may not write to is made writable: the
+ * question whether to delete it has been answered.
+ */
+static int delete_at(int dir, const char *name, int depth)
+{
+	struct stat st;
+	struct dirent *de;
+	DIR *d;
+	int fd, r = 0, gone;
+
+	if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) < 0)
+		return 0;
+	if (!S_ISDIR(st.st_mode)) {
+		if (unlinkat(dir, name, 0) == 0)
+			return 0;
+		snprintf(op_err, sizeof(op_err), "Can't delete %s", base(name));
+		return -1;
+	}
+	if (depth > 200) {		/* each one is an open file */
+		strcpy(op_err, "Folders nested too deep");
+		return -1;
+	}
+	if ((st.st_mode & 0700) != 0700)
+		fchmodat(dir, name, st.st_mode | 0700, 0);
+	fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	d = fd < 0 ? NULL : fdopendir(fd);
+	if (!d) {
+		if (fd >= 0)
+			close(fd);
+		/* an empty one that can't be read can still go */
+		if (unlinkat(dir, name, AT_REMOVEDIR) == 0)
+			return 0;
+		snprintf(op_err, sizeof(op_err), "Can't open folder %s", base(name));
+		return -1;
+	}
+	do {			/* again while something went */
+		gone = 0;
+		rewinddir(d);
+		while (r == 0 && (de = readdir(d)) != NULL) {
+			if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
+				continue;
+			r = delete_at(fd, de->d_name, depth + 1);
+			gone++;
+		}
+	} while (r == 0 && gone);
+	closedir(d);
+	if (r == 0 && unlinkat(dir, name, AT_REMOVEDIR) < 0) {
+		snprintf(op_err, sizeof(op_err), "Can't delete folder %s", base(name));
+		r = -1;
+	}
+	return r;
+}
+
+/* delete a file or a whole folder */
+static int delete_tree(const char *path, int depth)
+{
+	return delete_at(AT_FDCWD, path, depth);
+}
+#else
 /* delete a file or a whole folder */
 static int delete_tree(const char *path, int depth)
 {
@@ -1743,20 +1819,21 @@ static int delete_tree(const char *path, int depth)
 	}
 	return r;
 }
+#endif
 
 /* ---------- the Trash ---------- */
 
 /*
  * Delete moves things to a trash folder on the same disk, so it is only a
  * rename: /trash on the SX-ELKS partition, /data/trash on the data
- * partition. Each item is kept under a number ("17"; FAT on ELKS needs 8.3
+ * partition, and in both a folder for each user on SX-Linux (sxtrash.h).
+ * Each item is kept under a number ("17"; FAT on ELKS needs 8.3
  * names), and "17.inf" holds where it came from. Files shows the Trash
  * (View > Trash, or the desktop's Trash icon) with the original names;
  * there things are restored or deleted for good. /tmp (a RAM disk) and
  * other disks have no Trash: deleting there is for good.
  */
 #define TRASH_VIEW	"Trash"		/* pane path of the Trash view */
-static const char *const trash_dirs[2] = { "/trash", "/data/trash" };
 
 static int in_trash(int p)
 {
@@ -1786,7 +1863,8 @@ static int trash_for(const char *path)
 /* the path of trash item 'ref' (and with ".inf", where it came from) */
 static void trash_item(char *out, unsigned short ref, int inf)
 {
-	sprintf(out, "%s/%u%s", trash_dirs[ref >> 14], ref & 0x3fff, inf ? ".inf" : "");
+	trash_path(out, ref >> 14, getuid());
+	sprintf(out + strlen(out), "/%u%s", ref & 0x3fff, inf ? ".inf" : "");
 }
 
 /* read where a trash item came from; -1 if its .inf can't be read */
@@ -1810,14 +1888,19 @@ static int trash_origin(unsigned short ref, char *orig)
 
 static int move_to_trash(const char *path, int k)
 {
-	char item[PATHLEN], inf[PATHLEN];
+	char item[PATHLEN], inf[PATHLEN], dir[PATHLEN];
 	DIR *d;
 	struct dirent *de;
 	unsigned int n, max = 0;
 	int fd;
 
-	mkdir(trash_dirs[k], 0755);
-	d = opendir(trash_dirs[k]);
+#ifdef SXLINUX
+	d = trash_make(dir, k) < 0 ? NULL : opendir(dir);
+#else
+	trash_path(dir, k, 0);
+	mkdir(dir, 0755);
+	d = opendir(dir);
+#endif
 	if (!d) {
 		strcpy(op_err, "Can't make the Trash folder");
 		return -1;
@@ -1850,6 +1933,63 @@ static int move_to_trash(const char *path, int k)
 	return 0;
 }
 
+/*
+ * Delete everything in this user's Trash, but not the folders themselves:
+ * the ones they are in belong to root. What can't be deleted stays, with
+ * its .inf, and doesn't keep the rest from going; -1 if there was any.
+ */
+static int empty_trash(void)
+{
+	char dir[PATHLEN], path[PATHLEN], orig[PATHLEN], err[sizeof(op_err)];
+	struct dirent *de;
+	struct stat st;
+	DIR *d;
+	char *dot;
+	int k, n, gone, r = 0;
+
+	err[0] = '\0';
+	for (k = 0; k < 2; k++) {
+		trash_path(dir, k, getuid());
+		do {	/* again while something went: the folder has changed */
+			gone = 0;
+			if (!(d = opendir(dir)))
+				break;
+			while ((de = readdir(d)) != NULL) {
+				if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..") ||
+				    join(path, dir, de->d_name) < 0)
+					continue;
+				dot = strrchr(path, '.');
+				if (dot && !strcmp(dot, ".inf")) {
+					*dot = '\0';	/* with its item, below */
+					if (lstat(path, &st) == 0)
+						continue;
+					*dot = '.';
+					if (unlink(path) == 0)
+						gone++;
+					continue;
+				}
+				op_err[0] = '\0';
+				if (delete_tree(path, 0) == 0) {
+					strcat(path, ".inf");
+					unlink(path);
+					gone++;
+					continue;
+				}
+				r = -1;
+				n = atoi(de->d_name);
+				if (n > 0 && trash_origin((k << 14) | n, orig) == 0)
+					snprintf(err, sizeof(err), "Can't delete all of %s", base(orig));
+				else
+					strcpy(err, op_err);
+			}
+			closedir(d);
+		} while (gone);
+	}
+	if (r < 0)
+		strcpy(op_err, err);
+	return r;
+}
+
 /* the Trash view: what is in both trash folders, by original name */
 static void load_trash(int p)
 {
@@ -1863,8 +2003,12 @@ static void load_trash(int p)
 	unsigned short ref;
 	int k;
 
+#ifdef SXLINUX
+	trash_adopt();
+#endif
 	for (k = 0; k < 2; k++) {
-		d = opendir(trash_dirs[k]);
+		trash_path(item, k, getuid());
+		d = opendir(item);
 		if (!d)
 			continue;
 		while ((de = readdir(d)) != NULL) {
@@ -1981,7 +2125,7 @@ static void busy(const char *what)
 enum {
 	C_OPEN, C_OPENEDIT, C_PRINT, C_CUT, C_COPY, C_PASTE, C_DELETE, C_RENAME,
 	C_PROPS, C_MKDIR, C_NEWFILE, C_REFRESH, C_TERM, C_COPYOTHER, C_MOVEOTHER,
-	C_NEWTAB, C_CLOSETAB, C_TWO, C_GOTO, C_INSTALL, C_CLOSE,
+	C_NEWTAB, C_CLOSETAB, C_TWO, C_HIDDEN, C_GOTO, C_INSTALL, C_CLOSE,
 	C_TRASH, C_RESTORE, C_PURGE, C_EMPTY, C_HOME, C_SETHOME, C_USB, C_EJECT,
 	C_FORMAT, C_PERMS,
 	C_SELALL, C_MKTAR, C_EXTRACT, C_PAINT, C_SEP
@@ -2649,6 +2793,33 @@ static void toggle_two(void)
 	save_panes();
 }
 
+#ifdef SXLINUX
+/*
+ * Ctrl+H: show the hidden files (.name), or stop it. Each window starts
+ * without them. The cursor stays on its file, if that is still there.
+ */
+static void toggle_hidden(void)
+{
+	char name[NAMELEN];
+	int p, i;
+
+	show_hidden = !show_hidden;
+	for (p = 0; p < npanes(); p++) {
+		struct pane *pp = &panes[p];
+
+		name[0] = '\0';
+		if (pp->sel >= 0 && pp->sel < pp->n)
+			strcpy(name, pp->e[pp->sel].name);
+		load(p);
+		for (i = 0; i < pp->n; i++)
+			if (!strcmp(pp->e[i].name, name))
+				pp->sel = i;
+		scroll_to_sel(p);
+	}
+	draw_all();
+}
+#endif
+
 /* before an eject: no pane or tab may stay on the stick */
 static int on_usb(const char *path)
 {
@@ -2920,6 +3091,11 @@ static void command(int c)
 	case C_TWO:
 		toggle_two();
 		break;
+#ifdef SXLINUX
+	case C_HIDDEN:
+		toggle_hidden();
+		break;
+#endif
 	case C_CLOSE:
 		GrClose();
 		exit(0);
@@ -3003,16 +3179,11 @@ static void dlg_done(int yes)
 			unlink(dlg_target);
 		status_msg[0] = '\0';
 		break;
-	case DO_EMPTY: {
-		int k;
-
+	case DO_EMPTY:
 		busy("Emptying the Trash...");
-		for (k = 0; k < 2 && r == 0; k++)
-			if (access(trash_dirs[k], F_OK) == 0)
-				r = delete_tree(trash_dirs[k], 0);
+		r = empty_trash();
 		status_msg[0] = '\0';
 		break;
-	}
 	case DO_RENAME:
 		if (!dlg_in[0] || !strcmp(dlg_in, base(dlg_target)))
 			return;
@@ -3076,6 +3247,13 @@ static void dlg_done(int yes)
 				select_row(act, i);
 				break;
 			}
+#ifdef SXLINUX
+		if (dlg_in[0] == '.' && !show_hidden) {
+			snprintf(status_msg, sizeof(status_msg),
+			         "%.40s is hidden now, Ctrl+H shows it", dlg_in);
+			draw_status();
+		}
+#endif
 	}
 	if (r < 0)
 		message("Files", op_err[0] ? op_err : "That didn't work.");
@@ -3115,7 +3293,12 @@ static const struct mitem edit_menu[] = {
 	{ "Move to Other Pane", NULL, C_MOVEOTHER },
 };
 static const struct mitem view_menu[] = {
+#if SXLINUX
+	{ "Two Panes",      "F3",     C_TWO },
+	{ "Hidden Files",   "Ctrl+H", C_HIDDEN },
+#else
 	{ "Two Panes",      NULL,     C_TWO },
+#endif
 	{ "Refresh",        "F5",     C_REFRESH },
 	{ "Go To Folder...", "Ctrl+L", C_GOTO },
 	{ "Home Folder",    NULL,     C_HOME },
@@ -3203,6 +3386,10 @@ static const struct mbar mbars[NMBARS] = {
 
 static int item_tick(const struct mitem *it)
 {
+#ifdef SXLINUX
+	if (it->cmd == C_HIDDEN)
+		return show_hidden;
+#endif
 	return it->cmd == C_TWO && two;
 }
 
@@ -3734,8 +3921,9 @@ static void cursor_to(int i, int shift)
 	select_row(act, i);
 }
 
-static void key_down(int ch, int shift)
+static void key_down(int ch, int mods)
 {
+	int shift = (mods & MWKMOD_SHIFT) != 0;
 	struct pane *pp = &panes[act];
 	int rows = list_rows(), i, k, c;
 
@@ -3771,13 +3959,22 @@ static void key_down(int ch, int shift)
 	case MWKEY_ENTER: case '\n':
 		command(C_OPEN);
 		return;
-	case MWKEY_BACKSPACE:
+	case MWKEY_BACKSPACE:		/* and Ctrl+H */
+#ifdef SXLINUX
+		if (mods & MWKMOD_CTRL) {
+			command(C_HIDDEN);
+			return;
+		}
+#endif
 		go_up(act);
 		return;
 	case MWKEY_DELETE: case 127:
 		command(C_DELETE);
 		return;
 	case MWKEY_F2:       command(C_RENAME); return;
+#ifdef SXLINUX
+	case MWKEY_F3:       command(C_TWO); return;
+#endif
 	case MWKEY_F5:       command(C_REFRESH); return;
 	case MWKEY_F10:      mbar_open(0); return;
 	case MWKEY_TAB:
@@ -3960,8 +4157,7 @@ int main(int argc, char **argv)
 				m_event(&ev);
 			break;
 		case GR_EVENT_TYPE_KEY_DOWN:
-			key_down(ev.keystroke.ch,
-			         (ev.keystroke.modifiers & MWKMOD_SHIFT) != 0);
+			key_down(ev.keystroke.ch, ev.keystroke.modifiers);
 			break;
 		case GR_EVENT_TYPE_UPDATE:
 			if (ev.update.wid == win && ev.update.utype == GR_UPDATE_SIZE &&

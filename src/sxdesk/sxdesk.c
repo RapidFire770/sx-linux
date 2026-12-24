@@ -61,6 +61,7 @@
 #include "sxconf.h"
 #include "sxcpu.h"
 #include "sxuser.h"
+#include "sxtrash.h"
 #ifdef SXLINUX
 #include "sxnetconf.h"
 #endif
@@ -1466,6 +1467,23 @@ static int is_popup(const GR_WINDOW_INFO *wi)
 #define OWNED		0
 #endif
 
+/* the taskbar icon that goes with a window's title */
+static const char *title_icon(const char *title)
+{
+	const char *icon = ic_app16;
+	int t;
+
+	for (t = 0; t < NITEMS(title_icons); t++)
+		if (!strncmp(title, title_icons[t].title,
+		    strlen(title_icons[t].title)))
+			icon = title_icons[t].icon;
+	for (t = 0; t < napps; t++)	/* a Store program's own icon */
+		if (apps[t].icon16 && !apps[t].term &&
+		    !strncmp(title, apps[t].name, strlen(apps[t].name)))
+			icon = apps[t].icon16;
+	return icon;
+}
+
 /* find the windows the WM framed; returns 1 if the list changed */
 static void raise_bar(void);
 
@@ -1526,7 +1544,6 @@ static int scan_tasks(void)
 	}
 	for (i = 0; i < n; i++) {
 		GR_WM_PROPERTIES props;
-		int t;
 
 		if (!cont[i])
 			continue;
@@ -1540,15 +1557,7 @@ static int scan_tasks(void)
 			strncpy(nt[k].title, (char *)props.title, TASK_TITLE - 1);
 			free(props.title);
 		}
-		nt[k].icon = ic_app16;
-		for (t = 0; t < NITEMS(title_icons); t++)
-			if (!strncmp(nt[k].title, title_icons[t].title,
-			    strlen(title_icons[t].title)))
-				nt[k].icon = title_icons[t].icon;
-		for (t = 0; t < napps; t++)	/* a Store program's own icon */
-			if (apps[t].icon16 && !apps[t].term &&
-			    !strncmp(nt[k].title, apps[t].name, strlen(apps[t].name)))
-				nt[k].icon = apps[t].icon16;
+		nt[k].icon = title_icon(nt[k].title);
 #ifdef SXLINUX
 		nt[k].own = malloc(16 * 16);
 		if (nt[k].own && SxGetIcon(client[i], nt[k].own)) {
@@ -1719,6 +1728,8 @@ static void update_tasks(int force)
 			if (strncmp(tasks[i].title, (char *)props.title, TASK_TITLE - 1)) {
 				strncpy(tasks[i].title, (char *)props.title, TASK_TITLE - 1);
 				tasks[i].fit_w = -1;
+				if (!tasks[i].own)
+					tasks[i].icon = title_icon(tasks[i].title);
 				changed = 1;
 			}
 			free(props.title);
@@ -1856,32 +1867,11 @@ static void icon_cell(int i, int *x, int *y)
 }
 
 /*
- * The Trash icon shows whether anything is in the Trash: Files keeps it in
- * /trash on the root disk and /data/trash on the data partition. Checked
- * every few seconds (check_trash), as Files doesn't tell the desktop.
+ * The Trash icon shows whether anything is in this user's Trash
+ * (sxtrash.h). Checked every few seconds (check_trash), as Files doesn't
+ * tell the desktop.
  */
-static const char *const trash_dirs[2] = { "/trash", "/data/trash" };
 static int trash_full;
-
-static int trash_has_items(void)
-{
-	DIR *d;
-	struct dirent *e;
-	int k, found = 0;
-
-	for (k = 0; k < 2 && !found; k++) {
-		d = opendir(trash_dirs[k]);
-		if (!d)
-			continue;
-		while ((e = readdir(d)) != NULL)
-			if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) {
-				found = 1;
-				break;
-			}
-		closedir(d);
-	}
-	return found;
-}
 
 static void clear_cell(int col, int row);
 
@@ -4426,6 +4416,9 @@ int main(int argc, char **argv)
 	load_settings();
 	load_apps();
 	load_icons();
+#ifdef SXLINUX
+	trash_adopt();
+#endif
 	trash_full = trash_has_items();
 	open_wallpaper();
 
