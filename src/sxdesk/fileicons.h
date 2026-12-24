@@ -163,3 +163,21 @@ static const char ic_letter16[] =
 	"..kwwwwwwwwwwk.."
 	"..kkkkkkkkkkkk..";
 
+static const char ic_sheet16[] =
+	"..kkkkkkkkk....."
+	"..kwwwwwwklkw..."
+	"..kwwwwwwklkk..."
+	"..kwwwwwwklwkk.."
+	"..kwdddddddkkk.."
+	"..kwdggdggdwwk.."
+	"..kwdggdggdwwk.."
+	"..kwdddddddwwk.."
+	"..kwdwwdwwdwwk.."
+	"..kwdddddddwwk.."
+	"..kwdwwdwwdwwk.."
+	"..kwdddddddwwk.."
+	"..kwdwwdwwdwwk.."
+	"..kwdddddddwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kkkkkkkkkkkk..";
+
