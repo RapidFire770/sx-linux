@@ -198,7 +198,7 @@ static void basics(struct ui *p)
 
 int main(void)
 {
-	struct ui *win, *t, *p, *w;
+	struct ui *win, *t, *p, *w, *r;
 	char b[100];
 	int i;
 
@@ -236,6 +236,11 @@ int main(void)
 	ui_textbox(p, "The quick brown fox jumps over the lazy dog. The quick brown "
 		   "fox jumps over the lazy dog.\n\n\tTabbed\tline\nCaf\xe9 and "
 		   "\xc3\xa9.\n", changed);
+	p = ui_tab(t, "Bars");
+	r = ui_row(p);
+	ui_list(r, "One|Two|Three", 5, changed);
+	ui_range(ui_scrollbar(r, 1, changed), 5000, 20, 1);
+	ui_range(ui_scrollbar(p, 0, changed), 50, 10, 1);
 	p = ui_tab(t, "Canvas");
 	w = ui_canvas(p, 300, 150, draw);
 	ui_extent(w, 600, 500);
