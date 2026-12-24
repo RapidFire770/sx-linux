@@ -59,9 +59,9 @@
  *
  * SX-Linux: Edit > Word Wrap shows long lines on several rows instead,
  * broken after a space where there is one (wrap_split). The file is not
- * changed. The top of the window is still always the start of a line, so
- * scroll_y and the scroll bar keep counting lines; only the drawing, the
- * cursor's place, Up/Down/Home/End and the mouse work in rows. The choice
+ * changed. The window starts at line scroll_y / LINE_HEIGHT and, in that
+ * line, at row scroll_row. The scroll bar counts lines and parts of them
+ * (sb_numbers); everything else works in rows. Ctrl+W; the choice
  * is kept in /etc/sxedit.wrap ("on" or "off").
  *
  */
@@ -244,6 +244,8 @@ static unsigned char edit_dirty = 0;
 static unsigned short cx = 0;
 static unsigned short cy = 0;
 static int scroll_y = 0;
+static int scroll_row;          /* SX-Linux: with word wrap, how many rows of
+                                 * the window's first line are above it */
 /* SX-ELKS: the first column shown (lines longer than the window scroll
    sideways), the one the text was last drawn with, and the longest line
    seen on screen (for the bottom scroll bar) */
@@ -702,8 +704,10 @@ static void load_file(const char *name)
     unsigned short len;
     char *p;
 
-    strncpy(current_file, name, sizeof(current_file) - 1);
-    current_file[sizeof(current_file) - 1] = '\0';
+    if (name != current_file) {
+        strncpy(current_file, name, sizeof(current_file) - 1);
+        current_file[sizeof(current_file) - 1] = '\0';
+    }
 
     /* SX-ELKS: forget the previous document (File > Open) */
     sel_on = 0;
@@ -1343,18 +1347,21 @@ static int first_visible_line(void)
 }
 
 /*
- * The window row line_no starts on (0 = the top): -1 above the window,
- * the number of rows or more below it.
+ * The window row line_no starts on (0 = the top). With word wrap the first
+ * line's can be less than 0, when the window starts in the middle of it.
+ * ABOVE: the line is above the window; the number of rows or more: below.
  */
+#define ABOVE       (-10000)
 static int line_row(unsigned short line_no)
 {
-    int first = first_visible_line(), rows = visible_rows_count(), r = 0, l;
+    int first = first_visible_line(), rows = visible_rows_count(), l;
+    int r = -scroll_row;
 
     if ((int)line_no < first) {
-        return -1;
+        return ABOVE;
     }
-    if (!wrap_on || (int)line_no - first >= rows) {
-        return (int)line_no - first;
+    if (!wrap_on || (int)line_no - first + r >= rows) {
+        return (int)line_no - first + r;
     }
     for (l = first; l < (int)line_no && r < rows; l++) {
         r += line_rows((unsigned short)l);
@@ -1362,11 +1369,98 @@ static int line_row(unsigned short line_no)
     return r;
 }
 
+/*
+ * Move a place (a line and one of its rows) by d rows, up if d < 0, and no
+ * further than the first or the last row of the text.
+ */
+static void row_move(int *line, int *row, int d)
+{
+    int left;
+
+    while (d < 0) {
+        if (*row >= -d) {
+            *row += d;
+            return;
+        }
+        d += *row;
+        *row = 0;
+        if (*line == 0) {
+            return;
+        }
+        (*line)--;
+        *row = line_rows((unsigned short)*line) - 1;
+        d++;
+    }
+    while (d > 0) {
+        left = line_rows((unsigned short)*line) - 1 - *row;
+        if (d <= left || *line + 1 >= (int)line_count) {
+            *row += d < left ? d : left;
+            return;
+        }
+        d -= left + 1;
+        (*line)++;
+        *row = 0;
+    }
+}
+
+/* the furthest down the window goes: the last row of the text at its bottom */
+static void last_top(int *line, int *row)
+{
+    *line = line_count - 1;
+    *row = line_rows((unsigned short)*line) - 1;
+    row_move(line, row, 1 - visible_rows_count());
+}
+
+/* the window starts at this line and row, or where the text's end shows */
+static void top_set(int line, int row)
+{
+    int l, r;
+
+    last_top(&l, &r);
+    if (line > l || (line == l && row > r)) {
+        line = l;
+        row = r;
+    }
+    scroll_y = line * LINE_HEIGHT;
+    scroll_row = row;
+}
+
+/* PgUp and PgDn: the window moves a page, less a row, and the cursor too */
+static void page_move(int down)
+{
+    unsigned short st[WRAP_MAXR];
+    int len, n, vcol, d = visible_rows_count() - 1;
+    int line = cy, row, first = first_visible_line(), l;
+
+    if (d < 1) {
+        d = 1;
+    }
+    if (!down) {
+        d = -d;
+    }
+    ensure_edit_current();
+    n = line_split(cy, st, &len);
+    row = wrap_row_of(st, n, cx);
+    vcol = cx - st[row];
+    row_move(&line, &row, d);
+    cy = (unsigned short)line;
+    load_edit_line(cy);
+    n = line_split(cy, st, &len);
+    cx = st[row] + vcol;
+    if ((int)cx > wrap_row_end(st, n, row, len)) {
+        cx = wrap_row_end(st, n, row, len);
+    }
+
+    l = scroll_row;
+    row_move(&first, &l, d);
+    top_set(first, l);
+}
+
 static int line_is_visible(unsigned short line_no)
 {
     int r = line_row(line_no);
 
-    return r >= 0 && r < visible_rows_count();
+    return r != ABOVE && r < visible_rows_count();
 }
 
 static int line_baseline_y(unsigned short line_no)
@@ -1380,14 +1474,14 @@ static int text_xy(unsigned short line_no, unsigned short col, int *x, int *y)
     unsigned short st[WRAP_MAXR];
     int r0 = line_row(line_no), r = 0, n, len;
 
-    if (r0 < 0 || r0 >= visible_rows_count()) {
+    if (r0 == ABOVE || r0 >= visible_rows_count()) {
         return 0;
     }
     if (wrap_on) {
         n = line_split(line_no, st, &len);
         r = wrap_row_of(st, n, col);
         col -= st[r];
-        if (r0 + r >= visible_rows_count()) {
+        if (r0 + r < 0 || r0 + r >= visible_rows_count()) {
             return 0;
         }
     } else if ((int)col < scroll_x) {
@@ -1503,16 +1597,16 @@ static void draw_seg(unsigned short line_no, const char *s, unsigned short len,
 }
 
 /*
- * Draw a line's text from column col; y is the baseline of the line's
- * first row. With word wrap, each row goes on its own baseline, as far
- * as the window goes.
+ * Draw a line's text from column col; its first row is window row r0. With
+ * word wrap, only the rows that are on window rows a to b-1.
  */
-static void draw_text_from(unsigned short line_no, unsigned short col, int y)
+static void draw_rows(unsigned short line_no, unsigned short col, int r0,
+                      int a, int b)
 {
     unsigned short st[WRAP_MAXR], end;
     char *s;
     unsigned short len;
-    int n, r, maxr;
+    int n, r;
 
     s = cache_get_line(line_no);
     len = c_strlen_u(s);
@@ -1523,16 +1617,25 @@ static void draw_text_from(unsigned short line_no, unsigned short col, int y)
         if (col < scroll_x) {
             col = scroll_x;     /* SX-ELKS: scrolled sideways */
         }
-        draw_seg(line_no, s, len, col, len, 0, y, 1);
+        draw_seg(line_no, s, len, col, len, 0, TOP_MARGIN + r0 * LINE_HEIGHT, 1);
         return;
     }
     n = wrap_split(s, len, st);
-    maxr = (TOP_MARGIN + (visible_rows_count() - 1) * LINE_HEIGHT - y) / LINE_HEIGHT + 1;
-    for (r = wrap_row_of(st, n, col); r < n && r < maxr; r++) {
+    r = wrap_row_of(st, n, col);
+    if (r < a - r0) {
+        r = a - r0;
+    }
+    for (; r < n && r0 + r < b; r++) {
         end = r + 1 < n ? st[r + 1] : len;
         draw_seg(line_no, s, len, col > st[r] ? col : st[r], end, st[r],
-                 y + r * LINE_HEIGHT, r == n - 1);
+                 TOP_MARGIN + (r0 + r) * LINE_HEIGHT, r == n - 1);
     }
+}
+
+/* the same, as far as the window goes */
+static void draw_text_from(unsigned short line_no, unsigned short col, int r0)
+{
+    draw_rows(line_no, col, r0, 0, visible_rows_count());
 }
 
 /* clear the window rows of a line (all of them, as far as the window goes) */
@@ -1540,8 +1643,12 @@ static void clear_line_rows(unsigned short line_no)
 {
     int r = line_row(line_no), n = line_rows(line_no), rows = visible_rows_count();
 
-    if (r < 0 || r >= rows) {
+    if (r == ABOVE || r >= rows) {
         return;
+    }
+    if (r < 0) {
+        n += r;
+        r = 0;
     }
     if (r + n > rows) {
         n = rows - r;
@@ -1555,7 +1662,7 @@ static void draw_text_line_no_clear(unsigned short line_no)
     if (!line_is_visible(line_no)) {
         return;
     }
-    draw_text_from(line_no, 0, line_baseline_y(line_no));
+    draw_text_from(line_no, 0, line_row(line_no));
 }
 
 static void draw_line_tail(unsigned short line_no, unsigned short col)
@@ -1568,7 +1675,7 @@ static void draw_line_tail(unsigned short line_no, unsigned short col)
     }
     if (wrap_on) {              /* a change can move words between rows */
         clear_line_rows(line_no);
-        draw_text_from(line_no, 0, line_baseline_y(line_no));
+        draw_text_from(line_no, 0, line_row(line_no));
         return;
     }
 
@@ -1579,7 +1686,7 @@ static void draw_line_tail(unsigned short line_no, unsigned short col)
     y = line_baseline_y(line_no);
 
     clear_rect(x, ROW_TOP(y), WIN_W - x, LINE_HEIGHT);
-    draw_text_from(line_no, col, y);
+    draw_text_from(line_no, col, line_row(line_no));
 }
 
 static void draw_from_line(unsigned short start_line)
@@ -1603,10 +1710,11 @@ static void draw_from_line(unsigned short start_line)
         if (r >= visible_rows) {
             return;
         }
-        clear_rect(0, ROW_TOP(TOP_MARGIN + r * LINE_HEIGHT), WIN_W,
-                   (visible_rows - r) * LINE_HEIGHT);
+        i = r < 0 ? 0 : r;
+        clear_rect(0, ROW_TOP(TOP_MARGIN + i * LINE_HEIGHT), WIN_W,
+                   (visible_rows - i) * LINE_HEIGHT);
         for (i = (int)start_line; i < (int)line_count && r < visible_rows; i++) {
-            draw_text_from((unsigned short)i, 0, TOP_MARGIN + r * LINE_HEIGHT);
+            draw_text_from((unsigned short)i, 0, r);
             r += line_rows((unsigned short)i);
         }
         return;
@@ -1717,12 +1825,11 @@ static void draw_status(void)
 
 static void redraw(void)
 {
-    int y;
+    int r;
     unsigned short line_no;
     int visible_rows;
     int cursor_x;
     int cursor_y;
-    int first_line;
 
 #if SXLINUX
     if (md_on) {
@@ -1739,18 +1846,11 @@ static void redraw(void)
     drawn_x = scroll_x;
     long_len = 0;
 
-    first_line = scroll_y / LINE_HEIGHT;
-    if (first_line < 0) {
-        first_line = 0;
-    }
-
-    y = TOP_MARGIN;
-
-    for (line_no = (unsigned short)first_line;
-         line_no < line_count && y < TOP_MARGIN + visible_rows * LINE_HEIGHT;
-         line_no++) {
-        draw_text_from(line_no, 0, y);
-        y += line_rows(line_no) * LINE_HEIGHT;
+    r = -scroll_row;
+    for (line_no = (unsigned short)first_visible_line();
+         line_no < line_count && r < visible_rows; line_no++) {
+        draw_text_from(line_no, 0, r);
+        r += line_rows(line_no);
     }
 
     ensure_edit_current();
@@ -1771,16 +1871,16 @@ static void redraw(void)
 
 #if SXLINUX
 /*
- * SX-Linux: the text has moved from line old_first to the current first
- * line. The rows that stay are copied (GrCopyArea copies the window's
+ * SX-Linux: the window started at row old_row of line old_first and starts
+ * at the current first line and row now. The rows that stay are copied (GrCopyArea copies the window's
  * own pixels in the server) and only the new rows are drawn, instead of
  * clearing the window and drawing every line, which is most of the work
  * of a scroll on a 386SX. Returns 0 if the whole window must be drawn.
  */
-static int scroll_copy(int old_first)
+static int scroll_copy(int old_first, int old_row)
 {
     int first = first_visible_line(), rows = visible_rows_count();
-    int d = 0, l, r, n, a, b, y0 = ROW_TOP(TOP_MARGIN);
+    int d = scroll_row - old_row, l, r, n, a, b, y0 = ROW_TOP(TOP_MARGIN);
 
     if (scroll_x != drawn_x) {
         return 0;
@@ -1811,10 +1911,10 @@ static int scroll_copy(int old_first)
     }
     /* the new rows a..b-1: every line that has a row there */
     clear_rect(0, y0 + a * LINE_HEIGHT, WIN_W, (b - a) * LINE_HEIGHT);
-    for (l = first, r = 0; l < (int)line_count && r < b; l++, r += n) {
+    for (l = first, r = -scroll_row; l < (int)line_count && r < b; l++, r += n) {
         n = line_rows((unsigned short)l);
         if (r + n > a) {
-            draw_text_from((unsigned short)l, 0, TOP_MARGIN + r * LINE_HEIGHT);
+            draw_rows((unsigned short)l, 0, r, a, b);
         }
     }
     /* the bottom scroll bar goes by the longest line in the window, as
@@ -1833,18 +1933,22 @@ static int scroll_copy(int old_first)
 #endif
 
 static void repaint_after_key(unsigned short old_cx, unsigned short old_cy,
-                              int old_scroll_y)
+                              int old_scroll_y, int old_row)
 {
+    int moved = scroll_y != old_scroll_y || scroll_row != old_row;
+
 #if SXLINUX
     /* the cursor moved and the text scrolled: copy what stays */
-    if (scroll_y != old_scroll_y && scroll_x == drawn_x &&
+    if (moved && scroll_x == drawn_x &&
         (paint_action.mode == PAINT_CURSOR || paint_action.mode == PAINT_NONE)) {
-        int now = scroll_y;
+        int now = scroll_y, now_row = scroll_row;
 
         scroll_y = old_scroll_y;    /* the old cursor, where it is now */
+        scroll_row = old_row;
         retype_cursor_char_no_rect(old_cy, old_cx);
         scroll_y = now;
-        if (!scroll_copy(old_scroll_y / LINE_HEIGHT)) {
+        scroll_row = now_row;
+        if (!scroll_copy(old_scroll_y / LINE_HEIGHT, old_row)) {
             redraw();
             return;
         }
@@ -1855,8 +1959,7 @@ static void repaint_after_key(unsigned short old_cx, unsigned short old_cy,
         return;
     }
 #endif
-    if (scroll_y != old_scroll_y || scroll_x != drawn_x ||
-        paint_action.mode == PAINT_FULL) {
+    if (moved || scroll_x != drawn_x || paint_action.mode == PAINT_FULL) {
         redraw();
         return;
     }
@@ -1913,28 +2016,32 @@ static void keep_cursor_visible(void)
 
     if (wrap_on) {              /* SX-Linux: rows, and never sideways */
         unsigned short st[WRAP_MAXR];
-        int first = first_visible_line(), r = 0, l, len, n;
+        int first = first_visible_line(), line = cy, row, len, n;
 
         scroll_x = 0;
-        if ((int)cy < first) {
-            first = cy;
+        n = line_split(cy, st, &len);
+        row = wrap_row_of(st, n, cx);
+        if (first >= (int)line_count) {
+            first = line_count - 1;
+        }
+        n = line_rows((unsigned short)first);   /* it may have fewer now */
+        if (scroll_row >= n) {
+            scroll_row = n - 1;
+        }
+        if (line < first || (line == first && row < scroll_row)) {
+            first = line;       /* above the window: its row at the top */
+            scroll_row = row;
         } else {
-            if ((int)cy - first > visible_rows) {
-                first = (int)cy - visible_rows;     /* every line is a row or more */
-            }
-            for (l = first; l < (int)cy; l++) {
-                r += line_rows((unsigned short)l);
-            }
-            n = line_split(cy, st, &len);
-            r += wrap_row_of(st, n, cx);
-            while (r >= visible_rows && first < (int)cy) {
-                r -= line_rows((unsigned short)first);
-                first++;
+            row_move(&line, &row, 1 - visible_rows);
+            if (first < line || (first == line && scroll_row < row)) {
+                first = line;   /* below it: its row at the bottom */
+                scroll_row = row;
             }
         }
         scroll_y = first * LINE_HEIGHT;
         return;
     }
+    scroll_row = 0;
 
     /* SX-ELKS: and sideways, in jumps, as each move redraws the window */
     if ((int)cx < scroll_x) {
@@ -2371,7 +2478,7 @@ static void wrap_set(int on, int save)
     int fd;
 
     wrap_on = on;
-    scroll_x = 0;
+    scroll_x = scroll_row = 0;
     if (!save) {
         return;
     }
@@ -2492,7 +2599,8 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
     }
 #endif
     if (k.shift && (k.code == K_LEFT || k.code == K_RIGHT || k.code == K_UP ||
-                    k.code == K_DOWN || k.code == K_HOME || k.code == K_END)) {
+                    k.code == K_DOWN || k.code == K_HOME || k.code == K_END ||
+                    k.code == K_PGUP || k.code == K_PGDN)) {
         if (!sel_on) {
             sel_on = 1;
             sel_line = cy;
@@ -2503,6 +2611,8 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
         case K_RIGHT: move_right(); break;
         case K_UP:    move_up(); break;
         case K_DOWN:  move_down(); break;
+        case K_PGUP:
+        case K_PGDN:  page_move(k.code == K_PGDN); break;
         case K_HOME:
             if (wrap_on) {
                 wrap_home_end(0);
@@ -2650,24 +2760,9 @@ static int handle_key(GR_EVENT_KEYSTROKE *ks)
         break;
 
     case K_PGUP:
-        scroll_y -= LINE_HEIGHT * 8;
-        if (scroll_y < 0) {
-            scroll_y = 0;
-        }
-#if SXLINUX
-        paint_set(PAINT_CURSOR, cy, cx);    /* scrolls by scroll_copy */
-#else
-        paint_set(PAINT_FULL, cy, cx);
-#endif
-        break;
-
     case K_PGDN:
-        scroll_y += LINE_HEIGHT * 8;
-#if SXLINUX
-        paint_set(PAINT_CURSOR, cy, cx);    /* scrolls by scroll_copy */
-#else
-        paint_set(PAINT_FULL, cy, cx);
-#endif
+        page_move(k.code == K_PGDN);
+        paint_set(PAINT_CURSOR, cy, cx);
         break;
 
     case K_BS:
@@ -2785,9 +2880,9 @@ static const char *const edit_accel[E_COUNT] = {
 #if SXLINUX
     "Ctrl+Z", "Ctrl+Y", NULL,
 #endif
-    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, "Ctrl+A", NULL, NULL,
+    "Ctrl+X", "Ctrl+C", "Ctrl+V", NULL, "Ctrl+A", NULL, "Ctrl+W",
 #if SXLINUX
-    NULL
+    "Ctrl+E"
 #endif
 };
 enum { MN_FILE, MN_EDIT, MN_POPUP };
@@ -3402,7 +3497,7 @@ static void fd_ok(void)
         dlg_close();
         load_file(path);
         doc_dirty = 0;
-        scroll_y = 0;
+        scroll_y = scroll_row = 0;
         scroll_x = 0;
         set_title();
         redraw();
@@ -3619,7 +3714,7 @@ static void after_done(void)
         current_file[0] = '\0';
         doc_new_empty();
         doc_dirty = 0;
-        scroll_y = 0;
+        scroll_y = scroll_row = 0;
         scroll_x = 0;
         set_title();
         redraw();
@@ -3789,33 +3884,12 @@ static void text_pos(int x, int y, unsigned short *pl, unsigned short *pc)
 
     if (wrap_on) {              /* SX-Linux: find the row's line */
         unsigned short st[WRAP_MAXR];
-        int row, r = 0, n, rows = visible_rows_count();
+        int r = scroll_row, n, rows = visible_rows_count();
 
         line = first_visible_line();
-        row = y < top ? -1 : (y - top) / LINE_HEIGHT;
-        if (row >= rows) {
-            row = rows;         /* dragged below: the next row */
-        }
-        if (row < 0) {
-            line--;
-        }
-        if (line < 0) {
-            line = 0;
-            row = 0;
-        }
-        for (;;) {
-            n = line_split((unsigned short)line, st, &len);
-            if (row < 0) {
-                r = n - 1;
-                break;
-            }
-            if (row < n || line + 1 >= (int)line_count) {
-                r = row < n ? row : n - 1;
-                break;
-            }
-            row -= n;
-            line++;
-        }
+        n = y < top ? -1 : (y - top) / LINE_HEIGHT;
+        row_move(&line, &r, n > rows ? rows : n);   /* rows: dragged below */
+        n = line_split((unsigned short)line, st, &len);
         col = st[r] + (x - LEFT_MARGIN + CHAR_WIDTH / 2) / CHAR_WIDTH;
         if (col < st[r]) {
             col = st[r];
@@ -3939,7 +4013,7 @@ static void text_button_down(GR_EVENT_BUTTON *e)
 static void text_drag(int x, int y)
 {
     unsigned short l, c, old_cy = cy;
-    int old_scroll_y = scroll_y;
+    int old_scroll_y = scroll_y, old_row = scroll_row;
 
     text_pos(x, y, &l, &c);
     if (l == cy && c == cx) {
@@ -3947,7 +4021,7 @@ static void text_drag(int x, int y)
     }
     set_cursor(l, c);
     keep_cursor_visible();
-    if (scroll_y != old_scroll_y || scroll_x != drawn_x) {
+    if (scroll_y != old_scroll_y || scroll_row != old_row || scroll_x != drawn_x) {
         redraw();
         return;
     }
@@ -3981,7 +4055,7 @@ static int sb_rep_count;
 #include "mdview.c"
 #endif
 
-/* the scroll bar's numbers: the editor's lines or the preview's rows */
+/* the rows the window shows */
 static int sb_vis(void)
 {
 #if SXLINUX
@@ -3991,39 +4065,53 @@ static int sb_vis(void)
     return visible_rows_count();
 }
 
-static int sb_first(void)
+/*
+ * The scroll bar's numbers: where the window's top is, the furthest it
+ * goes, and the whole text. They count the preview's rows, or the text's
+ * lines; with word wrap 16ths of a line, since counting the rows of the
+ * whole text would mean reading and splitting all of it.
+ */
+#define SB_PART     16
+static void sb_numbers(long *first, long *max, long *total)
 {
-#if SXLINUX
-    if (md_on)
-        return md_first;
-#endif
-    return first_visible_line();
-}
+    int l, r;
 
-static int sb_total(void)
-{
 #if SXLINUX
-    if (md_on)
-        return md_nrows;
+    if (md_on) {
+        *first = md_first;
+        *total = md_nrows;
+        *max = *total - md_vis();
+        return;
+    }
 #endif
-    return line_count;
+    *first = first_visible_line();
+    *total = line_count;
+    *max = *total - visible_rows_count();
+    if (wrap_on) {
+        *first = *first * SB_PART + scroll_row * SB_PART /
+                 line_rows((unsigned short)*first);
+        *total *= SB_PART;
+        last_top(&l, &r);
+        *max = (long)l * SB_PART + r * SB_PART / line_rows((unsigned short)l);
+    }
 }
 
 static void sb_thumb(int *ty, int *th)
 {
-    int vis = sb_vis(), track = sb_h - 2 * SB_W;
-    int first = sb_first(), max = sb_total() - vis;
+    int track = sb_h - 2 * SB_W;
+    long first, max, total;
 
     *th = 0;
     *ty = SB_W;
+    sb_numbers(&first, &max, &total);
     if (max <= 0 || track < 8)
         return;
-    *th = (long)track * vis / sb_total();
+    *th = track * (total - max) / total;
     if (*th < 8)
         *th = 8;
     if (first > max)
         first = max;
-    *ty = SB_W + (long)(track - *th) * first / max;
+    *ty = SB_W + (track - *th) * first / max;
 }
 
 static void sb_raised(int x, int y, int w, int h)
@@ -4103,38 +4191,44 @@ static void sb_draw(int force)
         sb_raised(0, ty, SB_W, th);
 }
 
-/* show the text from line 'first' (the cursor stays where it is) */
-static void scroll_to(int first)
+/* show the text from this line and row (the cursor stays where it is) */
+static void scroll_to(int line, int row)
 {
-    int max = (int)line_count - visible_rows_count();
+    int old = first_visible_line(), old_row = scroll_row;
 
 #if SXLINUX
     if (md_on) {
-        md_scroll_to(first);
+        md_scroll_to(line);
         return;
     }
 #endif
-    if (first > max)
-        first = max;
-    if (first < 0)
-        first = 0;
-    if (first == first_visible_line())
+    top_set(line, row);
+    if (first_visible_line() == old && scroll_row == old_row)
         return;
 #if SXLINUX
-    {
-        int old = first_visible_line();
-
-        scroll_y = first * LINE_HEIGHT;
-        if (scroll_copy(old)) {
-            draw_cursor();
-            sb_draw(0);
-            GrFlush();
-            return;
-        }
+    if (scroll_copy(old, old_row)) {
+        draw_cursor();
+        sb_draw(0);
+        GrFlush();
+        return;
     }
 #endif
-    scroll_y = first * LINE_HEIGHT;
     redraw();
+}
+
+/* move the text by d rows */
+static void scroll_by(int d)
+{
+    int line = first_visible_line(), row = scroll_row;
+
+#if SXLINUX
+    if (md_on) {
+        md_scroll_to(md_first + d);
+        return;
+    }
+#endif
+    row_move(&line, &row, d);
+    scroll_to(line, row);
 }
 
 static void sb_button_down(int y)
@@ -4157,18 +4251,35 @@ static void sb_button_down(int y)
         return;
     } else
         return;
-    scroll_to(sb_first() + sb_rep);
+    scroll_by(sb_rep);
 }
 
 static void sb_motion(int y)
 {
-    int ty, th, track = sb_h - 2 * SB_W;
-    int max = sb_total() - sb_vis();
+    int ty, th, track = sb_h - 2 * SB_W, line;
+    long first, max, total;
 
     sb_thumb(&ty, &th);
+    sb_numbers(&first, &max, &total);
     if (max <= 0 || track - th <= 0)
         return;
-    scroll_to((int)((long)(y - sb_drag - SB_W) * max / (track - th)));
+    first = (y - sb_drag - SB_W) * max / (track - th);
+    if (first < 0)
+        first = 0;
+    if (first > max)
+        first = max;
+#if SXLINUX
+    if (md_on) {
+        md_scroll_to((int)first);
+        return;
+    }
+#endif
+    if (!wrap_on) {
+        scroll_to((int)first, 0);
+        return;
+    }
+    line = (int)(first / SB_PART);
+    scroll_to(line, (int)(first % SB_PART) * line_rows((unsigned short)line) / SB_PART);
 }
 
 /*
@@ -4388,7 +4499,7 @@ int main(int argc, char **argv)
     int quit;
     unsigned short old_cx;
     unsigned short old_cy;
-    int old_scroll_y;
+    int old_scroll_y, old_row;
 
     current_file[0] = '\0';
 
@@ -4397,7 +4508,8 @@ int main(int argc, char **argv)
             printf("nxedit - ELKS/Nano-X swap-backed editor\n");
             printf("Usage: nxedit [file]\n");
             printf("Controls: arrows, Home/End, PgUp/PgDn, Ctrl-N new, Ctrl-O open,\n"
-                   "Ctrl-S save, F10 File menu\n");
+                   "Ctrl-S save, Ctrl-W word wrap, Ctrl-E Markdown preview,\n"
+                   "F10 File menu\n");
             return 0;
         }
 
@@ -4438,7 +4550,7 @@ int main(int argc, char **argv)
                 if (sb_horiz)
                     hscroll_to(scroll_x + sb_rep);
                 else
-                    scroll_to(sb_first() + sb_rep);
+                    scroll_by(sb_rep);
             }
             break;
 
@@ -4460,10 +4572,9 @@ int main(int argc, char **argv)
         case GR_EVENT_TYPE_BUTTON_DOWN:
             if (ev.button.changebuttons &
                 (GR_BUTTON_SCROLLUP | GR_BUTTON_SCROLLDN)) {
-                /* the wheel: three lines at a time */
+                /* the wheel: three rows at a time */
                 if (dlg_kind == D_NONE && !fmenu)
-                    scroll_to(sb_first() +
-                        ((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3));
+                    scroll_by((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3);
 #if SXLINUX
                 else if (dlg_kind == D_OPEN || dlg_kind == D_SAVEAS)
                     fd_wheel((ev.button.changebuttons & GR_BUTTON_SCROLLUP) ? -3 : 3);
@@ -4547,6 +4658,12 @@ int main(int argc, char **argv)
                 break;
             }
 #if SXLINUX
+            if (ev.keystroke.ch == 23 || ev.keystroke.ch == 5) {
+                /* Ctrl+W and Ctrl+E, also in the preview */
+                edit_command(ev.keystroke.ch == 23 ? E_WRAP : E_PREVIEW);
+                redraw();
+                break;
+            }
             if (md_on) {
                 md_key(ev.keystroke.ch);
                 break;
@@ -4555,8 +4672,9 @@ int main(int argc, char **argv)
             old_cx = cx;
             old_cy = cy;
             old_scroll_y = scroll_y;
+            old_row = scroll_row;
             quit = handle_key(&ev.keystroke);
-            repaint_after_key(old_cx, old_cy, old_scroll_y);
+            repaint_after_key(old_cx, old_cy, old_scroll_y, old_row);
             break;
 
         case GR_EVENT_TYPE_CLOSE_REQ:
