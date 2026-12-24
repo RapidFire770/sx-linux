@@ -527,6 +527,32 @@ static int pad(void)
 
 /* ---------- a cell's text ---------- */
 
+/* how wide the first n letters are on paper, in the screen's dots */
+static int paper_px(struct face *f, int n)
+{
+	int i, w = 0;
+
+	for (i = 0; i < n; )
+		w += face_width(f, u16_get(ct.s, ct.n, &i));
+	return (int)(((long long)w * vw.dpi + INCH / 2) / INCH);
+}
+
+/*
+ * The letters of the screen are a little wider than those on paper, so that a
+ * number may fit there and not here. Better a bit narrow than all #: 1 when it
+ * has to be drawn that way.
+ */
+static int squeezed(struct face *f, int room)
+{
+	int i, w = 0;
+
+	if (ct.kind != CT_NUMBER)
+		return 0;
+	for (i = 0; i < ct.n; )
+		w += adv(u16_get(ct.s, ct.n, &i));
+	return w > room && paper_px(f, ct.n) <= room;
+}
+
 /*
  * What the source cell (with its area sx, sy, sw, sh) shows of its text in
  * the part x, y, w, h, with the ground. The lines around cells aren't in it.
@@ -537,7 +563,7 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 	static struct ink ink;
 	struct face *f;
 	int l, i, lh, up, top, x0 = 1 << 30, x1 = -(1 << 30), px[CT_LINES], pw[CT_LINES], colour;
-	int left, right, first, end;
+	int left, right, first, end, tight;
 
 	if (srow < 0 || !ct_get(SH, srow, scol)) {
 		grid_fill(back, x, y, w, h);
@@ -551,8 +577,11 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 	if (button && right > sx + sw - 16)
 		right = sx + sw - 16;
 	measured = pix_get(ct.family, ct.style, ppem_of(ct.x));
+	f = face_get(ct.family, ct.style, ct.x->size);
 	/* a number may use what is left free beside it, before it is all # */
-	ct_fit(right - left + pad(), adv);
+	tight = squeezed(f, right - left + 2 * pad() - 2);
+	if (!tight)
+		ct_fit(right - left + 2 * pad() - 2, adv);
 	if (ct.kind == CT_TEXT) {
 		const struct area *m = merge_at(SH, srow, scol);
 		int k = scol, tw = 0;
@@ -561,7 +590,6 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 			tw += col_width(SH, k);
 		ct_lines((tw - 2 * CT_PAD - ct.x->indent * CT_INDENT) * TWIP);
 	}
-	f = face_get(ct.family, ct.style, ct.x->size);
 	up = (int)((long long)f->up * vw.dpi / INCH);
 	lh = (int)((long long)(f->up + f->down) * vw.dpi / INCH) + 1;
 	top = ct.x->valign == VA_TOP ? sy + 1 : ct.x->valign == VA_MIDDLE ?
@@ -582,9 +610,13 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 			n--;
 		for (i = 0; i < n; )
 			tw += adv(u16_get(ct.s + ct.line[l].from, n, &i));
+		if (tight)
+			tw = paper_px(f, n);
 		pw[l] = tw;
 		px[l] = ct.align == H_LEFT ? left : ct.align == H_RIGHT ? right - tw + 1 :
 			left + (right - left + 1 - tw) / 2;
+		if (ct.kind == CT_NUMBER && px[l] < sx + 1)
+			px[l] = sx + 1;
 		if (px[l] < x0)
 			x0 = px[l];
 		if (px[l] + tw > x1)
@@ -604,7 +636,12 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 	for (l = first; l < end; l++) {
 		int foot = top + l * lh + up - y;
 
-		ink_text(&ink, measured, ct.s + ct.line[l].from, ct.line[l].n, px[l] - x0, foot);
+		if (tight)
+			for (i = 0; i < ct.n; i++)
+				ink_text(&ink, measured, ct.s + i, 1, px[l] - x0 + paper_px(f, i), foot);
+		else
+			ink_text(&ink, measured, ct.s + ct.line[l].from, ct.line[l].n,
+				 px[l] - x0, foot);
 		if (ct.x->under)
 			ink_box(&ink, px[l] - x0, foot + 1 + up / 14, pw[l], 1 + up / 20, 0);
 		if (ct.x->strike)

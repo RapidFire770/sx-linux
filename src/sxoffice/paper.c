@@ -207,7 +207,7 @@ static void text(int row, int col, int x, int y, int w, int h, int merged)
 			left += ct.x->indent * CT_INDENT * TWIP;
 	}
 	face = face_get(ct.family, ct.style, ct.x->size);
-	ct_fit(right - left + CT_PAD * TWIP, face_adv);
+	ct_fit(right - left + 2 * CT_PAD * TWIP, face_adv);
 	ct_lines(right - left);
 	rgb = ct.colour == NO_COLOUR ? 0 : ct.colour;
 	lh = face->up + face->down;
