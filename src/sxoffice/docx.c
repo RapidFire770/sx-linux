@@ -21,11 +21,6 @@
 
 static struct zip *z;
 
-struct rel {
-	struct rel *next;
-	char *id, *to;
-	int outside;
-};
 static struct rel *rels;		/* of the part that is read now */
 
 static const char *att(struct xml *x, const char *n) { return xml_att(x, n); }
@@ -45,64 +40,6 @@ static int on(struct xml *x)
 	const char *v = val(x);
 
 	return !v || !(is(v, "0") || is(v, "false") || is(v, "off") || is(v, "none"));
-}
-
-static void rels_free(struct rel *r)
-{
-	struct rel *n;
-
-	for (; r; r = n) {
-		n = r->next;
-		free(r->id);
-		free(r->to);
-		free(r);
-	}
-}
-
-/* word/document.xml's are in word/_rels/document.xml.rels */
-static struct rel *rels_read(const char *part)
-{
-	char name[200];
-	const char *s = strrchr(part, '/');
-	struct rel *list = NULL;
-	struct xml *x;
-	int k, n = s ? s + 1 - part : 0;
-
-	snprintf(name, sizeof(name), "%.*s_rels/%s.rels", n, part, part + n);
-	x = xml_open(z, name);
-	while (x && (k = xml_next(x)) != XML_END) {
-		const char *id, *to;
-		struct rel *r;
-
-		if (k != XML_OPEN || !IS(x, "Relationship"))
-			continue;
-		id = att(x, "Id");
-		to = att(x, "Target");
-		if (!id || !to)
-			continue;
-		r = xalloc(sizeof(*r));
-		r->id = xstrdup(id);
-		r->outside = is(att(x, "TargetMode"), "External");
-		if (r->outside || *to == '/') {
-			r->to = xstrdup(to + (*to == '/'));
-		} else {
-			snprintf(name, sizeof(name), "%.*s%s", n, part, to);
-			r->to = xstrdup(!strncmp(to, "../", 3) ? to + 3 : name);
-		}
-		r->next = list;
-		list = r;
-	}
-	xml_close(x);
-	return list;
-}
-
-static struct rel *rel_find(const char *id)
-{
-	struct rel *r;
-
-	for (r = rels; r && !is(id, r->id); r = r->next)
-		;
-	return r;
 }
 
 /* ---------- styles ---------- */
@@ -248,7 +185,7 @@ static void section(struct xml *x)
 			if (is(t, "even"))
 				lose("other headers on left pages");
 			if (id && (!t || is(t, "default")))
-				*to = rel_find(id) ? rel_find(id)->to : NULL;
+				*to = rel_find(rels, id) ? rel_find(rels, id)->to : NULL;
 		} else if (IS(x, "w:titlePg")) {
 			s.title = on(x);
 		} else if (IS(x, "w:type")) {
@@ -791,7 +728,7 @@ static void field_end(int look)
 
 static void picture(const char *id, int w, int h, int look)
 {
-	struct rel *r = rel_find(id);
+	struct rel *r = rel_find(rels, id);
 	struct pict *p = NULL;
 	uchar *b;
 	size_t n;
@@ -910,7 +847,7 @@ static void note(int end, int id, int look)
 	}
 	if (!found)
 		return;
-	rels = rels_read(part[end]);
+	rels = rels_read(z, part[end]);
 	note_begin(now, look, &was_at);
 	blocks(notes_x[end]);
 	note_end(&was_at);
@@ -1072,7 +1009,7 @@ static void inside(struct xml *x, int look)
 				lose("formulas, which are only text now");
 			run(x, look);
 		} else if (IS(x, "w:hyperlink")) {
-			struct rel *r = rel_find(att(x, "r:id"));
+			struct rel *r = rel_find(rels, att(x, "r:id"));
 			struct look l = looks[look];
 			char t[200];
 
@@ -1440,7 +1377,7 @@ static void read_part(const char *name, int st)
 
 	if (!x)
 		return;
-	rels = rels_read(name);
+	rels = rels_read(z, name);
 	at = (struct place){ st, 0, 0, 0, 0 };
 	nfields = 0;
 	while ((k = xml_next(x)) != XML_END)
@@ -1465,7 +1402,7 @@ int docx_read(const char *path)
 	if (!z)
 		return 0;
 	if (!zip_has(z, main)) {	/* it may have another name */
-		rels = rels_read("");
+		rels = rels_read(z, "");
 		for (struct rel *q = rels; q; q = q->next)
 			if (strstr(q->to, "document") && zip_has(z, q->to))
 				snprintf(main, sizeof(main), "%s", q->to);

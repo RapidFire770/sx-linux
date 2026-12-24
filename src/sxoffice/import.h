@@ -79,9 +79,6 @@ void note_begin(struct para *in, int look, struct place *was);
 void note_end(struct place *was);
 void notes_put(void);
 
-int points(const char *s);		/* "0.5in" and so on to twips */
-int hex_colour(const char *s);		/* "#rrggbb" or "rrggbb" */
-
 /* writing: which looks and paragraphs a story uses */
 int look_unlike(const struct look *a, const struct look *b);	/* L_... */
 int par_unlike(const struct par *a, const struct par *b);	/* P_... */

@@ -16,7 +16,7 @@ LDSTATIC ?= -static
 
 SXWIN = ../sxwin
 WARN = -Wall -Wextra -Wno-missing-field-initializers -Wno-format-truncation
-OBJS = core.o layout.o draw.o basic.o field.o scroll.o list.o textbox.o \
+OBJS = core.o layout.o draw.o basic.o field.o scroll.o slide.o list.o textbox.o \
 	canvas.o popup.o dialog.o file.o desk.o sound.o
 HDRS = ui.h sxui.h $(SXWIN)/nano-X.h
 LIBS = libsxui.a $(SXWIN)/libnano-X.a

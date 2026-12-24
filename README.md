@@ -14,7 +14,8 @@ What you get:
 - **Everyday programs**: Files, Terminal, Text Editor, Image Viewer, Paint,
   PDF Reader, System Monitor, Calculator, Settings, Minesweeper, Tetris,
   and a Music Player for the laptop's FM sound chip.
-- **A Word Processor** that opens and saves LibreOffice and Word documents.
+- **A Word Processor and a Spreadsheet** that open and save LibreOffice,
+  Word and Excel files.
 - **Your network**: ssh, telnet and FTP into the laptop, and printing,
   scanning and backups through a PC.
 - **USB sticks**, user accounts with passwords, and updates from the
@@ -257,6 +258,43 @@ It can't show everything that LibreOffice and Word can do. Drawings, charts,
 comments and text in several columns are left out or made simpler. When you
 open such a document it says what would be lost, so save it under another name
 to keep the original.
+
+### Spreadsheet
+
+*Install Office from the Store. Then Start > Office > Spreadsheet, or
+double-click a spreadsheet in Files*
+
+Tables with formulas, number formats, colours and borders, sorting, filters
+and charts. It opens and saves LibreOffice (`.ods`) and Excel (`.xlsx`) files
+and `.csv` tables, and makes PDFs. It knows about 360 functions, by the same
+names as in Excel and LibreOffice.
+
+As in the Word Processor, three small buttons at the right end of the menu
+bar bring the tool bar (F6), the side panel (F4) and the full screen (F11),
+and hide them again. F7 hides the line with the formula.
+
+| To do this | Use |
+| --- | --- |
+| Write into a cell | Just type. Enter goes down, Tab to the right |
+| Change what is in a cell | F2, or a double click |
+| Write a formula | Start with `=`, such as `=B2*C2`. Click cells to write their names |
+| Add up a column | Alt+=, or the Σ button |
+| Look for a function | The side panel's Functions page, or the fx button |
+| Copy a formula to the cells below | Drag the small square at the corner of the selected cell, or Ctrl+D |
+| Change how numbers and cells look | The side panel, or Ctrl+1 for everything |
+| Sort, or show only some rows | The Data menu |
+| Draw a chart | Select the numbers, then Insert > Chart... |
+| Make a column as wide as its text | Double-click the line at the right of its letter |
+| Keep the headings in sight | View > Keep Rows and Columns in Sight |
+| Jump to a cell | Write its name, such as `C120`, in the box at the left and press Enter |
+| Change the paper, or how much goes on a page | File > Page Setup... |
+
+F1 lists more keys. A sheet with a few hundred cells opens in a few seconds,
+one with 20,000 cells in about a minute.
+
+Pivot tables, macros, pictures, comments and rules that colour cells by
+themselves are left out. When a file has something like that, the Spreadsheet
+says so as it opens. Save it under another name to keep the original.
 
 ### Image Viewer
 

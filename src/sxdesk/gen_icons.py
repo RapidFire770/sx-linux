@@ -643,6 +643,17 @@ def letter16():
     return i
 
 
+def sheet16():
+    """a sheet of the Spreadsheet"""
+    i = doc16()
+    i.fill('g', 4, 5, 10, 6)
+    for y in (4, 7, 9, 11, 13):
+        i.line('d', 4, y, 10, y)
+    for x in (4, 7, 10):
+        i.line('d', x, 4, x, 13)
+    return i
+
+
 # ---------- Store (sxstore) ----------
 
 # ---------- Paint (sxpaint) ----------
@@ -970,6 +981,7 @@ FILE_ICONS = [
     ('doc16', doc16),
     ('text16', text16), ('exe16', lambda: app16()), ('pic16', lambda: image16()),
     ('pdf16', lambda: read16()), ('letter16', lambda: letter16()),
+    ('sheet16', lambda: sheet16()),
 ]
 
 

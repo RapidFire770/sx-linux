@@ -14,6 +14,7 @@
  *	basic.c		labels, buttons, check boxes, radio buttons, progress
  *	field.c		one-line text, passwords, numbers
  *	scroll.c	scroll bars
+ *	slide.c		a scroll bar on its own
  *	list.c		lists
  *	textbox.c	many lines of text
  *	canvas.c	the program's own drawing, and tray icons
@@ -152,6 +153,8 @@ struct window {
 
 /* core.c */
 extern GR_GC_ID ui__gc;
+/* w x h pixels at x, y go to tox, toy */
+void ui__copy(GR_WINDOW_ID wid, int x, int y, int w, int h, int tox, int toy);
 extern struct ui *ui__modal;		/* the dialog that is waited for */
 extern struct ui *ui__windows;
 /* popup.c sets these while a menu, a list or a tip is open: a look at every

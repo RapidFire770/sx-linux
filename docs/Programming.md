@@ -184,6 +184,7 @@ the user closes one: return 0 to keep it open ("Save the changes first?").
 | `ui_textbox(in, "", fn)` | many lines of text, with undo | | the text |
 | `ui_list(in, columns, rows, fn)` | see [below](#lists) | the selected row | its text |
 | `ui_progress(in)` | a progress bar | 0 to 100 | |
+| `ui_scrollbar(in, 1, fn)` | a scroll bar on its own, upright or (0) sideways; `ui_range(w, all, page, step)` says how much there is | the first in sight | |
 | `ui_picture(in, 32, art)` | an [icon](#icons) | | |
 | `ui_canvas(in, w, h, draw)` | a place to [draw](#drawing) | | |
 
@@ -300,7 +301,9 @@ struct ui *c = ui_canvas(win, 200, 120, draw);
 
 `draw` is called when a part of the canvas has to be drawn: at first, and
 after `ui_redraw(c)` or `ui_redraw_area(c, x, y, w, h)`. Draw everything
-that touches that part, and nothing at other times. There are `ui_frame`,
+that touches that part, and nothing at other times. (A program may
+move what is on the screen with `ui_copy_area`; it asks `ui_undrawn` first
+which part isn't there yet.) There are `ui_frame`,
 `ui_disc`, `ui_ring`, `ui_art` (an icon) and `ui_pixels` (a picture) too.
 
 The colours are the 16 of the screen, `UI_BLACK` to `UI_WHITE`, and those

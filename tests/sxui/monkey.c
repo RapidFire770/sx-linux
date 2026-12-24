@@ -4,9 +4,10 @@
  * must be the same as one after every window has drawn all of itself again:
  * whatever differs was drawn wrong, or not drawn, or left behind.
  *
- *	monkey SEED ROUNDS EVENTS FOLDER [write]
+ *	monkey SEED ROUNDS EVENTS FOLDER [write | sheet]
  *
- * With "write" it types more, and uses the Word Processor's keys.
+ * With "write" it types more, and uses the Word Processor's keys; with
+ * "sheet" those of the Spreadsheet.
  *
  * The pictures are FOLDER/a.ppm and b.ppm. Ends with 1 when they differ
  * (and prints what it did in that round), 2 when the program has ended.
@@ -29,7 +30,61 @@ static int any(int n)
 
 #define NOTE(...) (ndid += snprintf(did + ndid, sizeof(did) - ndid, __VA_ARGS__))
 
-static int writes;
+static int writes, sheet;
+
+static void type_text(const char *s)
+{
+	NOTE("type:%s ", *s == '\r' ? "Enter" : *s == '\t' ? "Tab" : s);
+	for (; *s; s++) {
+		GrInjectKeyboardEvent(0, *s, 0, 0, 1);
+		GrInjectKeyboardEvent(0, *s, 0, 0, 0);
+	}
+}
+
+static void type_key(int key, int mods)
+{
+	int code = 0;
+
+	if ((mods & MWKMOD_LCTRL) && key >= 'a' && key <= 'z') {
+		code = key == 'h' ? 35 : key == 'i' ? 23 : 0;
+		key &= 31;
+	}
+	NOTE("key:%x,%x,%d ", key, mods, code);
+	GrInjectKeyboardEvent(0, key, mods, code, 1);
+	GrInjectKeyboardEvent(0, key, mods, code, 0);
+}
+
+static void sheet_key(void)
+{
+	static const int fn[] = {
+		MWKEY_F2, MWKEY_F2, MWKEY_F3, MWKEY_F4, MWKEY_F4, MWKEY_F5, MWKEY_F6, MWKEY_F7,
+		MWKEY_F9, MWKEY_F11
+	};
+	static const int go[] = {
+		MWKEY_LEFT, MWKEY_RIGHT, MWKEY_UP, MWKEY_DOWN, MWKEY_LEFT, MWKEY_RIGHT,
+		MWKEY_UP, MWKEY_DOWN, MWKEY_HOME, MWKEY_END, MWKEY_PAGEUP, MWKEY_PAGEDOWN, ' '
+	};
+	static const char ctrl[] = "bbiuuzzzzyyxxccvvvvvaddrr;1=-0dfhn";
+	static const char *const text[] = {
+		"12", "3.5", "-1200.25", "=A1+B2", "=SUM(A1:C5)", "=SUM(", "=IF(A1>3,\"yes\",B1)",
+		"January", "a longer text than fits", "50%", "$12.50", "2026-12-24", "13:30",
+		"=1/0", "=A1", "=B3*$A$1", "1", "Total", "'007", "=TODAY()", "#", "+"
+	};
+	int k = any(20);
+
+	if (k < 2)
+		type_key(fn[any(10)], 0);
+	else if (k < 6)
+		type_key(ctrl[any(sizeof(ctrl) - 1)], MWKMOD_LCTRL | (any(8) ? 0 : MWKMOD_LSHIFT));
+	else if (k < 9)
+		type_key(go[any(13)], (any(2) ? MWKMOD_LCTRL : 0) | (any(2) ? MWKMOD_LSHIFT : 0));
+	else if (k < 10)
+		type_key('=', MWKMOD_LALT);
+	else if (k < 14)
+		type_text(any(3) ? "\r" : "\t");
+	else
+		type_text(text[any(sizeof(text) / sizeof(*text))]);
+}
 
 /* the Word Processor's: letters with Ctrl are their control codes, and those
  * of H and I come with the keyboard's number, as from a real one */
@@ -43,29 +98,14 @@ static void write_key(void)
 		"The quick brown fox ", "jumps ", "over the lazy dog. ", "- one", "1. first",
 		"\"so\" ", "it's... ", "a--b ", "Supercalifragilistic", "\r", "\r", "\t"
 	};
-	int k = any(10), key, mods = 0, code = 0;
-	const char *s;
+	int k = any(10);
 
-	if (k < 1) {
-		key = fn[any(6)];
-	} else if (k < 5) {
-		key = ctrl[any(sizeof(ctrl) - 1)];
-		mods = MWKMOD_LCTRL;
-		code = key == 'h' ? 35 : key == 'i' ? 23 : 0;
-		if (key >= 'a')
-			key &= 31;
-	} else {
-		s = text[any(12)];
-		NOTE("type:%s ", *s == '\r' ? "Enter" : *s == '\t' ? "Tab" : s);
-		for (; *s; s++) {
-			GrInjectKeyboardEvent(0, *s, 0, 0, 1);
-			GrInjectKeyboardEvent(0, *s, 0, 0, 0);
-		}
-		return;
-	}
-	NOTE("key:%x,%x,%d ", key, mods, code);
-	GrInjectKeyboardEvent(0, key, mods, code, 1);
-	GrInjectKeyboardEvent(0, key, mods, code, 0);
+	if (k < 1)
+		type_key(fn[any(6)], 0);
+	else if (k < 5)
+		type_key(ctrl[any(sizeof(ctrl) - 1)], MWKMOD_LCTRL);
+	else
+		type_text(text[any(12)]);
 }
 
 static void mouse(int x, int y, int buttons)
@@ -151,7 +191,10 @@ static void one_thing(void)
 		NOTE("move:%d,%d ", x, y);
 		mouse(x, y, 0);
 	} else if (writes && any(3)) {
-		write_key();
+		if (sheet)
+			sheet_key();
+		else
+			write_key();
 	} else {
 		int key = keys[any(sizeof(keys) / sizeof(*keys))];
 		int mods = (any(4) ? 0 : MWKMOD_LSHIFT) | (any(12) ? 0 : MWKMOD_LALT);
@@ -216,9 +259,10 @@ int main(int argc, char **argv)
 	char a[300], b[300], cmp[700];
 	int round, i, n;
 
-	writes = argc == 6 && !strcmp(argv[5], "write");
+	sheet = argc == 6 && !strcmp(argv[5], "sheet");
+	writes = sheet || (argc == 6 && !strcmp(argv[5], "write"));
 	if (argc != 5 && !writes) {
-		fprintf(stderr, "usage: monkey SEED ROUNDS EVENTS FOLDER [write]\n");
+		fprintf(stderr, "usage: monkey SEED ROUNDS EVENTS FOLDER [write | sheet]\n");
 		return 3;
 	}
 	seed = atoi(argv[1]);

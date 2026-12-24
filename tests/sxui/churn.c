@@ -176,6 +176,8 @@ int main(void)
 	w[n++] = ui_radio(g, "a|b|c", 0, NULL);
 	w[n++] = ui_progress(g);
 	w[n++] = ui_button(r, "Button", NULL);
+	w[n++] = ui_scrollbar(r, 1, churn);
+	ui_range(w[n - 1], 100, 10, 1);
 	w[n++] = r;
 	place = ui_col(win);
 	w[n++] = ui_status(win, "status");

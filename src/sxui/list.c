@@ -237,9 +237,8 @@ static void list_draw(struct ui *w)
 		if (d && abs(d) < rows) {
 			int keep = (rows - abs(d)) * ROW_H;
 
-			GrCopyArea(wid, ui__gc, x, y + (d < 0 ? -d * ROW_H : 0),
-				   row_w(w), keep, wid, x, y + (d > 0 ? d * ROW_H : 0),
-				   MWROP_COPY);
+			ui__copy(wid, x, y + (d > 0 ? d * ROW_H : 0), row_w(w), keep,
+				 x, y + (d < 0 ? -d * ROW_H : 0));
 			if (d > 0)
 				first = last - d + 1;
 			else

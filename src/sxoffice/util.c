@@ -256,3 +256,52 @@ int safe_done(const char *path, int ok)
 	errno = e;
 	return 0;
 }
+
+/* ---- what files have in common ---- */
+
+struct buf lost;
+
+void lose(const char *what)
+{
+	if (lost.s && strstr(lost.s, what))
+		return;
+	if (lost.n)
+		buf_add(&lost, ", ", 2);
+	buf_add(&lost, what, -1);
+}
+
+int points(const char *s)
+{
+	char *e;
+	double v;
+
+	if (!s)
+		return 0;
+	v = strtod(s, &e);
+	if (!strncmp(e, "in", 2))
+		v *= 1440;
+	else if (!strncmp(e, "cm", 2))
+		v *= 1440 / 2.54;
+	else if (!strncmp(e, "mm", 2))
+		v *= 1440 / 25.4;
+	else if (!strncmp(e, "pt", 2))
+		v *= 20;
+	else if (!strncmp(e, "pc", 2))
+		v *= 240;
+	else if (!strncmp(e, "px", 2))
+		v *= 15;
+	return v > 31000 ? 31000 : v < -31000 ? -31000 : (int)(v < 0 ? v - .5 : v + .5);
+}
+
+int hex_colour(const char *s)
+{
+	char *e;
+	long v;
+
+	if (!s)
+		return NO_COLOUR;
+	if (*s == '#')
+		s++;
+	v = strtol(s, &e, 16);
+	return e - s == 6 && !*e ? (int)v : NO_COLOUR;
+}

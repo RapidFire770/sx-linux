@@ -2,9 +2,10 @@
  * office.h - what the Office programs (sxwrite, the Word Processor, and the
  * ones to come) share:
  *
- *   util.c	memory, strings of 16-bit letters
+ *   util.c	memory, strings of 16-bit letters, lengths and colours in files
  *   zip.c	reading and writing zip files, which all their documents are
  *   xml.c	reading the XML in them, and writing it
+ *   rels.c	which parts of a Word, Excel or PowerPoint file belong together
  *   font.c	the letters: how wide they are, and their pictures
  *   pics.c	pictures (JPEG, PNG, ...) for the screen and for a PDF
  *   pdfw.c	writing a PDF file
@@ -54,6 +55,13 @@ int is_word(int c);					/* letter or digit */
  * may be replaced by rename() meanwhile. */
 const uchar *map_file(const char *path, size_t *n);
 void unmap_file(const uchar *p, size_t n);
+/* what a document had that this program can't keep, for a warning */
+extern struct buf lost;
+void lose(const char *what);
+#define NO_COLOUR	-1
+int points(const char *s);		/* "0.5in" and so on to twips */
+int hex_colour(const char *s);		/* "#rrggbb" or "rrggbb" */
+
 /* write a file beside the old one, then put it in its place: safe_open()
  * gives the name to write to, safe_done() renames it (ok) or takes it away.
  * 0: it didn't work, errno says why */
@@ -116,6 +124,18 @@ void xwf(const char *f, ...) __attribute__((format(printf, 1, 2)));
 void xw_text(const char *s, int n);		/* & and < put right */
 void xw_flush(void);				/* before zout_file() and zout_end() */
 void xw_u16(const u16 *s, int n);
+
+/* ---- rels.c ---- */
+
+struct rel {
+	struct rel *next;
+	char *id, *to, *type;		/* to: its name in the zip file */
+	int outside;			/* no, it is an address */
+};
+struct rel *rels_read(struct zip *z, const char *part);
+struct rel *rel_find(struct rel *r, const char *id);
+struct rel *rel_type(struct rel *r, const char *type);
+void rels_free(struct rel *r);
 
 /* ---- font.c ---- */
 
@@ -192,11 +212,17 @@ extern const int rgb_of[16];
 
 int pdf_start(const char *path, const char *title);
 void pdf_page(int w, int h);			/* PT */
+/* all on this page is k / 1000 of its size, and the page that much bigger
+ * for it; without links. Right after pdf_page() */
+void pdf_scale(int k);
 /* n letters, each with its place (PT, from the page's top left corner) */
 void pdf_text(int family, int style, int size, int rgb, const u16 *s,
 	      const int *x, int n, int y);
 void pdf_box(int x, int y, int w, int h, int rgb);
 void pdf_line(int x0, int y0, int x1, int y1, int wide, int rgb);
+void pdf_shape(const int *x, const int *y, int n, int rgb);	/* filled */
+/* what is drawn until pdf_unclip() is cut off at these edges; not twice */
+void pdf_clip(int x, int y, int w, int h), pdf_unclip(void);
 void pdf_pict(struct pict *p, int x, int y, int w, int h);
 /* a place that opens an address */
 void pdf_link(int x, int y, int w, int h, const char *url);

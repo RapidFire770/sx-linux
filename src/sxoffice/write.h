@@ -11,19 +11,16 @@
 #ifndef WRITE_H
 #define WRITE_H
 
+#include "app.h"
 #include "view.h"
-
-extern struct ui *win;
 
 /* ---- sxwrite.c ---- */
 
-void say(const char *s);		/* beside the menu bar's buttons */
 void moved(int seen);			/* the caret did, or what is selected; seen:
 					 * and it has to be in sight */
 void changed(void);			/* the document did, and the caret */
 void set_zoom(int percent);		/* 0: as wide as the window */
 void edit_story(int st);		/* BODY, HEADER or FOOTER */
-void open_file(const char *path);
 
 /* ---- wedit.c ---- */
 
@@ -76,16 +73,12 @@ void panel_idle(void);			/* now and then, after changes */
 void find_open(int replace);
 int find_close(void);			/* 0: it wasn't open */
 void find_again(int back);
-int tools_on(void), panel_on(void);
-void show_tools(int on), show_panel(int on);
+int show_tools(int on), show_panel(int on);	/* -1: is it there? */
 void panel_page(int n);
 enum { PN_STYLES, PN_HEADINGS, PN_PARAGRAPH, PN_TABLE };
 
 /* ---- wdialog.c ---- */
 
-extern int metric;			/* centimetres */
-int length(const char *s);		/* twips; -9999: that is no length */
-const char *length_of(int twips);
 void dlg_font(void), dlg_paragraph(void), dlg_list(void), dlg_page(void);
 void dlg_table(void), dlg_picture(void), dlg_link(void), dlg_sign(void);
 int picture_here(struct pos *at);	/* the picture that is selected, or 0 */

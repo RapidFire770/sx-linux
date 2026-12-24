@@ -77,7 +77,6 @@
 #define PANES_FILE	user_file("sxfiles.panes")	/* "on": two panes at start */
 #define HOME_FILE	user_file("sxfiles.home")	/* the folder Files opens in */
 #define MUSIC_PLAYER	"/data/bin/sxmusic"	/* the Store's Music Player */
-#define WORD_PROCESSOR	"/data/bin/sxwrite"	/* and its Office */
 
 /* layout */
 #define WIN_W0		520
@@ -537,12 +536,21 @@ static int is_pdf(const char *name)
 	return dot && !strcasecmp(dot, ".pdf");
 }
 
-/* for the Office package's Word Processor */
-static int is_letter(const char *name)
+static const char word_processor[] = "/data/bin/sxwrite", spreadsheet[] = "/data/bin/sxsheet";
+
+/* the program of the Office package that this is for, or NULL. A .csv file is
+ * text too: without the Spreadsheet the Text Editor gets it. */
+static const char *office_for(const char *name)
 {
 	const char *dot = strrchr(name, '.');
 
-	return dot && (!strcasecmp(dot, ".odt") || !strcasecmp(dot, ".docx"));
+	if (!dot)
+		return NULL;
+	if (!strcasecmp(dot, ".odt") || !strcasecmp(dot, ".docx"))
+		return word_processor;
+	if (!strcasecmp(dot, ".ods") || !strcasecmp(dot, ".xlsx"))
+		return spreadsheet;
+	return !strcasecmp(dot, ".csv") && access(spreadsheet, X_OK) == 0 ? spreadsheet : NULL;
 }
 #endif
 
@@ -560,8 +568,8 @@ static const char *icon_for(const struct ent *e)
 		return ic_pic16;
 	if (is_pdf(e->name))
 		return ic_pdf16;
-	if (is_letter(e->name))
-		return ic_letter16;
+	if (office_for(e->name))
+		return office_for(e->name) == spreadsheet ? ic_sheet16 : ic_letter16;
 #else
 	if (dot && (!strcmp(dot, ".jpg") || !strcmp(dot, ".jpeg") ||
 	            !strcmp(dot, ".JPG") || !strcmp(dot, ".sxw")))
@@ -1295,11 +1303,13 @@ static void run(const char *prog, const char *arg)
 }
 
 #if SXLINUX
-/* the Word Processor makes a PDF of it for the Print window */
-static void print_letter(const char *path)
+/* its program makes a PDF of it for the Print window */
+static void print_office(const char *path)
 {
+	const char *program = office_for(path);
+
 	if (vfork() == 0) {
-		execl(WORD_PROCESSOR, "sxwrite", "-p", path, (char *)NULL);
+		execl(program, strrchr(program, '/') + 1, "-p", path, (char *)NULL);
 		_exit(1);
 	}
 }
@@ -1362,11 +1372,12 @@ static void open_entry(int p, int i, int with_editor)
 		run("sxread", path);
 		return;
 	}
-	if (is_letter(e->name)) {
-		if (access(WORD_PROCESSOR, X_OK) == 0)
-			run(WORD_PROCESSOR, path);
+	if (office_for(e->name)) {
+		if (access(office_for(e->name), X_OK) == 0)
+			run(office_for(e->name), path);
 		else
-			message("Files", "To open documents, get Office from the Store.");
+			message("Files", "To open documents and spreadsheets, get Office "
+				"from the Store.");
 		return;
 	}
 #else
@@ -2898,8 +2909,8 @@ static void command(int c)
 	case C_PRINT:			/* the Print window (sxprint) */
 		if (sel_path(path) == 0) {
 #if SXLINUX
-			if (is_letter(path)) {
-				print_letter(path);
+			if (office_for(path)) {
+				print_office(path);
 				break;
 			}
 #endif
@@ -3459,7 +3470,7 @@ static int item_on(const struct mitem *it)
 	case C_PRINT:			/* a file, not a folder */
 #if SXLINUX
 		if (!have_prog("sxprint") ||
-		    (have && is_letter(path) && access(WORD_PROCESSOR, X_OK) < 0))
+		    (have && office_for(path) && access(office_for(path), X_OK) < 0))
 			return 0;
 #endif
 		return have && !is_dir(&panes[act].e[sel_index()]);

@@ -99,6 +99,28 @@ static long since(long then)
 	return (long)(int)((unsigned)ui__ms() - (unsigned)then);
 }
 
+/*
+ * Moves a part of a window. Where something has just been uncovered, the
+ * server has cleared the window and says so with an exposure, which may still
+ * be on its way: then the copy moves the cleared part along, and the exposure
+ * tells only where it was before. So an exposure soon after a copy counts for
+ * the whole window (after_copy).
+ */
+static GR_WINDOW_ID copied;
+static long copied_at;
+
+void ui__copy(GR_WINDOW_ID wid, int x, int y, int w, int h, int tox, int toy)
+{
+	GrCopyArea(wid, ui__gc, tox, toy, w, h, wid, x, y, MWROP_COPY);
+	copied = wid;
+	copied_at = ui__ms();
+}
+
+static int after_copy(GR_WINDOW_ID wid)
+{
+	return copied == wid && since(copied_at) < 2000;
+}
+
 void ui__open(void)
 {
 	if (is_open)
@@ -1161,7 +1183,9 @@ static void extra_event(struct ui *w, GR_EVENT *ev)
 
 	switch (ev->type) {
 	case GR_EVENT_TYPE_EXPOSURE:
-		if (w->ops->expose)
+		if (w->ops->expose && after_copy(ev->exposure.wid))
+			w->ops->expose(w, 0, 0, SCR_W, SCR_H);
+		else if (w->ops->expose)
 			w->ops->expose(w, ev->exposure.x, ev->exposure.y,
 				       ev->exposure.width, ev->exposure.height);
 		return;
@@ -1228,8 +1252,11 @@ static void handle(GR_EVENT *ev)
 		}
 	switch (ev->type) {
 	case GR_EVENT_TYPE_EXPOSURE:
-		ui__expose(win, ev->exposure.x, ev->exposure.y,
-			   ev->exposure.width, ev->exposure.height);
+		if (after_copy(ev->exposure.wid))
+			ui__expose(win, 0, 0, win->size[X], win->size[Y]);
+		else
+			ui__expose(win, ev->exposure.x, ev->exposure.y,
+				   ev->exposure.width, ev->exposure.height);
 		break;
 	case GR_EVENT_TYPE_UPDATE:
 		if (ev->update.utype == GR_UPDATE_SIZE && ev->update.subwid == v->wid &&
@@ -1535,6 +1562,8 @@ void *ui_data(struct ui *w)
 
 void ui_font(struct ui *w, int font)
 {
+	if (w->font == font)
+		return;
 	w->font = font;
 	ui__layout(w);
 	if (w->ops->flags & F_BOX && ui__shown(w))

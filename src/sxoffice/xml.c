@@ -117,7 +117,7 @@ static int tag(struct xml *x)
 		}
 		k = c;
 		buf_add(b, &k, 1);
-		if (c == '"' || c == '\'') {
+		if (q ? c == q : c == '"' || c == '\'') {	/* not the other sort inside */
 			if (b->n >= 3 && !memcmp(b->s, "!--", 3))
 				q = 0;
 			else

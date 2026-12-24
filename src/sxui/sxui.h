@@ -127,6 +127,12 @@ struct ui	*ui_field(struct ui *in, const char *text, int max, ui_fn changed);
 struct ui	*ui_password(struct ui *in, int max, ui_fn changed);
 struct ui	*ui_number(struct ui *in, int now, int least, int most, ui_fn changed);
 struct ui	*ui_progress(struct ui *in);	/* the value is 0 to 100 */
+/* a scroll bar on its own, up and down or sideways, for a canvas that the
+ * program scrolls itself; one with ui_extent() has its own. The value is
+ * what comes first in sight, of all, with page of them in sight. An arrow
+ * moves step. */
+struct ui	*ui_scrollbar(struct ui *in, int upright, ui_fn moved);
+void		ui_range(struct ui *scrollbar, int all, int page, int step);
 
 /* many lines of text, which come back as UTF-8 */
 struct ui	*ui_textbox(struct ui *in, const char *text, ui_fn changed);
@@ -255,6 +261,12 @@ struct ui	*ui_canvas(struct ui *in, int width, int height,
 			void (*draw)(struct ui *c, int x, int y, int w, int h));
 void		ui_redraw(struct ui *w);
 void		ui_redraw_area(struct ui *c, int x, int y, int w, int h);
+/* moves what is on the screen: w x h pixels at x, y go to tox, toy. Ask
+ * ui_undrawn() first which part isn't there yet: the one that the canvas's
+ * function will soon be called for (0: everything is there). */
+void		ui_copy_area(struct ui *c, int x, int y, int w, int h,
+			     int tox, int toy);
+int		ui_undrawn(struct ui *c, int *x, int *y, int *w, int *h);
 int		ui_width_of(struct ui *w);
 int		ui_height_of(struct ui *w);
 /* the picture is this big: scroll bars and the wheel move it */

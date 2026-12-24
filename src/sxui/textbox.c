@@ -683,9 +683,9 @@ static void box_draw(struct ui *w)
 		int x = w->at[X] + 2, y = w->at[Y] + 3, keep = rows - abs(d);
 
 		if (d)
-			GrCopyArea(wid, ui__gc, x, y + (d < 0 ? -d * rh : 0),
-				   w->size[X] - 4 - BAR_W, keep * rh, wid, x,
-				   y + (d > 0 ? d * rh : 0), MWROP_COPY);
+			ui__copy(wid, x, y + (d > 0 ? d * rh : 0),
+				 w->size[X] - 4 - BAR_W, keep * rh,
+				 x, y + (d < 0 ? -d * rh : 0));
 		if (d > 0)
 			first = last - d + 1;
 		else

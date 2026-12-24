@@ -41,3 +41,4 @@ __pycache__/
 /src/sxui/examples/timer
 /src/sxui/*.a
 /src/sxoffice/sxwrite
+/src/sxoffice/sxsheet

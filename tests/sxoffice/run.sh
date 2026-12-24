@@ -1,16 +1,18 @@
 #!/bin/bash
-# run.sh - random changes, clicks and keys for the Word Processor, on a PC.
+# run.sh - random changes, clicks and keys for the Office programs, on a PC.
 #
 #	tests/sxoffice/run.sh [ROUNDS] [SEED] [DOCUMENT...]
 #
 # Builds everything with gcc's address and undefined-behaviour checks in a
 # temporary folder. Then edits.c makes random changes to a document without a
 # window (what was laid out bit by bit must be what laying out all of it
-# gives, and Undo must bring back each step), and ../sxui/monkey.c clicks and
-# types in the window (what was drawn bit by bit must be what drawing all of
-# it gives). Both start with an empty document and with each DOCUMENT (.odt
-# or .docx). 30 rounds (the default) take about a minute and a half. On a
-# failure the pictures a.ppm (as it was) and b.ppm (drawn again) are left.
+# gives, and Undo must bring back each step), sheets.c does the same with a
+# spreadsheet (what was worked out again must be what working out all of it
+# gives), and ../sxui/monkey.c clicks and types in the windows (what was drawn
+# bit by bit must be what drawing all of it gives). All start with an empty
+# document and with each DOCUMENT (.odt, .docx, .ods, .xlsx or .csv). 30 rounds
+# (the default) take about two and a half minutes. On a failure the pictures
+# a.ppm (as it was) and b.ppm (drawn again) are left.
 set -euo pipefail
 rounds=${1:-30} seed=${2:-1}
 if [ $# -gt 2 ]; then shift 2; else shift $#; fi
@@ -27,52 +29,63 @@ for d in sxwin sxui sxoffice; do
 		CFLAGS="$flags -DMONKEY $dirs"
 done
 cd "$tmp/src/sxoffice"
-eval "gcc $flags $dirs -DSXLINUX=1 -I. -I../sxwin -I../sxui -I../sxview \
-	-Wno-unused-function -o '$tmp/edits' '$here/edits.c' layout.c show.c \
-	import.c odt.c docx.c export.c util.c zip.c xml.c font.c pics.c pdfw.c \
-	../sxpaint/deflate.c ../sxview/tjpgd.c -lm"
+gccs="gcc $flags $dirs -DSXLINUX=1 -I. -I../sxwin -I../sxui -I../sxview -Wno-unused-function"
+both="util.c zip.c xml.c rels.c font.c pics.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c -lm"
+eval "$gccs -o '$tmp/edits' '$here/edits.c' layout.c show.c import.c odt.c docx.c \
+	export.c $both" & pid=$!
+eval "$gccs -o '$tmp/sheets' '$here/sheets.c' cells.c formula.c func.c format.c \
+	calc.c ods.c xlsx.c csv.c book.c $both"
+wait $pid
 gcc $flags -I../sxwin -o "$tmp/monkey" "$repo/tests/sxui/monkey.c" ../sxwin/libnano-X.a
 cd - > /dev/null
 
 export SXWIN_HEADLESS=1 ASAN_OPTIONS=detect_leaks=0
 bad=0
-edit() {			# SEED DOCUMENT
-	"$tmp/edits" "$1" 400 ${2:+"$2"} > "$tmp/edits.$1" 2>&1 && return
-	echo "edits $1 400 $2:"
-	head -20 "$tmp/edits.$1"
+is_sheet() {			# DOCUMENT
+	case $1 in *.ods|*.xlsx|*.csv) return 0;; esac
 	return 1
 }
-for doc in "" "$@"; do
+edit() {			# PROGRAM SEED STEPS DOCUMENT
+	"$tmp/$1" "$2" "$3" ${4:+"$4"} > "$tmp/$1.$2" 2>&1 && return
+	echo "$1 $2 $3 $4:"
+	head -20 "$tmp/$1.$2"
+	return 1
+}
+for doc in "" .ods "$@"; do
+	prog=edits steps=400
+	if is_sheet "$doc"; then prog=sheets steps=150; fi
+	[ "$doc" != .ods ] || doc=
 	pids=()
 	for i in $(seq 24); do
-		edit $((seed * 100 + i)) "$doc" & pids+=($!)
+		edit $prog $((seed * 100 + i)) $steps "$doc" & pids+=($!)
 		[ $((i % 4)) = 0 ] || continue
 		for p in "${pids[@]}"; do wait "$p" || bad=1; done
 		pids=()
 	done
-	echo "changes without a window, ${doc:-an empty document}: done"
+	echo "$prog without a window, ${doc:-an empty document}: done"
 done
 
-one() {				# NUMBER DOCUMENT
-	local d=$tmp/$1 server wrong=0 file=
+one() {				# NUMBER DOCUMENT (.ods: an empty sheet)
+	local d=$tmp/$1 server wrong=0 file= prog=sxwrite kind=write
+	if is_sheet "$2"; then prog=sxsheet kind=sheet; fi
 	mkdir "$d"
 	export SXWIN_SOCKET=$d/socket HOME=$d
-	if [ -n "$2" ]; then
+	if [ -n "$2" ] && [ "$2" != .ods ]; then
 		file=$d/$(basename "$2")
 		cp "$2" "$file"
 	fi
-	"$tmp/src/sxwin/sxwin" -p "$tmp/src/sxoffice/sxwrite" ${file:+"$file"} > "$d/log" 2>&1 &
+	"$tmp/src/sxwin/sxwin" -p "$tmp/src/sxoffice/$prog" ${file:+"$file"} > "$d/log" 2>&1 &
 	server=$!
 	sleep 2
-	"$tmp/monkey" $((seed * 31 + $1)) "$rounds" 40 "$d" write > "$d/result" 2>&1 || wrong=1
+	"$tmp/monkey" $((seed * 31 + $1)) "$rounds" 40 "$d" $kind > "$d/result" 2>&1 || wrong=1
 	kill $server 2>/dev/null || true
 	if grep -q "ERROR: \|runtime error" "$d/log"; then wrong=1; fi
-	echo "window $1, ${2:-an empty document}: $(cat "$d/result")"
+	echo "$prog, ${2:-an empty document}: $(cat "$d/result")"
 	grep -A12 "ERROR: \|runtime error" "$d/log" || true
 	return $wrong
 }
 pids=() n=0
-for doc in "" "" "$@"; do
+for doc in "" "" .ods .ods "$@"; do
 	n=$((n + 1))
 	one $n "$doc" & pids+=($!)
 	[ $((n % 4)) = 0 ] || continue
