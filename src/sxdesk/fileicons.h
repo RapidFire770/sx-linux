@@ -145,3 +145,21 @@ static const char ic_pdf16[] =
 	"..kwwwwwwwwwwk.."
 	"..kkkkkkkkkkkk..";
 
+static const char ic_letter16[] =
+	"..kkkkkkkkk....."
+	"..kwwwwwwklkw..."
+	"..kwwwwwwklkk..."
+	"..kwbbbbwklwkk.."
+	"..kwbbbbwkkkkk.."
+	"..kwwwwwwwwwwk.."
+	"..kwdddddddwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kwdddddddwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kwdddddddwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kwddddwwwwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kkkkkkkkkkkk..";
+

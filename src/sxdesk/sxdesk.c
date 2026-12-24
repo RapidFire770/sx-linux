@@ -232,6 +232,10 @@ static const struct mitem start_tail[] = {
  * one per pixel (see gen_icons.py). Without icon16.txt the small icon is
  * made from the big one.
  *
+ * A package with several programs has a line entry=NAME|RUN|ICON for each,
+ * and an entry of its own only on a system that doesn't know these lines.
+ * ICON is the start of the names of its icons: write32.txt, write16.txt.
+ *
  * On SX-Linux each user can have entries of their own as well, which need no
  * administrator: ~/.apps/<id>.app has the same lines, but run= is a command
  * for the shell, and the icon is ~/.apps/<id>.icon, 32 x 32 letters. The
@@ -259,6 +263,7 @@ struct app {
 	char id[APP_ID + 1];
 	char name[24];
 	char run[APP_RUN];
+	char art[9];		/* icon32.txt: "icon" */
 	char user;		/* from ~/.apps */
 	char cat;
 	char term;
@@ -1484,6 +1489,28 @@ static const char *title_icon(const char *title)
 	return icon;
 }
 
+/* a window that covers the whole screen, or a dialog of one: the taskbar
+ * stays below it */
+static int over_bar(const GR_WINDOW_INFO *wi)
+{
+#ifdef SXLINUX
+	GR_WINDOW_INFO cl;
+
+	if (wi->props & SX_WM_PROPS_FULL)
+		return 1;
+	if (!wi->child)
+		return 0;
+	GrGetWindowInfo(wi->child, &cl);
+	if (cl.props & SX_WM_PROPS_OWNED) {
+		GrGetWindowInfo(SxGetOwner(cl.wid), &cl);
+		return (cl.props & SX_WM_PROPS_FULL) != 0;
+	}
+#else
+	(void)wi;
+#endif
+	return 0;
+}
+
 /* find the windows the WM framed; returns 1 if the list changed */
 static void raise_bar(void);
 
@@ -1495,7 +1522,7 @@ static int scan_tasks(void)
 	GR_WINDOW_INFO ri, ci, cl;
 	GR_WINDOW_ID w;
 	int n = 0, k, i, changed = 0;
-	int seen_bar = 0, bar_covered = 0;
+	int seen_bar = 0, bar_covered = 0, others = 0;
 
 	GrGetWindowInfo(GR_ROOT_WINDOW_ID, &ri);
 	for (w = ri.child; w && n < MAXTASKS; w = ci.sibling) {
@@ -1505,9 +1532,19 @@ static int scan_tasks(void)
 		if (w == bar)
 			seen_bar = 1;
 		else if (!seen_bar && !is_ours(w) && ci.mapped &&
-		    !is_popup(&ci) &&
+		    !is_popup(&ci) && !over_bar(&ci) &&
 		    ci.y + ci.height > scr_h - BAR_H)
 			bar_covered = 1;
+#ifdef SXLINUX
+		/* the front window has the whole screen, but the bar came
+		 * over it with a menu or a window that is gone now */
+		if (w != bar && ci.mapped && !others++ && seen_bar && over_bar(&ci)) {
+			if (ci.child && !(ci.props & SX_WM_PROPS_FULL))
+				GrRaiseWindow(SxGetOwner(ci.child));
+			else
+				GrRaiseWindow(w);
+		}
+#endif
 		if (is_ours(w) || !ci.child)
 			continue;
 		GrGetWindowInfo(ci.child, &cl);
@@ -1648,7 +1685,8 @@ static void raise_bar(void)
 			cat_pos = pos;
 		else if (w == bar)
 			bar_pos = pos;
-		else if (wi.mapped && first_other < 0 && !is_popup(&wi))
+		else if (wi.mapped && first_other < 0 && !is_popup(&wi) &&
+			 !over_bar(&wi))
 			first_other = pos;
 	}
 	if (bar_pos < 0 || (first_other >= 0 && first_other < bar_pos)) {
@@ -2517,7 +2555,7 @@ static char *load_art(const struct app *a, int size)
 	char *art;
 
 	if (!a->user)
-		snprintf(path, sizeof(path), APPS_LIB "%s/icon%d.txt", a->id, size);
+		snprintf(path, sizeof(path), APPS_LIB "%s/%s%d.txt", a->id, a->art, size);
 	else if (size == 32)
 		snprintf(path, sizeof(path), "%s/%s.icon", apps_home(), a->id);
 	else
@@ -2583,11 +2621,48 @@ static void load_icon16(struct app *a)
 	a->tried32 = 0;
 }
 
+/* a package's entry= lines; "all" is what they have in common. How many */
+static int add_entries(const char *text, struct app all)
+{
+	const char *p, *e;
+	int n = 0;
+
+	for (p = text; p; p = strchr(p, '\n'), p = p ? p + 1 : p) {
+		struct app *a = &apps[napps];
+		char line[sizeof(a->name) + sizeof(a->run) + sizeof(a->art)];
+		char *run, *art;
+
+		if (strncmp(p, "entry=", 6) || napps == MAXAPPS)
+			continue;
+		p += 6;
+		e = p + strcspn(p, "\r\n");
+		if (e - p >= (int)sizeof(line))
+			continue;
+		memcpy(line, p, e - p);
+		line[e - p] = '\0';
+		run = strchr(line, '|');
+		art = run ? strchr(run + 1, '|') : NULL;
+		if (!art)
+			continue;
+		*run++ = '\0';
+		*art++ = '\0';
+		*a = all;
+		snprintf(a->name, sizeof(a->name), "%s", line);
+		snprintf(a->run, sizeof(a->run), "%s", run);
+		if (!strchr(art, '/'))
+			snprintf(a->art, sizeof(a->art), "%s", art);
+		load_icon16(a);
+		napps++;
+		n++;
+	}
+	return n;
+}
+
 /* the entries in one folder */
 static void read_apps(const char *dir, int user)
 {
-	static char text[512];
-	char path[300], val[16];
+	static char text[1024];
+	char path[300], val[80];
 	DIR *d = opendir(dir);
 	struct dirent *de;
 	int n, fd, i;
@@ -2625,6 +2700,9 @@ static void read_apps(const char *dir, int user)
 		app_value(text, "category", val, sizeof(val));
 		a->cat = cat_find(val);
 		a->user = user;
+		strcpy(a->art, "icon");
+		if (!user && add_entries(text, *a))
+			continue;
 		load_icon16(a);
 		napps++;
 	}

@@ -634,6 +634,15 @@ def read16():
     return i
 
 
+def letter16():
+    """a document of the Word Processor"""
+    i = doc16()
+    i.fill('b', 4, 3, 7, 4)
+    for y in (6, 8, 10, 12):
+        i.line('d', 4, y, 10 if y != 12 else 7, y)
+    return i
+
+
 # ---------- Store (sxstore) ----------
 
 # ---------- Paint (sxpaint) ----------
@@ -960,7 +969,7 @@ FILE_ICONS = [
     ('folder16', folder16), ('upfolder16', upfolder16), ('home16', home16),
     ('doc16', doc16),
     ('text16', text16), ('exe16', lambda: app16()), ('pic16', lambda: image16()),
-    ('pdf16', lambda: read16()),
+    ('pdf16', lambda: read16()), ('letter16', lambda: letter16()),
 ]
 
 

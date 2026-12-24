@@ -8,6 +8,9 @@
 #               category=games (accessories, development, games, graphics,
 #               internet, office, sound, system; else Other): its Start
 #               menu entry and its place in the Store's list
+#               entry=NAME|PROGRAM|ICON, for a package with several programs:
+#               one line, and one Start menu entry, for each; its icons are
+#               lib/ICON32.txt and lib/ICON16.txt
 #   bin/FILE    programs, installed in /data/bin (on PATH)
 #   lib/...     other files, installed in /data/lib/<id>/
 #   lib/icon32.txt, lib/icon16.txt   optional desktop / menu icons: 32 (or

@@ -77,6 +77,7 @@
 #define PANES_FILE	user_file("sxfiles.panes")	/* "on": two panes at start */
 #define HOME_FILE	user_file("sxfiles.home")	/* the folder Files opens in */
 #define MUSIC_PLAYER	"/data/bin/sxmusic"	/* the Store's Music Player */
+#define WORD_PROCESSOR	"/data/bin/sxwrite"	/* and its Office */
 
 /* layout */
 #define WIN_W0		520
@@ -535,6 +536,14 @@ static int is_pdf(const char *name)
 
 	return dot && !strcasecmp(dot, ".pdf");
 }
+
+/* for the Office package's Word Processor */
+static int is_letter(const char *name)
+{
+	const char *dot = strrchr(name, '.');
+
+	return dot && (!strcasecmp(dot, ".odt") || !strcasecmp(dot, ".docx"));
+}
 #endif
 
 static const char *icon_for(const struct ent *e)
@@ -551,6 +560,8 @@ static const char *icon_for(const struct ent *e)
 		return ic_pic16;
 	if (is_pdf(e->name))
 		return ic_pdf16;
+	if (is_letter(e->name))
+		return ic_letter16;
 #else
 	if (dot && (!strcmp(dot, ".jpg") || !strcmp(dot, ".jpeg") ||
 	            !strcmp(dot, ".JPG") || !strcmp(dot, ".sxw")))
@@ -1283,6 +1294,17 @@ static void run(const char *prog, const char *arg)
 	}
 }
 
+#if SXLINUX
+/* the Word Processor makes a PDF of it for the Print window */
+static void print_letter(const char *path)
+{
+	if (vfork() == 0) {
+		execl(WORD_PROCESSOR, "sxwrite", "-p", path, (char *)NULL);
+		_exit(1);
+	}
+}
+#endif
+
 /* does a file look like text (no NUL bytes in its first 256) */
 static int looks_text(const char *path)
 {
@@ -1338,6 +1360,13 @@ static void open_entry(int p, int i, int with_editor)
 	}
 	if (is_pdf(e->name)) {
 		run("sxread", path);
+		return;
+	}
+	if (is_letter(e->name)) {
+		if (access(WORD_PROCESSOR, X_OK) == 0)
+			run(WORD_PROCESSOR, path);
+		else
+			message("Files", "To open documents, get Office from the Store.");
 		return;
 	}
 #else
@@ -2867,8 +2896,15 @@ static void command(int c)
 			run("sxpaint", path);
 		break;
 	case C_PRINT:			/* the Print window (sxprint) */
-		if (sel_path(path) == 0)
+		if (sel_path(path) == 0) {
+#if SXLINUX
+			if (is_letter(path)) {
+				print_letter(path);
+				break;
+			}
+#endif
 			run("sxprint", path);
+		}
 		break;
 	case C_CUT:
 	case C_COPY:
@@ -3422,7 +3458,8 @@ static int item_on(const struct mitem *it)
 		return sel_index() >= 0;
 	case C_PRINT:			/* a file, not a folder */
 #if SXLINUX
-		if (!have_prog("sxprint"))
+		if (!have_prog("sxprint") ||
+		    (have && is_letter(path) && access(WORD_PROCESSOR, X_OK) < 0))
 			return 0;
 #endif
 		return have && !is_dir(&panes[act].e[sel_index()]);
