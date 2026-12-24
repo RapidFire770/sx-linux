@@ -40,3 +40,4 @@ __pycache__/
 /src/sxui/examples/todo
 /src/sxui/examples/timer
 /src/sxui/*.a
+/src/sxoffice/sxwrite

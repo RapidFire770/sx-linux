@@ -14,6 +14,7 @@ What you get:
 - **Everyday programs**: Files, Terminal, Text Editor, Image Viewer, Paint,
   PDF Reader, System Monitor, Calculator, Settings, Minesweeper, Tetris,
   and a Music Player for the laptop's FM sound chip.
+- **A Word Processor** that opens and saves LibreOffice and Word documents.
 - **Your network**: ssh, telnet and FTP into the laptop, and printing,
   scanning and backups through a PC.
 - **USB sticks**, user accounts with passwords, and updates from the
@@ -218,6 +219,45 @@ It opens files of up to 16,000 lines. Lines can have up to 1,000 characters.
 If a file or a line was longer, the editor says so and won't save over the
 file. Use Save As then.
 
+### Word Processor
+
+*Install Office from the Store. Then Start > Office > Word Processor, or
+double-click a document in Files*
+
+Writes letters and other documents with fonts, headings, lists, tables,
+pictures, links, headers and footers. It opens and saves LibreOffice (`.odt`)
+and Word (`.docx`) documents, and makes PDFs.
+
+At first you see only the menus and your document. Three small buttons at the
+right end of the menu bar open what you need, and close it again:
+
+| Button | Key | What it shows |
+| --- | --- | --- |
+| Tool bar | F2 | Style, font, size, bold, colours, alignment and lists |
+| Side panel | F4 | Letters, paragraph, styles, or the document's headings to jump to |
+| Full screen | F11 | Only the document. Esc or F11 brings the rest back |
+
+| To do this | Use |
+| --- | --- |
+| Make a heading | Pick it in the tool bar's first box, or Ctrl+1, 2 or 3. Ctrl+0 is normal text |
+| Start a list | Type `- ` or `1. ` at the start of a line. Enter twice ends it |
+| Add a table, a picture or a link | The Insert menu |
+| Add rows and columns, or merge cells | The Table menu, or a right-click in the table |
+| See whole sheets of paper | F6 |
+| Zoom | Ctrl with the mouse wheel, or Ctrl++ and Ctrl+- |
+| Find and replace | Ctrl+F and Ctrl+H |
+| Change the paper or its margins | File > Page Setup... |
+| Make a PDF, or print | File > Save as PDF..., or Ctrl+P |
+| Take something back | Ctrl+Z, and Ctrl+Y to do it again |
+
+F1 lists all the keys. On a 386 a letter opens in a few seconds and a document of
+100 pages in about a minute.
+
+It can't show everything that LibreOffice and Word can do. Drawings, charts,
+comments and text in several columns are left out or made simpler. When you
+open such a document it says what would be lost, so save it under another name
+to keep the original.
+
 ### Image Viewer
 
 *Start > Graphics > Image Viewer, the desktop icon, or double-click a picture
@@ -419,7 +459,7 @@ who opens Backup.
 ### Print
 
 *Right-click a file in Files > Print..., or File > Print... in the Text
-Editor*
+Editor or the Word Processor*
 
 Choose the printer, the copies and the pages (such as `1-3,5`). The window
 also offers what your printer can do, such as colour, two sides, paper size
@@ -576,4 +616,5 @@ that came before it.
 
 GPL v2, like Linux and BusyBox. See [LICENSE](LICENSE). The PDF Reader's fonts
 are Liberation and DejaVu, under
-[their own licences](src/sxread/fonts/LICENSE).
+[their own licences](src/sxread/fonts/LICENSE). Office adds Carlito and Caladea,
+under [theirs](src/sxoffice/fonts/LICENSE).
