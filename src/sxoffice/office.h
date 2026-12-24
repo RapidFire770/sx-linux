@@ -1,0 +1,205 @@
+/*
+ * office.h - what the Office programs (sxwrite, the Word Processor, and the
+ * ones to come) share:
+ *
+ *   util.c	memory, strings of 16-bit letters
+ *   zip.c	reading and writing zip files, which all their documents are
+ *   xml.c	reading the XML in them, and writing it
+ *   font.c	the letters: how wide they are, and their pictures
+ *   pics.c	pictures (JPEG, PNG, ...) for the screen and for a PDF
+ *   pdfw.c	writing a PDF file
+ *
+ * Copyright 2026 the SX-Linux authors. GPL v2.
+ */
+#ifndef OFFICE_H
+#define OFFICE_H
+
+#include <stddef.h>
+
+typedef unsigned char uchar;
+typedef unsigned short u16;		/* a letter: UTF-16 */
+typedef unsigned int u32;
+
+/* ---- util.c ---- */
+
+/* These end the program, after a message, when there is no memory left; a
+ * program sets no_memory to save its document first. */
+extern void (*no_memory)(void);
+void *xalloc(size_t n);			/* zeroed */
+void *xrealloc(void *p, size_t n);
+char *xstrdup(const char *s);
+/* room for one more thing in an array that grows */
+#define GROW(p, n, cap) \
+	((n) < (cap) ? (void)0 : (void)((p) = xrealloc((p), \
+		((cap) = (cap) ? (cap) * 2 : 8) * sizeof(*(p)))))
+
+/* text that grows; s always ends with a 0 */
+struct buf {
+	char *s;
+	int n, cap;
+};
+void buf_add(struct buf *b, const char *s, int n);	/* n -1: all */
+void buf_free(struct buf *b);
+
+/* UTF-8 to 16-bit letters and back */
+int u8_get(const char **s, const char *end);		/* -1: the end */
+int u8_put(char *o, int c);				/* bytes: 1 to 4 */
+int u16_of(const char *s, int n, u16 *o);		/* o: n letters */
+int u8_of(const u16 *s, int n, char *o);		/* o: 3 * n bytes */
+int u16_get(const u16 *s, int n, int *i);		/* a whole letter */
+int upper(int c);					/* also accents */
+int is_word(int c);					/* letter or digit */
+
+/* the whole file in memory (not copied): NULL when it can't be read. The file
+ * may be replaced by rename() meanwhile. */
+const uchar *map_file(const char *path, size_t *n);
+void unmap_file(const uchar *p, size_t n);
+/* write a file beside the old one, then put it in its place: safe_open()
+ * gives the name to write to, safe_done() renames it (ok) or takes it away.
+ * 0: it didn't work, errno says why */
+const char *safe_open(const char *path);
+int safe_done(const char *path, int ok);
+
+/* ---- zip.c ---- */
+
+struct zip;
+struct zip *zip_open(const char *path);		/* NULL: not a zip file */
+void zip_close(struct zip *z);
+int zip_has(struct zip *z, const char *name);
+/* one file in it, piece by piece */
+struct zin;
+struct zin *zin_open(struct zip *z, const char *name);
+int zin_read(struct zin *f, uchar *p, int n);	/* 0: the end */
+void zin_close(struct zin *f);
+uchar *zip_all(struct zip *z, const char *name, size_t *n); /* free() it */
+/* where a file lies in it as it is, if it isn't packed; NULL if it is */
+const uchar *zip_raw(struct zip *z, const char *name, size_t *n);
+
+/* one zip file is written at a time; an error is kept until zout_end() */
+int zout_start(const char *path);
+void zout_file(const char *name, int pack);
+void zout_put(const void *p, size_t n);
+int zout_end(void);				/* 0: it failed */
+
+/* the packing itself, also for PDF: deflate.c is Paint's */
+int z_start(void (*out)(const uchar *p, size_t n));
+void z_hint(int bpp, long row);
+void z_put(const uchar *p, size_t n);
+void z_end(void);
+
+/* ---- xml.c ---- */
+
+enum { XML_END, XML_OPEN, XML_CLOSE, XML_TEXT };
+struct xml {
+	const char *name;		/* XML_OPEN and XML_CLOSE */
+	struct buf text;		/* XML_TEXT, UTF-8; and the names */
+	int depth;			/* how many are open, this one too */
+	/* the rest is xml.c's */
+	struct zin *f;
+	const uchar *p, *end;
+	uchar in[2048];
+	int natt, at[64][2], shut;
+	struct buf tag;
+	int space;			/* leave spaces and newlines alone */
+	int again;			/* what xml_next() gives once more */
+};
+struct xml *xml_open(struct zip *z, const char *name);
+int xml_next(struct xml *x);
+const char *xml_att(struct xml *x, const char *name);	/* NULL: has none */
+void xml_skip(struct xml *x);		/* to the end of what was opened */
+void xml_close(struct xml *x);
+#define IS(x, n) (!strcmp((x)->name, n))
+
+/* into the zip file that is being written */
+void xw(const char *s);				/* as it is */
+void xwf(const char *f, ...) __attribute__((format(printf, 1, 2)));
+void xw_text(const char *s, int n);		/* & and < put right */
+void xw_flush(void);				/* before zout_file() and zout_end() */
+void xw_u16(const u16 *s, int n);
+
+/* ---- font.c ---- */
+
+/* Lengths in documents are in 1/1280 of a point: 64 are a twip (1/20 point),
+ * and 1/1280 is fine enough for a letter's width. */
+#define PT	1280
+#define TWIP	64
+#define INCH	(72 * PT)
+
+enum { F_SANS, F_SERIF, F_MONO, F_CARL, F_CALA, NFAMILY, F_SIGNS = NFAMILY };
+extern const char *const family_name[NFAMILY];
+/* the family that looks most like a font of this name */
+int family_of(const char *name);
+
+/* letters of one family, in one style and size (half points) */
+struct face {
+	struct face *next;
+	int family, style, size;		/* style: 1 bold, 2 italic */
+	int up, down;				/* the line's height, in PT */
+	int width[224];				/* of the letters below */
+};
+struct face *face_get(int family, int style, int size);
+int face_width(struct face *f, int c);		/* any letter, in PT */
+int slot_of(int c);		/* 0 to 223: in code page 1252; -1 */
+
+/* the same letters as pictures, ppem pixels high */
+struct glyph {
+	const uchar *bits;		/* rows of whole bytes, black is 1 */
+	short left, top;		/* from the pen's place, up */
+	short w, h;			/* pixels */
+	short adv;
+};
+struct pixfont;
+struct pixfont *pix_get(int family, int style, int ppem);
+void pix_glyph(struct pixfont *f, int c, struct glyph *g);
+void pix_trim(void);		/* between two drawings: not too much kept */
+
+/* for PDF: the font file, and the letters in it. A letter that a family
+ * hasn't is taken from F_SIGNS, which has no styles */
+int real_family(int family, int c);
+const uchar *ttf_file(int family, int style, size_t *n);
+int ttf_glyph(int family, int style, int c);
+int ttf_advance(int family, int style, int g);	/* in 1/1000 em */
+void ttf_box(int family, int style, int *up, int *down);
+
+/* ---- pics.c ---- */
+
+struct pict {
+	struct pict *next;
+	int id;
+	const uchar *d;			/* the file as it is */
+	size_t n;
+	int w, h;			/* pixels; 0: can't be shown */
+	char type[5];			/* "jpg", "png", ... */
+	int refs;
+	char name[24];			/* in the file that is written */
+	/* as the screen shows it */
+	uchar *pix;
+	int pw, ph;
+	unsigned used;
+	uchar mapped, bad;
+};
+struct pict *pict_new(const uchar *d, size_t n);	/* a copy; or the same one */
+void pict_clear(void);			/* all of them */
+/* the picture w x h pixels big, the numbers of the 16 colours; NULL: there
+ * is no memory, or it is broken */
+const uchar *pict_pixels(struct pict *p, int w, int h);
+/* red, green, blue, for a PDF; at most max pixels. free() it */
+uchar *pict_rgb(struct pict *p, long max, int *w, int *h);
+int colour_of(int rgb);			/* the nearest of the 16 */
+extern const int rgb_of[16];
+
+/* ---- pdfw.c ---- */
+
+int pdf_start(const char *path, const char *title);
+void pdf_page(int w, int h);			/* PT */
+/* n letters, each with its place (PT, from the page's top left corner) */
+void pdf_text(int family, int style, int size, int rgb, const u16 *s,
+	      const int *x, int n, int y);
+void pdf_box(int x, int y, int w, int h, int rgb);
+void pdf_line(int x0, int y0, int x1, int y1, int wide, int rgb);
+void pdf_pict(struct pict *p, int x, int y, int w, int h);
+/* a place that opens an address */
+void pdf_link(int x, int y, int w, int h, const char *url);
+int pdf_end(void);				/* 0: it failed */
+
+#endif

@@ -99,11 +99,24 @@ static struct ui_item help_menu[] = {
 	{ "About Kit", "F1", about },
 	UI_END
 };
+/* a 16 x 16 picture before a menu's words */
+#define ART16	"................" "................" "..RRRRRRRRRRRR.." \
+		"..RRRRRRRRRRRR.." "..RRKKKKKKKKRR.." "..RRKYYYYYYKRR.." \
+		"..RRKYYYYYYKRR.." "..RRKYYYYYYKRR.." "..RRKYYYYYYKRR.." \
+		"..RRKYYYYYYKRR.." "..RRKYYYYYYKRR.." "..RRKKKKKKKKRR.." \
+		"..RRRRRRRRRRRR.." "..RRRRRRRRRRRR.." "................" "................"
+
+static struct ui *bar;
+static void bar_off(struct ui *w) { ui_show(bar, ui_value(w)); }
+static void full(struct ui *w) { ui_full(ui_window_of(w), ui_value(w)); }
+
 static struct ui_item right_click[] = {
-	{ "Remove", 0, nothing },
+	{ "Remove", 0, nothing, 0, ART16 },
 	{ "Add", 0, nothing },
 	UI_END
 };
+
+static void more(struct ui *w) { ui_drop(w, right_click); }
 
 static void draw(struct ui *c, int x, int y, int w, int h)
 {
@@ -196,10 +209,14 @@ int main(void)
 	ui_menu(win, "File", file_menu);
 	ui_menu(win, "Edit", edit_menu);
 	ui_menu(win, "Help", help_menu);
-	t = ui_toolbar(win);
+	t = ui_corner(win);
+	ui_tip(ui_toggle(t, "Bar", 1, bar_off), "Shows and hides the tool bar");
+	ui_toggle(t, "Full", 0, full);
+	bar = t = ui_toolbar(win);
 	ui_tip(ui_button(t, "New", nothing), "Start again");
 	ui_button(t, "Open", open_file);
 	ui_choice(t, "50%|100%|200%", 1, changed);
+	ui_button(t, "More", more);
 	status = ui_status(win, "Ready");
 
 	t = ui_tabs(win);
@@ -223,5 +240,6 @@ int main(void)
 	w = ui_canvas(p, 300, 150, draw);
 	ui_extent(w, 600, 500);
 	ui_on_mouse(w, mouse);
+	ui_context(w, right_click);
 	return ui_run();
 }

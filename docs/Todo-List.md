@@ -116,6 +116,7 @@ zoom level.
 
 -- Installable from Software Store --
 - [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
+    - In progress 2026-12-24 (PR 67): the Word Processor. Install Office from the Store, then Start > Office > Word Processor, or double-click a .odt or .docx in Files. It opens and saves LibreOffice and Word documents, makes PDFs and prints. Fonts, styles, headings, lists, tables, pictures, links, headers and footers, find and replace, undo and redo. At first only the menus and the document are on the screen: F2 or a small button opens the tool bar, F4 the side panel, and F11 gives the document the whole screen. Checked on a PC with 300 documents from other programs, 6,000 damaged ones and random clicks and keys, and in QEMU. The Spreadsheet comes next, then Presentations, in the same Office package.
 
 -- Other --
 - [x] Easy to use API / Libraries for developing software to work with our desktop environment. GUI building, start menu entries and tray icons.

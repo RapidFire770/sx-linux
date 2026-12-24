@@ -383,6 +383,8 @@ static void open_window(struct ui *win)
 	if (app_icon)
 		SxSetIcon(v->wid, app_icon);
 	select_events(v);
+	if (v->full)
+		SxFullScreen(v->wid, 1);
 }
 
 /* sizes and places, when something that matters to them has changed */
@@ -551,6 +553,15 @@ void ui_size(struct ui *win, int width, int height)
 void ui_fixed(struct ui *win)
 {
 	WIN(win->win)->fixed = 1;
+}
+
+void ui_full(struct ui *win, int on)
+{
+	struct window *v = WIN(win->win);
+
+	v->full = on;
+	if (v->wid)
+		SxFullScreen(v->wid, on);
 }
 
 void ui_on_close(struct ui *win, int (*fn)(struct ui *win))
@@ -895,6 +906,16 @@ void ui_focus(struct ui *w)
 	set_focus(w->win, w);
 }
 
+/* Ctrl+H, Ctrl+I and Ctrl+M make the same characters as Backspace, Tab and
+ * Enter: here they are the letters, with UI_CTRL, so that a program can tell */
+static int which_key(const GR_EVENT *ev)
+{
+	int c = ev->keystroke.ch, code = ev->keystroke.scancode;
+
+	return (c == 8 && code == 35) || (c == 9 && code == 23) || (c == 13 && code == 50) ?
+		c + 96 : c;
+}
+
 /* the thing itself, then menus, then what the window does with it */
 static void key_down(struct ui *win, int key, int keys)
 {
@@ -1005,6 +1026,12 @@ static void button_down(struct ui *win, GR_EVENT_BUTTON *ev)
 	for (c = w; c && !c->context; c = c->up)
 		;
 	if (c && ui__context) {
+		/* the menu gets the release */
+		if (v->grab && w->ops->release) {
+			depth++;
+			w->ops->release(w, ev->x, ev->y);
+			depth--;
+		}
 		v->grab = NULL;
 		select_events(v);
 		ui__context(c, ev->rootx, ev->rooty);
@@ -1225,7 +1252,7 @@ static void handle(GR_EVENT *ev)
 			ui__tip(NULL, 0, 0);
 		if (ev->keystroke.ch && (ev->keystroke.ch < MWKEY_NUMLOCK ||
 					 ev->keystroke.ch > MWKEY_ALTGR))
-			key_down(win, ev->keystroke.ch, ui__keys(ev->keystroke.modifiers));
+			key_down(win, which_key(ev), ui__keys(ev->keystroke.modifiers));
 		break;
 	case GR_EVENT_TYPE_BUTTON_DOWN:
 		button_down(win, &ev->button);
@@ -1343,6 +1370,15 @@ int ui_tick(void)
 	depth--;
 	last = ui__ms();
 	return !quitting && anything();
+}
+
+void ui_draw_now(void)
+{
+	if (quitting)
+		return;
+	show_windows();
+	draw_all();
+	GrFlush();
 }
 
 /* ---- dialogs that are waited for ---- */

@@ -43,7 +43,7 @@ enum { SX_EVENT = 1, SX_REPLY,
  * a program asks for an answer to a new one only if SX_HELLO's reply says
  * that the server knows it (SX_VERSION).
  */
-#define SX_VERSION	1	/* 1: SX_OWNER up to SX_TRAY */
+#define SX_VERSION	2	/* 1: SX_OWNER up to SX_TRAY; 2: SX_FULL */
 
 enum {
 	SX_HELLO = 1,	/* pid -> reply idbase, SX_VERSION (none: 0) */
@@ -102,6 +102,8 @@ enum {
 	SX_GETICON,	/* -> reply the letters, or empty */
 	SX_TRAY,	/* a[0] 1: this window is the tray (the desktop's)
 			   -> reply the tray's id, 0 without a desktop */
+	SX_FULL,	/* a[0] 1: the window covers the whole screen, without
+			   its title and over the taskbar; 0: as before */
 	SX_NREQ
 };
 

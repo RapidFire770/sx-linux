@@ -4,7 +4,9 @@
  * must be the same as one after every window has drawn all of itself again:
  * whatever differs was drawn wrong, or not drawn, or left behind.
  *
- *	monkey SEED ROUNDS EVENTS FOLDER
+ *	monkey SEED ROUNDS EVENTS FOLDER [write]
+ *
+ * With "write" it types more, and uses the Word Processor's keys.
  *
  * The pictures are FOLDER/a.ppm and b.ppm. Ends with 1 when they differ
  * (and prints what it did in that round), 2 when the program has ended.
@@ -26,6 +28,45 @@ static int any(int n)
 }
 
 #define NOTE(...) (ndid += snprintf(did + ndid, sizeof(did) - ndid, __VA_ARGS__))
+
+static int writes;
+
+/* the Word Processor's: letters with Ctrl are their control codes, and those
+ * of H and I come with the keyboard's number, as from a real one */
+static void write_key(void)
+{
+	static const int fn[] = {
+		MWKEY_F2, MWKEY_F3, MWKEY_F4, MWKEY_F5, MWKEY_F6, MWKEY_F11
+	};
+	static const char ctrl[] = "bbiuuzzzzyyxxccvvvvaflerjk0123=dfhn";
+	static const char *const text[] = {
+		"The quick brown fox ", "jumps ", "over the lazy dog. ", "- one", "1. first",
+		"\"so\" ", "it's... ", "a--b ", "Supercalifragilistic", "\r", "\r", "\t"
+	};
+	int k = any(10), key, mods = 0, code = 0;
+	const char *s;
+
+	if (k < 1) {
+		key = fn[any(6)];
+	} else if (k < 5) {
+		key = ctrl[any(sizeof(ctrl) - 1)];
+		mods = MWKMOD_LCTRL;
+		code = key == 'h' ? 35 : key == 'i' ? 23 : 0;
+		if (key >= 'a')
+			key &= 31;
+	} else {
+		s = text[any(12)];
+		NOTE("type:%s ", *s == '\r' ? "Enter" : *s == '\t' ? "Tab" : s);
+		for (; *s; s++) {
+			GrInjectKeyboardEvent(0, *s, 0, 0, 1);
+			GrInjectKeyboardEvent(0, *s, 0, 0, 0);
+		}
+		return;
+	}
+	NOTE("key:%x,%x,%d ", key, mods, code);
+	GrInjectKeyboardEvent(0, key, mods, code, 1);
+	GrInjectKeyboardEvent(0, key, mods, code, 0);
+}
 
 static void mouse(int x, int y, int buttons)
 {
@@ -109,6 +150,8 @@ static void one_thing(void)
 	} else if (k < 62) {
 		NOTE("move:%d,%d ", x, y);
 		mouse(x, y, 0);
+	} else if (writes && any(3)) {
+		write_key();
 	} else {
 		int key = keys[any(sizeof(keys) / sizeof(*keys))];
 		int mods = (any(4) ? 0 : MWKMOD_LSHIFT) | (any(12) ? 0 : MWKMOD_LALT);
@@ -173,8 +216,9 @@ int main(int argc, char **argv)
 	char a[300], b[300], cmp[700];
 	int round, i, n;
 
-	if (argc != 5) {
-		fprintf(stderr, "usage: monkey SEED ROUNDS EVENTS FOLDER\n");
+	writes = argc == 6 && !strcmp(argv[5], "write");
+	if (argc != 5 && !writes) {
+		fprintf(stderr, "usage: monkey SEED ROUNDS EVENTS FOLDER [write]\n");
 		return 3;
 	}
 	seed = atoi(argv[1]);

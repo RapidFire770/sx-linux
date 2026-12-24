@@ -27,7 +27,8 @@
  *
  * Without -y it asks before changing anything. Afterwards it tells the
  * desktop (SXDESK_PID) to read the list again, so the program appears in
- * (or leaves) the Start menu, under its category= (see sxdesk/sxcat.h).
+ * (or leaves) the Start menu, under its category= (see sxdesk/sxcat.h); a
+ * package with several programs has an entry=NAME|PROGRAM|ICON for each.
  *
  * A system update is a package whose app.txt says system=yes (and id=system,
  * no run=), holding sys/<path> files: each goes to /<path> on the SX-ELKS

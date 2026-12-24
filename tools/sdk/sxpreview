@@ -128,8 +128,11 @@ c.addEventListener("keydown", e => {
     k = 0xF831;                         /* the Start menu */
   if (k === undefined)
     return;
+  /* the keyboard's own numbers of h, i and m tell them from Backspace, Tab
+     and Enter */
   send("k " + k + " " + ((e.shiftKey ? 1 : 0) | (ctrl ? 0x40 : 0) |
-                         (alt ? 0x100 : 0)), false);
+                         (alt ? 0x100 : 0)) +
+       " " + ({ h: 35, i: 23, m: 50 }[e.key.toLowerCase()] || 0), false);
   e.preventDefault();
 });
 

@@ -75,6 +75,8 @@ struct win {
 	struct win *frame;	/* a program's top-level window: its frame */
 	struct win *client;	/* a frame: the program's window in it */
 	int maximized;
+	int full;		/* it covers the screen; before that it was at */
+	int fx, fy, fw, fh;
 	int snapped;		/* 1 left half, 2 right half of the screen */
 	int rx, ry, rw, rh;	/* frame before it was maximized or snapped */
 	GR_WINDOW_ID keys;	/* a frame: the window in it last typed into */
@@ -219,6 +221,7 @@ void win_init(void);
 /* wm.c */
 void wm_frame(struct win *w);
 void wm_draw(struct win *f);
+void wm_full(struct win *f, int on);
 extern int wm_title_font;		/* 1: title bars in SystemBold */
 extern int wm_full_drag;		/* 1: a drag moves the whole window */
 int wm_button_down(struct win *f, int x, int y, int b);

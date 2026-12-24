@@ -70,7 +70,11 @@ input_time() {
 # change with the program: a fixed "1.2" left a player on the card that
 # couldn't reach the sound chip any more, with no update to click.
 pkg_version() {
-	TZ=UTC date -d "@$(input_time "src/$1" src/sxwin src/sxui 'src/sxdesk/*.h')" +%y%m%d.%H%M
+	local more=
+	# the Office programs read pictures and pack files with these
+	[ "$1" != sxoffice ] || more="src/sxview src/sxpaint/deflate.c"
+	# shellcheck disable=SC2086
+	TZ=UTC date -d "@$(input_time "src/$1" src/sxwin src/sxui 'src/sxdesk/*.h' $more)" +%y%m%d.%H%M
 }
 
 fetch() {
@@ -186,7 +190,7 @@ userland() {
 	for p in dbclient ssh dropbearkey scp; do ln -sf dropbearmulti "$STAGE/usr/bin/$p"; done
 
 	log "Our programs"
-	# Store packages (src/sxmusic, src/sxui/examples) go to $W/pkg, not on
+	# Store packages (src/sxmusic, src/sxoffice, src/sxui/examples) go to $W/pkg, not on
 	# the card; image packs them
 	rm -rf "$W/pkg"
 	# the display server and the library for programs first: the others

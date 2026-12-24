@@ -140,6 +140,7 @@ struct window {
 	int need_layout, need_paint;
 	int front;			/* bring it to the front */
 	int sized;			/* by the user, or ui_size() */
+	int full;			/* ui_full() */
 	int least[2];			/* told to the server */
 	int exposed;
 	struct box ex;

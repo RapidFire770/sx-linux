@@ -24,6 +24,8 @@ struct canvas {
 	int button, keys;		/* held down */
 	int on_bar;			/* the bar that is dragged, or -1 */
 	int mapped;
+	ui_fn fn_size;
+	int was[2];			/* the size fn_size knows */
 };
 #define V(w)	((struct canvas *)(w)->more)
 
@@ -202,6 +204,8 @@ static void canvas_press(struct ui *w, const struct ui_mouse *m)
 	for (d = X; d <= Y; d++)
 		if (ui__bar_hit(&c->bar[d], m->x, m->y)) {
 			c->on_bar = d;
+			if (m->button != 1)
+				return;
 			c->bar[X].pos = c->pos[X];
 			c->bar[Y].pos = c->pos[Y];
 			if (ui__bar_press(&c->bar[d], m->x, m->y))
@@ -242,7 +246,11 @@ static void canvas_wheel(struct ui *w, int d)
 {
 	struct canvas *c = V(w);
 
-	if (c->bar[Y].len) {
+	if ((SxKeyMods() & MWKMOD_CTRL) && w->fn_mouse) {	/* to zoom */
+		c->button = 0;
+		c->keys = UI_CTRL;
+		tell(w, UI_WHEEL, w->at[X], w->at[Y], 0, d);
+	} else if (c->bar[Y].len) {
 		go(w, c->pos[X], c->pos[Y] + d * 48);
 	} else {
 		c->button = c->keys = 0;
@@ -290,7 +298,14 @@ static void canvas_measure(struct ui *w)
 
 static void canvas_place(struct ui *w)
 {
+	struct canvas *c = V(w);
+
 	arrange(w);
+	if (c->fn_size && (w->size[X] != c->was[X] || w->size[Y] != c->was[Y])) {
+		c->was[X] = w->size[X];
+		c->was[Y] = w->size[Y];
+		c->fn_size(w);
+	}
 }
 
 static void canvas_show(struct ui *w, int on)
@@ -359,6 +374,12 @@ void ui_extent(struct ui *w, int width, int height)
 	if (edge)
 		ui__layout(w);
 	ui__expose(w->win, w->at[X], w->at[Y], w->size[X], w->size[Y]);
+}
+
+void ui_on_resize(struct ui *w, ui_fn fn)
+{
+	if (!ui__wrong(w, &canvas_ops, "ui_on_resize"))
+		V(w)->fn_size = fn;
 }
 
 void ui_scroll_to(struct ui *w, int x, int y)

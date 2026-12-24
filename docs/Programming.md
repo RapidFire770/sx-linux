@@ -161,6 +161,10 @@ with it, and fields get wider. `ui_grow(w, 1)` makes something else grow,
 | `ui_width(w, 200)`, `ui_height(w, 80)` | at least this big |
 | `ui_size(win, 400, 300)`, `ui_fixed(win)` | the window's first size, a window that can't be resized |
 
+`ui_full(win, 1)` gives the window the whole screen, without its title and
+the taskbar, and `ui_full(win, 0)` takes it back. Leave the user a way out,
+such as Esc.
+
 A program can have several windows. `ui_on_close(win, fn)` asks `fn` before
 the user closes one: return 0 to keep it open ("Save the changes first?").
 
@@ -171,6 +175,7 @@ the user closes one: return 0 to keep it open ("Save the changes first?").
 | `ui_label(in, "text")` | text; `ui_wrap` breaks long lines | | the text |
 | `ui_button(in, "OK", fn)` | a button | | its label |
 | `ui_check(in, "Sound", 1, fn)` | a check box | 0 or 1 | its label |
+| `ui_toggle(in, "Bold", 0, fn)` | a button that stays pressed until the next click | 0 or 1 | its label |
 | `ui_radio(in, "Small\|Large", 0, fn)` | one of several | which one, from 0 | |
 | `ui_choice(in, "Red\|Blue", 0, fn)` | the same, as a drop-down list | which one | its text |
 | `ui_field(in, "", 40, fn)` | a line of text, up to 40 letters | | what is typed |
@@ -241,7 +246,12 @@ window. To grey an item out or give it a check mark, set its `flags` to
 `UI_OFF` or `UI_TICK`; `ui_on_menu(win, fn)` calls `fn` just before that
 matters, so one function can set them all.
 
-`ui_context(w, items)` is the menu of a right click on something.
+`ui_context(w, items)` is the menu of a right click on something, and
+`ui_drop(button, items)` opens one under a button. An item's last part, after
+the flags, can be a 16 x 16 [icon](#icons) that stands before its name.
+
+`ui_corner(win)` is a place at the right end of the menu bar for a few small
+buttons, such as the one that hides your tool bar: they stay in sight.
 
 ## Dialogs
 
@@ -297,8 +307,10 @@ The colours are the 16 of the screen, `UI_BLACK` to `UI_WHITE`, and those
 of the user's colour scheme: `UI_SELECT`, `UI_TITLE` and their text colours.
 
 `ui_on_mouse(c, fn)` and `ui_on_key(c, fn)` tell you what the user does
-there. `ui_extent(c, 1000, 800)` makes the drawing bigger than the canvas:
-scroll bars appear, and your coordinates stay those of the whole drawing.
+there; the wheel with Ctrl comes as `UI_WHEEL`, to zoom.
+`ui_extent(c, 1000, 800)` makes the drawing bigger than the canvas: scroll
+bars appear, and your coordinates stay those of the whole drawing.
+`ui_on_resize(c, fn)` tells you that the canvas has another size now.
 
 ## An icon beside the clock
 
@@ -372,6 +384,8 @@ and fields use it by themselves.
 - While one of your functions runs, the window can't do anything else. In a
   long piece of work call `ui_tick()` often: it keeps the window alive, and
   returns 0 when the user has closed it, so stop then.
+- `ui_draw_now()` draws what you changed at once, and doesn't look at the
+  mouse and the keyboard: for "Opening..." before work that can't be stopped.
 - `ui_watch(fd, fn)` calls `fn(fd)` when there is something to read from a
   file: a network connection, a pipe from another program.
 - `ui_start("sxview photo.jpg")` starts another program.
@@ -420,7 +434,9 @@ mkpkg hello hello.tar
 Names have at most 8 letters, lower case. Put `hello.tar` in the store
 server's folder and it is in the Store; or copy it to the laptop and
 right-click it in Files > Install Program. It goes to `/data`, for all users;
-`lib` arrives as `/data/lib/hello`. Give it a higher `version` each time, or
+`lib` arrives as `/data/lib/hello`. A package with several programs has a line
+`entry=Word Processor|sxwrite|write` for each in `app.txt`: its name, the
+command, and its icon (`lib/write32.txt` and `lib/write16.txt`). Give it a higher `version` each time, or
 the Store doesn't offer the update.
 
 ## Dialogs from a shell script

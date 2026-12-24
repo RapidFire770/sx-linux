@@ -66,6 +66,10 @@ void		ui_exit(struct ui *w);
  * and the buttons working. 0: the user closed the window, stop. */
 int		ui_tick(void);
 
+/* Draws what was changed, now, and doesn't look at the mouse and the keyboard:
+ * for "Opening..." before work that can't be interrupted. */
+void		ui_draw_now(void);
+
 /* call fn(w) every so often, or once; w may be NULL. ui_stop() ends both */
 void		ui_every(long ms, ui_fn fn, struct ui *w);
 void		ui_after(long ms, ui_fn fn, struct ui *w);
@@ -80,6 +84,9 @@ void		ui_unwatch(int fd);
 struct ui	*ui_window(const char *title);
 void		ui_size(struct ui *win, int width, int height);
 void		ui_fixed(struct ui *win);	/* it can't be resized */
+/* the whole screen for it, without its title and the taskbar, and back.
+ * Leave the user a way out of it, such as Esc */
+void		ui_full(struct ui *win, int on);
 void		ui_close(struct ui *win);	/* gone, with all in it */
 /* before the user closes it: return 0 to keep it open */
 void		ui_on_close(struct ui *win, int (*fn)(struct ui *win));
@@ -109,6 +116,8 @@ void		ui_height(struct ui *w, int pixels);
 struct ui	*ui_label(struct ui *in, const char *text);
 struct ui	*ui_picture(struct ui *in, int size, const char *art);
 struct ui	*ui_button(struct ui *in, const char *text, ui_fn pressed);
+/* a button that stays pressed until the next click */
+struct ui	*ui_toggle(struct ui *in, const char *text, int on, ui_fn changed);
 struct ui	*ui_check(struct ui *in, const char *text, int on, ui_fn changed);
 /* one of several: "Red|Green|Blue". The value is 0, 1, 2 ... */
 struct ui	*ui_radio(struct ui *in, const char *choices, int now, ui_fn changed);
@@ -181,15 +190,20 @@ struct ui_item {
 	const char *key;	/* "Ctrl+S", "F5", "Del": shown, and it works */
 	ui_fn fn;		/* gets the window (ui_context: the thing) */
 	int flags;		/* change them whenever you like */
+	const char *art;	/* 16 x 16 letters before the label, or NULL */
 };
 #define UI_OFF		1	/* greyed out */
 #define UI_TICK		2	/* with a check mark */
-#define UI_LINE		{ "-", 0, 0, 0 }
-#define UI_END		{ 0, 0, 0, 0 }
+#define UI_LINE		{ "-", 0, 0, 0, 0 }
+#define UI_END		{ 0, 0, 0, 0, 0 }
 
 void		ui_menu(struct ui *win, const char *title, struct ui_item *items);
+/* a place for small buttons at the right end of the menu bar, which stay in
+ * sight when the tool bar is hidden */
+struct ui	*ui_corner(struct ui *win);
 void		ui_context(struct ui *w, struct ui_item *items); /* right click */
 void		ui_popup(struct ui *w, struct ui_item *items);	/* at the pointer */
+void		ui_drop(struct ui *w, struct ui_item *items);	/* right under w, a button */
 /* fn is called before a menu of w opens or a key is tried, to set the flags;
  * w is a window, or the thing with the ui_context() */
 void		ui_on_menu(struct ui *w, ui_fn fn);
@@ -246,6 +260,8 @@ int		ui_height_of(struct ui *w);
 /* the picture is this big: scroll bars and the wheel move it */
 void		ui_extent(struct ui *c, int width, int height);
 void		ui_scroll_to(struct ui *c, int x, int y);
+/* its place has another size now; before it is drawn */
+void		ui_on_resize(struct ui *c, ui_fn fn);
 int		ui_scroll_x(struct ui *c);
 int		ui_scroll_y(struct ui *c);
 
@@ -255,7 +271,8 @@ struct ui_mouse {
 	int button;		/* 1 left, 2 right, 3 middle */
 	int clicks;		/* UI_PRESS: 2 for a double click */
 	int keys;		/* UI_SHIFT | UI_CTRL | UI_ALT */
-	int wheel;		/* UI_WHEEL: -1 up, 1 down */
+	int wheel;		/* UI_WHEEL: -1 up, 1 down; when there is
+				 * nothing to scroll, or with Ctrl, to zoom */
 };
 enum { UI_PRESS, UI_DRAG, UI_RELEASE, UI_MOVE, UI_WHEEL };
 enum { UI_SHIFT = 1, UI_CTRL = 2, UI_ALT = 4 };
@@ -265,7 +282,8 @@ void		ui_on_mouse(struct ui *c, void (*fn)(struct ui *c,
 void		ui_on_move(struct ui *c, int on);
 /* a key for w, or for a window: one that nothing in it used. 1: used. */
 void		ui_on_key(struct ui *w, int (*fn)(struct ui *w, int key, int keys));
-/* a letter, or one of these */
+/* a letter (Ctrl+S is 19, but Ctrl+H, Ctrl+I and Ctrl+M are 'h', 'i' and 'm'
+ * with UI_CTRL), or one of these */
 enum {
 	UI_KEY_BACKSPACE = 8, UI_KEY_TAB = 9, UI_KEY_ENTER = 13, UI_KEY_ESC = 27,
 	UI_KEY_LEFT = 0xF800, UI_KEY_RIGHT, UI_KEY_UP, UI_KEY_DOWN,

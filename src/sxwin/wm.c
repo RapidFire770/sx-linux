@@ -395,7 +395,7 @@ static void toggle_max(struct win *f)
 	struct win *c = f->client;
 	int xo, yo, ew, eh;
 
-	if (c->props & GR_WM_PROPS_NORESIZE)
+	if ((c->props & GR_WM_PROPS_NORESIZE) || f->full)
 		return;
 	insets(c->props, &xo, &yo, &ew, &eh);
 	if (!f->maximized) {
@@ -415,6 +415,37 @@ static void toggle_max(struct win *f)
 		c->props &= ~GR_WM_PROPS_MAXIMIZE;
 		set_frame(f, f->rx, f->ry, f->rw, f->rh);
 	}
+	wm_draw(f);
+}
+
+/*
+ * The whole screen for the program's window: its frame lies outside, and the
+ * desktop keeps its taskbar below it (SX_WM_PROPS_FULL).
+ */
+void wm_full(struct win *f, int on)
+{
+	struct win *c = f->client;
+	int xo, yo, ew, eh;
+
+	if (!c || !on == !f->full)
+		return;
+	f->full = on != 0;
+	if (on) {
+		f->fx = f->x;
+		f->fy = f->y;
+		f->fw = f->w;
+		f->fh = f->h;
+		f->props |= SX_WM_PROPS_FULL;
+		c->props |= SX_WM_PROPS_FULL;
+		insets(c->props, &xo, &yo, &ew, &eh);
+		set_frame(f, -xo, -yo, SW + ew, SH + eh);
+		raise_win(f);
+	} else {
+		f->props &= ~SX_WM_PROPS_FULL;
+		c->props &= ~SX_WM_PROPS_FULL;
+		set_frame(f, f->fx, f->fy, f->fw, f->fh);
+	}
+	win_serial++;
 	wm_draw(f);
 }
 
@@ -534,7 +565,7 @@ static int frame_edges(struct win *f, int lx, int ly, struct win **partner)
 		return 0;
 	p = f->client->props;
 	if (!(p & GR_WM_PROPS_APPFRAME) || (p & GR_WM_PROPS_NORESIZE) ||
-	    f->maximized)
+	    f->maximized || f->full)
 		return 0;
 	if (lx < CXBORDER)
 		e |= 1;

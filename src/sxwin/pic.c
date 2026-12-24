@@ -762,6 +762,60 @@ static void text_plane(u8 *d, size_t three, int dstep, const u8 *s, int sstep, i
 }
 
 /*
+ * Rows of bits, w pixels wide, that start at the same bit of a byte as x
+ * (nb bytes from one row to the next), into the four planes.
+ */
+static void put_rows(struct pic *p, const struct rect *clip, int nclip,
+	int x, int y, int w, int h, const u8 *buf, int nb, int fg, int bg,
+	int usebg, int mode)
+{
+	int k, r, pl, three;
+
+	for (k = 0; k < nclip; k++) {
+		int x0 = x, y0 = y, x1 = x + w, y1 = y + h, b, b0, b1;
+		u8 lm, rm;
+		if (!cut(p, &clip[k], &x0, &y0, &x1, &y1))
+			continue;
+		b0 = x0 >> 3;
+		b1 = (x1 - 1) >> 3;
+		lm = 0xFF >> (x0 & 7);
+		rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
+		if (b0 == b1)
+			lm = rm = lm & rm;
+		if (mode != GR_MODE_COPY) {
+			/* XOR, OR, AND: rare, the plain way */
+			for (r = y0; r < y1; r++) {
+				const u8 *row = buf + (r - y) * nb - (x >> 3);
+				for (b = b0; b <= b1; b++) {
+					u8 m = b == b0 ? lm : b == b1 ? rm : 0xFF;
+					put8fb(p, r * p->bpr + b, m & row[b], fg,
+					       usebg ? m & ~row[b] : 0, bg, mode);
+				}
+			}
+			continue;
+		}
+		/* the bytes the text covers whole: [b0, b1) */
+		if (b0 == b1 && lm == 0xFF)
+			b1++;
+		else {
+			if (b0 != b1 && rm == 0xFF)
+				b1++;
+			if (lm != 0xFF)
+				b0++;
+		}
+		/* colours 0, 7, 8 and 15 are the same in planes 0-2 */
+		three = ((fg & 7) == 0 || (fg & 7) == 7) &&
+			((bg & 7) == 0 || (bg & 7) == 7);
+		for (pl = 0; pl < 4; pl += pl == 0 && three ? 3 : 1)
+			text_plane(p->pl[pl] + y0 * p->bpr,
+				pl == 0 && three ? p->pl[1] - p->pl[0] : 0, p->bpr,
+				buf + (y0 - y) * nb - (x >> 3), nb, y1 - y0,
+				x0 >> 3, lm, b0, b1, (x1 - 1) >> 3, rm,
+				(fg >> pl) & 1, (bg >> pl) & 1, usebg);
+	}
+}
+
+/*
  * Text, the fast way: each row of the whole string is first put together
  * as bits (glyphs side by side, in the picture's byte alignment), then
  * written to the four planes (text_plane). Drawing glyph by glyph
@@ -771,7 +825,7 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 	int x, int y, const char *s, int n, const struct sxfont *f, int fg,
 	int bg, int usebg, int mode)
 {
-	int i, k, r, w, nb, pl, h = f->height, three;
+	int i, r, w, nb, h = f->height;
 	int six = !f->width && f->maxwidth == G6_W && h == G6_H;
 	u8 stackbuf[2048], *mem, *buf;
 
@@ -821,48 +875,7 @@ static int text_rows(struct pic *p, const struct rect *clip, int nclip,
 			pos += cw;
 		}
 	}
-	for (k = 0; k < nclip; k++) {
-		int x0 = x, y0 = y, x1 = x + w, y1 = y + f->height, b, b0, b1;
-		u8 lm, rm;
-		if (!cut(p, &clip[k], &x0, &y0, &x1, &y1))
-			continue;
-		b0 = x0 >> 3;
-		b1 = (x1 - 1) >> 3;
-		lm = 0xFF >> (x0 & 7);
-		rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
-		if (b0 == b1)
-			lm = rm = lm & rm;
-		if (mode != GR_MODE_COPY) {
-			/* XOR, OR, AND: rare, the plain way */
-			for (r = y0; r < y1; r++) {
-				const u8 *row = buf + (r - y) * nb - (x >> 3);
-				for (b = b0; b <= b1; b++) {
-					u8 m = b == b0 ? lm : b == b1 ? rm : 0xFF;
-					put8fb(p, r * p->bpr + b, m & row[b], fg,
-					       usebg ? m & ~row[b] : 0, bg, mode);
-				}
-			}
-			continue;
-		}
-		/* the bytes the text covers whole: [b0, b1) */
-		if (b0 == b1 && lm == 0xFF)
-			b1++;
-		else {
-			if (b0 != b1 && rm == 0xFF)
-				b1++;
-			if (lm != 0xFF)
-				b0++;
-		}
-		/* colours 0, 7, 8 and 15 are the same in planes 0-2 */
-		three = ((fg & 7) == 0 || (fg & 7) == 7) &&
-			((bg & 7) == 0 || (bg & 7) == 7);
-		for (pl = 0; pl < 4; pl += pl == 0 && three ? 3 : 1)
-			text_plane(p->pl[pl] + y0 * p->bpr,
-				pl == 0 && three ? p->pl[1] - p->pl[0] : 0, p->bpr,
-				buf + (y0 - y) * nb - (x >> 3), nb, y1 - y0,
-				x0 >> 3, lm, b0, b1, (x1 - 1) >> 3, rm,
-				(fg >> pl) & 1, (bg >> pl) & 1, usebg);
-	}
+	put_rows(p, clip, nclip, x, y, w, h, buf, nb, fg, bg, usebg, mode);
 	if (mem != stackbuf)
 		free(mem);
 	return 1;
@@ -910,7 +923,34 @@ void pic_bitmap(struct pic *p, const struct rect *clip, int nclip, int x,
 	int mode)
 {
 	int words = (w + 15) / 16, k, r, c;
+	int nb = (words * 2 + 2 + 3) & ~3, sh = x & 7, last, rows;
+	u8 buf[2048];
 
+	/* The usual way: the rows are moved to the picture's bytes first, as
+	 * for text. The Word Processor draws its lines with this. */
+	if (w > 0 && nb <= (int)sizeof(buf) / 8) {
+		last = 0xFFFF << (words * 16 - w) & 0xFFFF;
+		for (; h > 0; h -= rows, y += rows) {
+			u8 *b = buf;
+
+			rows = (int)sizeof(buf) / nb < h ? (int)sizeof(buf) / nb : h;
+			for (r = 0; r < rows; r++, b += nb) {
+				uint32_t v = 0;
+				uint16_u *q = (uint16_u *)b;
+
+				for (c = words; --c; ) {
+					v = v << 16 | *bits++;
+					*q++ = __builtin_bswap16(v >> sh);
+				}
+				v = v << 16 | (*bits++ & last);
+				*q++ = __builtin_bswap16(v >> sh);
+				*q = __builtin_bswap16(v << 16 >> sh);
+			}
+			put_rows(p, clip, nclip, x, y, w, rows, buf, nb, fg,
+				 bg, usebg, mode);
+		}
+		return;
+	}
 	for (k = 0; k < nclip; k++) {
 		int cx0 = clip[k].x0, cx1 = clip[k].x1;
 		int cy0 = clip[k].y0, cy1 = clip[k].y1;

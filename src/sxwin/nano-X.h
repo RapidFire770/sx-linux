@@ -188,6 +188,7 @@ typedef struct {
  */
 #define SX_WM_PROPS_POPUP	(0x00000100L | GR_WM_PROPS_NODECORATE)
 #define SX_WM_PROPS_OWNED	0x00000200L
+#define SX_WM_PROPS_FULL	0x00000400L	/* it covers the screen (SxFullScreen) */
 
 #define GR_WM_FLAGS_PROPS	0x0001
 #define GR_WM_FLAGS_TITLE	0x0002
@@ -696,11 +697,13 @@ void		SxFullDrag(int on);
  * GrMapWindow(). An icon is 16 x 16 letters (src/sxdesk/gen_icons.py). The
  * tray is the desktop's window beside the clock: a program puts an icon
  * there by making a 16 x 16 child of SxTray(), at x -20; the desktop moves
- * it to its place. 0: there is no desktop.
+ * it to its place. 0: there is no desktop. SxFullScreen(wid, 1) gives a
+ * window the whole screen, without its title and over the taskbar.
  */
 void		SxSetOwner(GR_WINDOW_ID wid, GR_WINDOW_ID owner, int modal);
 GR_WINDOW_ID	SxGetOwner(GR_WINDOW_ID wid);
 void		SxSetMinSize(GR_WINDOW_ID wid, GR_SIZE width, GR_SIZE height);
+int		SxFullScreen(GR_WINDOW_ID wid, int on);
 void		SxSetIcon(GR_WINDOW_ID wid, const char *art);
 int		SxGetIcon(GR_WINDOW_ID wid, char *art);
 GR_WINDOW_ID	SxTray(void);
