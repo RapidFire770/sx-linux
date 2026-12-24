@@ -106,8 +106,10 @@ zoom level.
     - Done 2026-12-22 (PR 59): Start > Graphics > Paint, or right-click a picture in Files > Edit in Paint. It works like the Paint of Windows 95, with undo and redo, text in three fonts, and copy and paste between Paint windows and files. For photos and scans it can turn, flip, resize, crop, brighten, change the contrast and make grey. It opens and saves PNG, JPEG and BMP, and has the same overview box as the Image Viewer. A photo that doesn't fit in memory opens smaller and is saved as a new file. Checked in QEMU, also with little memory, and the saved files with another program.
 - [x] System monitor application. Shows processes, cpu and memory usage, disk usage. Allow the user to kill an application.
     - Done 2026-12-22 (PR 56): Start > System > System Monitor, or the button in the panel that the meters next to the clock open. Graphs for the processor and the memory, how full each disk is, and a list of what runs, with the window's title, the user, and the processor and memory it uses. A USB stick's free space is counted when you click it, since that takes a while. Click a heading to sort. End Program asks first, and a program that doesn't react can be stopped at once. A user can end their own programs only. Checked in QEMU.
+
 -- Installable from Software Store --
 - [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
+
 -- Other --
 - [x] Easy to use API / Libraries for developing software to work with our desktop environment. GUI building, start menu entries and tray icons.
     - Done 2026-12-24 (PR 65): a C library, `sxui`, for windows with buttons, text boxes, lists, menus, tabs and dialogs that place and draw themselves, icons by the clock with their own menus, entries in the user's own Start menu, settings, sounds and the clipboard. A small program is about 20 lines. A kit in the nightly release (`sx-linux-sdk.tar.gz`) builds programs on a Linux PC and shows them on the desktop in the browser; the guide is `docs/Programming.md`. The Store has two example programs, a To-Do List and a Timer. Checked in the PC preview with random clicks and keys, and in QEMU with two users.
