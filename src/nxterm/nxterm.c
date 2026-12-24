@@ -1370,10 +1370,14 @@ esc1(unsigned char c)
     }
 }
 
+/*
+ * SX-Linux: no "& colmask" (127) here: with numbers of any size it would
+ * turn column 200 into column 72 instead of the last one.
+ */
 void
 pos_xaxis(int c)
 {
-    curx = c & colmask;
+    curx = c;
     if (curx >= col)
         curx = col - 1;
     else if (curx < 0)
@@ -1383,7 +1387,7 @@ pos_xaxis(int c)
 void
 pos_yaxis(int c)
 {
-    cury = c & rowmask;
+    cury = c;
     if (cury >= scrollbottom)
         cury = scrollbottom - 1;
     else if (cury < scrolltop)
@@ -1455,8 +1459,11 @@ esc100(unsigned char c)
     //leave escstate = 10 till done.This states gets this function called.
     static int escvalue1, escvalue2, escvalue3;
     static int sgr[8], nsgr;    /* SX-ELKS: every value, for 'm' */
-    static char valuebuffer[3];
-    valuebuffer[2] = '\0';
+    /*
+     * The number being read. SX-Linux: any size; it was two digits, so in
+     * a window wider than 99 columns "column 103" went to column 13.
+     */
+    static int value;
 
     if (c == '?')
         return;
@@ -1464,33 +1471,27 @@ esc100(unsigned char c)
     if (nobracket == 1) {
     } else if (roundbracket == 1) {         // just remove ESC(B for set US ASCII
     } else if ((c > 0x2F) && (c < ':')) {   //is it a number ?
-        if (valuebuffer[0] != '\0') {
-            valuebuffer[1] = c;
-        } else {
-            valuebuffer[0] = c;
-        }
+        if (value < 1000)               /* more than any screen: enough */
+            value = value * 10 + c - '0';
         return;
     } else if (c == ';') {
         if (semicolonflag == 0)
             nsgr = 0;
         if (nsgr < 8)
-            sgr[nsgr++] = atoi(valuebuffer);
+            sgr[nsgr++] = value;
         if (semicolonflag >= 2) {       /* more values than three */
-            valuebuffer[0] = '\0';
-            valuebuffer[1] = '\0';
+            value = 0;
             return;
         }
         if (semicolonflag == 0) {
-            escvalue1 = atoi(valuebuffer);
+            escvalue1 = value;
             semicolonflag++;
-            valuebuffer[0] = '\0';
-            valuebuffer[1] = '\0';
+            value = 0;
             return;
         } else if (semicolonflag == 1) {
-            escvalue2 = atoi(valuebuffer);
+            escvalue2 = value;
             semicolonflag++;
-            valuebuffer[0] = '\0';
-            valuebuffer[1] = '\0';
+            value = 0;
             return;
         }
     } else if (((c > '@') && (c < '[')) ||
@@ -1498,20 +1499,19 @@ esc100(unsigned char c)
         if (semicolonflag == 0)
             nsgr = 0;
         if (nsgr < 8)
-            sgr[nsgr++] = atoi(valuebuffer);
+            sgr[nsgr++] = value;
         if (semicolonflag == 0) {
-            escvalue1 = atoi(valuebuffer);
+            escvalue1 = value;
             escvalue2 = 0;
             escvalue3 = 0;
         } else if (semicolonflag == 1) {
-            escvalue2 = atoi(valuebuffer);
+            escvalue2 = value;
             escvalue3 = 0;
         } else if (semicolonflag == 2) {
-            escvalue3 = atoi(valuebuffer);
+            escvalue3 = value;
         }
         escstate = 0;
-        valuebuffer[0] = '\0';
-        valuebuffer[1] = '\0';
+        value = 0;
     } else
         return;
     // letter received, now interpret the ESC sequence
@@ -1671,6 +1671,8 @@ esc100(unsigned char c)
     case 'P':                  /* erase after and including the cursor */
         if (escvalue1 == 0)
             escvalue1 = 1;
+        if (escvalue1 > col - curx)     /* only up to the end of the line */
+            escvalue1 = col - curx;
         GrSetGCForeground(gc1, gi.background);
         //copy remaining chars on line to cursor position
         GrCopyArea(w1, gc1, curx * fonw, cury * fonh,
@@ -1702,6 +1704,10 @@ esc100(unsigned char c)
     case 'M':                   /* delete lines */
         if (escvalue1 == 0)
             escvalue1 = 1;
+        if (cury >= scrollbottom)
+            break;
+        if (escvalue1 > scrollbottom - cury)
+            escvalue1 = scrollbottom - cury;
         GrCopyArea(w1, gc1, 0, cury * fonh, winw,
                    (scrollbottom - cury - escvalue1) * fonh, w1, 0,
                    (cury + escvalue1) * fonh, MWROP_COPY);
@@ -1715,12 +1721,16 @@ esc100(unsigned char c)
     case 'S':                  /* scroll page up number of lines */
         if (escvalue1 == 0)
             escvalue1 = 1;
+        if (escvalue1 > scrollbottom - scrolltop)
+            escvalue1 = scrollbottom - scrolltop;
         vscrollup(escvalue1);
         break;
 
     case 'T':                  /* scroll page down number of lines */
         if (escvalue1 == 0)
             escvalue1 = 1;
+        if (escvalue1 > scrollbottom - scrolltop)
+            escvalue1 = scrollbottom - scrolltop;
         vscrolldown(escvalue1);
         break;
 
@@ -1808,9 +1818,20 @@ esc100(unsigned char c)
         break;
 
     case 'r':                  /* set scrolling region */
-        if ((escvalue1 > -1) && (escvalue2 <= (winh - 1))) {
+        /*
+         * SX-Linux: lines count from 1, no numbers (ESC[r) is the whole
+         * window, and never past it. ESC[r used to leave a region of no
+         * lines, after which nothing showed any more.
+         */
+        if (escvalue1 > 0)
+            escvalue1--;
+        if (escvalue2 == 0 || escvalue2 > row)
+            escvalue2 = row;
+        if (escvalue1 < escvalue2) {
             scrolltop = escvalue1;
             scrollbottom = escvalue2;
+            hide_cursor();
+            curx = cury = 0;            /* as on every other terminal */
         }
         break;
 

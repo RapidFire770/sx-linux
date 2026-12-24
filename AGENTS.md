@@ -404,6 +404,12 @@ SX-ELKS programs port with small changes; the server underneath is new.
   title bar lights up for nothing. The repeats of a key that was held
   while the focus moved this way are dropped (`held` in `input.c`), so one
   Enter or Alt+F4 doesn't go on into the next window.
+- A frame remembers which window in it had the keyboard last (`keys`), and
+  `typed_in` gives it back to that one: after a click on the window, in
+  `focus_next`, and for `GrSetFocus` with the frame's id, which sxdesk's
+  taskbar uses. With the program's window id a dialog open in it would lose
+  the keyboard. The other way round, `GrGetFocus` may answer with a dialog
+  inside a window: `focus_task` in `sxdesk.c` finds the window it is in.
 - Four fonts (`sx_fonts[]` in `common.h`; a request's font is its index,
   a GrCreateFontEx id is the index + 1): `System` (Microwindows'
   winFreeSansSerif 11x13, MPL/GPL), `SystemFixed` (X 6x13, public
@@ -574,7 +580,15 @@ Pitfalls:
 - Terminal: a character in the last column must leave the cursor there
   and wrap only before the next character (VT100 "pending wrap"), or a
   line exactly as wide as the window plus a newline leaves a blank line
-  (`top` showed gaps). The Terminal's pty gets the window size
+  (`top` showed gaps). A maximized Terminal is 103 columns wide, so the
+  numbers in escape sequences have three digits (they were cut to two, and
+  `sl`'s front stood at column 10), and programs send numbers far past the
+  screen on purpose (`ESC[999;999H` to find its size): limit them, don't
+  mask them. To check such a change, run random sequences through the
+  Terminal and through Python's `pyte` (103 x 32) and compare a shot with
+  one of `pyte`'s screen printed plainly. `pyte` 0.8 loses rows in
+  `delete_lines` when a row was never written: read `screen.buffer[y]` for
+  every row first. The Terminal's pty gets the window size
   (`TIOCSWINSZ`) at start and on every resize, so the kernel sends
   `SIGWINCH`; `COLUMNS`/`LINES` are not set, since they would go stale.
   Drawing in pieces: while the Terminal handles a piece of output it only

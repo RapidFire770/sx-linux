@@ -678,8 +678,8 @@ static void handle(struct client *c, struct sx_hdr *h)
 			kill_client(w->owner);
 		break;
 	case SX_SETFOCUS:
-		if (w)
-			set_focus(w);
+		if (w)		/* a frame: the window in it that had it last */
+			set_focus(w->client ? typed_in(w) : w);
 		break;
 	case SX_SERIAL: {
 		int32_t n = win_serial;
