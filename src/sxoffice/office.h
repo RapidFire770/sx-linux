@@ -212,11 +212,17 @@ extern const int rgb_of[16];
 
 int pdf_start(const char *path, const char *title);
 void pdf_page(int w, int h);			/* PT */
+/* all on this page is k / 1000 of its size, and the page that much bigger
+ * for it; without links. Right after pdf_page() */
+void pdf_scale(int k);
 /* n letters, each with its place (PT, from the page's top left corner) */
 void pdf_text(int family, int style, int size, int rgb, const u16 *s,
 	      const int *x, int n, int y);
 void pdf_box(int x, int y, int w, int h, int rgb);
 void pdf_line(int x0, int y0, int x1, int y1, int wide, int rgb);
+void pdf_shape(const int *x, const int *y, int n, int rgb);	/* filled */
+/* what is drawn until pdf_unclip() is cut off at these edges; not twice */
+void pdf_clip(int x, int y, int w, int h), pdf_unclip(void);
 void pdf_pict(struct pict *p, int x, int y, int w, int h);
 /* a place that opens an address */
 void pdf_link(int x, int y, int w, int h, const char *url);

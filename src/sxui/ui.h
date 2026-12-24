@@ -14,6 +14,7 @@
  *	basic.c		labels, buttons, check boxes, radio buttons, progress
  *	field.c		one-line text, passwords, numbers
  *	scroll.c	scroll bars
+ *	slide.c		a scroll bar on its own
  *	list.c		lists
  *	textbox.c	many lines of text
  *	canvas.c	the program's own drawing, and tray icons

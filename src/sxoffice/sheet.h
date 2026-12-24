@@ -243,6 +243,8 @@ void move_area(struct sheet *s, const struct area *a, struct sheet *t, int row, 
 /* the sheet's own things (freeze, filter, paper): call it before a change */
 void keep_sheet(struct sheet *s);
 void keep_charts(struct sheet *s);
+/* a name for cells (sheet: only there, or -1); takes c, NULL: it goes */
+void set_name(const char *name, int sheet, struct code *c);
 struct chart *chart_new(struct sheet *s);	/* at its end */
 struct chart *chart_copy(const struct chart *c);
 void chart_free(struct chart *c);

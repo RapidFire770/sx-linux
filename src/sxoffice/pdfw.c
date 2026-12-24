@@ -46,6 +46,7 @@ static int nplinks, plcap;
 static int *kids, nkids, kidcap;
 static struct buf con;			/* what the page's commands are, so far */
 static int page_w, page_h;		/* 0: no page is open */
+static int media_w, media_h;		/* the same, but not scaled */
 static int ink, pen, font_now, size_now;
 static char *title;
 
@@ -192,8 +193,8 @@ static void page_end(void)
 	con.n = 0;
 	obj_start(page);
 	f("<</Type/Page/Parent 2 0 R/MediaBox[0 0 %d.%02d %d.%02d]/Contents %d 0 R"
-	  "/Resources 3 0 R", page_w / PT, page_w % PT * 100 / PT,
-	  page_h / PT, page_h % PT * 100 / PT, data);
+	  "/Resources 3 0 R", media_w / PT, media_w % PT * 100 / PT,
+	  media_h / PT, media_h % PT * 100 / PT, data);
 	if (nplinks) {
 		f("/Annots[");
 		for (k = 0; k < nplinks; k++) {
@@ -226,10 +227,20 @@ void pdf_page(int w, int h)
 	page_end();
 	if (!nkids)
 		obj_num();		/* 3: the fonts and pictures */
-	page_w = w;
-	page_h = h;
+	page_w = media_w = w;
+	page_h = media_h = h;
 	ink = pen = 0;
 	font_now = size_now = -1;
+}
+
+void pdf_scale(int k)
+{
+	char s[40];
+
+	snprintf(s, sizeof(s), "%d.%03d 0 0 %d.%03d 0 0 cm\n", k / 1000, k % 1000, k / 1000, k % 1000);
+	c(s);
+	page_w = (int)((long long)media_w * 1000 / k);
+	page_h = (int)((long long)media_h * 1000 / k);
 }
 
 static struct pfont *pfont(int family, int style, int *id)
@@ -338,6 +349,36 @@ void pdf_line(int x0, int y0, int x1, int y1, int wide, int rgb)
 	num(x1);
 	num(page_h - y1);
 	c("l S\n");
+}
+
+void pdf_shape(const int *x, const int *y, int n, int rgb)
+{
+	int i;
+
+	colour(rgb, 0);
+	for (i = 0; i < n; i++) {
+		num(x[i]);
+		num(page_h - y[i]);
+		c(i ? "l " : "m ");
+	}
+	c("f\n");
+}
+
+void pdf_clip(int x, int y, int w, int h)
+{
+	c("q ");
+	num(x);
+	num(page_h - y - h);
+	num(w);
+	num(h);
+	c("re W n\n");
+}
+
+void pdf_unclip(void)
+{
+	c("Q\n");
+	ink = pen = -2;				/* it has forgotten them */
+	font_now = size_now = -1;
 }
 
 void pdf_pict(struct pict *p, int x, int y, int w, int h)

@@ -14,63 +14,31 @@
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
 #include "nano-X.h"
 #include "write.h"
 #include "icons.h"
 
-struct ui *win;
-static struct ui *place, *b_tools, *b_panel, *b_full;
-static char file[1024];			/* "": it has no name yet */
-static int full;
 static struct pos kept_at;		/* the caret in the body, while a header
 					 * is edited */
 
-#define NRECENT	4
-
 /* ---------- what the window says ---------- */
-
-static int saying;			/* a message is there, until the next key */
-
-void say(const char *s)
-{
-	ui_set_text(place, s);
-	saying = 1;
-}
 
 static void show_page(void)
 {
 	char t[40];
 
-	if (saying || !story[BODY].n)
+	if (!story[BODY].n)
 		return;
 	if (cur == BODY)
 		snprintf(t, sizeof(t), "Page %d of %d", view_page() + 1, npages);
 	else
 		strcpy(t, cur == HEADER ? "Header" : "Footer");
-	if (strcmp(ui_text(place), t))
-		ui_set_text(place, t);
-}
-
-static void show_title(void)
-{
-	static char was[200];
-	char t[200];
-	const char *n = strrchr(file, '/');
-
-	snprintf(t, sizeof(t), "Word Processor - %.150s%s", file[0] ? n ? n + 1 : file : "New document",
-		 doc_changed ? " (modified)" : "");
-	if (!strcmp(t, was))
-		return;
-	strcpy(was, t);
-	ui_set_text(win, t);
+	tell(t);
 }
 
 static void idle(struct ui *w)
@@ -86,52 +54,17 @@ void moved(int seen)
 		view_caret();
 	show_page();
 	bars_sync();
-	if (panel_on())
+	if (show_panel(-1))
 		ui_after(600, idle, NULL);
 }
 
 void changed(void)
 {
 	moved(1);
-	show_title();
+	app_title();
 }
 
 /* ---------- files ---------- */
-
-/* something that takes a while: say so before it begins */
-static void hold_on(const char *s)
-{
-	say(s);
-	ui_draw_now();
-}
-
-static const char *ending(const char *path)
-{
-	const char *n = strrchr(path, '/'), *e = strrchr(n ? n : path, '.');
-
-	return e ? e + 1 : "";
-}
-
-static void remember(const char *path)
-{
-	char key[20], *s[NRECENT + 1];
-	int i, n = 0;
-
-	s[n++] = strdup(path);
-	for (i = 1; i <= NRECENT; i++) {
-		const char *v;
-
-		snprintf(key, sizeof(key), "recent%d", i);
-		v = ui_setting(key, "");
-		if (v[0] && strcmp(v, path) && n < NRECENT)
-			s[n++] = strdup(v);
-	}
-	for (i = 1; i <= n; i++) {
-		snprintf(key, sizeof(key), "recent%d", i);
-		ui_set_setting(key, s[i - 1]);
-		free(s[i - 1]);
-	}
-}
 
 /* everything about the window begins anew */
 static void new_view(void)
@@ -143,21 +76,15 @@ static void new_view(void)
 	ui_scroll_to(view, 0, 0);
 	bars_new();
 	view_update();
-	saying = 0;
 	show_page();
-	show_title();
 	bars_sync();
 	panel_idle();
 }
 
 static void new_doc(void)
 {
-	clip_forget();
 	doc_new();
 	doc_ready();
-	doc_changed = 0;
-	file[0] = 0;
-	new_view();
 }
 
 static void lay_part(int percent)
@@ -179,7 +106,6 @@ static const char *read_file(const char *path)
 	struct zip *z = zip_open(path);
 	int word;
 
-	buf_free(&lost);
 	if (z) {
 		word = zip_has(z, "word/document.xml") || !strcasecmp(e, "docx");
 		zip_close(z);
@@ -193,284 +119,43 @@ static const char *read_file(const char *path)
 	return txt_read(path) ? NULL : "It is not a text file, a .odt or a .docx.";
 }
 
-static int write_file(const char *path)
+static const char *read_doc(const char *path)
 {
-	const char *e = ending(path);
+	const char *why = read_file(path);
 
-	errno = 0;
-	return !strcasecmp(e, "docx") ? docx_write(path) : !strcasecmp(e, "txt") ? txt_write(path) :
-		!strcasecmp(e, "pdf") ? pdf_write(path) : odt_write(path);
+	if (!why)
+		lay(win ? lay_part : NULL);
+	return why;
 }
 
-void open_file(const char *path)
+static const char *loses(const char *e)
 {
-	const char *why = NULL, *n = strrchr(path, '/');
-	struct stat st;
-	char t[1400];
-
-	if (stat(path, &st) < 0) {
-		why = strerror(errno);
-	} else if (S_ISDIR(st.st_mode)) {
-		why = "It is a folder.";
-	} else if (access(path, R_OK) < 0) {
-		why = "You may not read it.";
-	}
-	if (!why) {
-		hold_on("Opening...");
-		clip_forget();
-		why = read_file(path);
-	}
-	if (why) {
-		snprintf(t, sizeof(t), "%s can't be opened.\n%s", n ? n + 1 : path, why);
-		if (!story[BODY].n)
-			new_doc();
-		ui_message(win, "Open", t);
-		return;
-	}
-	if (path != file)
-		snprintf(file, sizeof(file), "%s", path);
-	doc_saved();
-	lay(lay_part);
-	new_view();
-	remember(path);
-	if (lost.n) {
-		snprintf(t, sizeof(t), "This document has something the Word Processor can't keep: %s.\n\n"
-			 "If you save it, that is gone. Save it under another name to keep the "
-			 "original.", lost.s);
-		ui_message(win, "Open", t);
-	}
-}
-
-/* the test with random clicks (tests/sxoffice) must not write over files */
-#ifdef MONKEY
-static const char *tame(const char *path)
-{
-	static char t[300];
-
-	snprintf(t, sizeof(t), "%s/monkey.%.8s", getenv("HOME"), ending(path));
-	return t;
-}
-#else
-#define tame(path)	(path)
-#endif
-
-/* 1: it is saved */
-static int save_to(const char *path)
-{
-	const char *e = ending(path);
-	int ok;
-	char t[1400];
-
-	if (!strcasecmp(e, "txt") && strcasecmp(ending(file), "txt") &&
-	    ui_ask(win, "Save", "A text file keeps the words only: no fonts, no pictures, no tables.",
-		   "Save|Cancel") != 1)
-		return 0;
-	hold_on("Saving...");
-	ok = write_file(tame(path));
-	saying = 0;
-	show_page();
-	if (!ok) {
-		snprintf(t, sizeof(t), "It could not be saved: %s.\n%s", strerror(errno ? errno : EIO),
-			 errno == ENOSPC ? "The card is full." : "Try another folder or name.");
-		ui_sound("error");
-		ui_message(win, "Save", t);
-		return 0;
-	}
-	if (path != file)
-		snprintf(file, sizeof(file), "%s", path);
-	doc_saved();
-	show_title();
-	remember(file);
-	return 1;
-}
-
-static int save_as(void)
-{
-	char path[1024];
-	const char *e;
-
-	snprintf(path, sizeof(path), "%s", file[0] ? file : "Document.odt");
-	if (!ui_save_file(win, path, sizeof(path) - 5, "odt docx txt"))
-		return 0;
-	e = ending(path);
-	if (strcasecmp(e, "odt") && strcasecmp(e, "docx") && strcasecmp(e, "txt")) {
-		struct stat st;
-
-		strcat(path, ".odt");
-		if (!stat(path, &st) && ui_ask(win, "Save", "There is a document of that name. "
-					       "Replace it?", "Replace|Cancel") != 1)
-			return 0;
-	}
-	return save_to(path);
-}
-
-static int save(void)
-{
-	const char *e = ending(file);
-
-	if (!file[0] || (strcasecmp(e, "odt") && strcasecmp(e, "docx") && strcasecmp(e, "txt")))
-		return save_as();
-	return save_to(file);
-}
-
-/* 0: the user wants to go on with this one */
-static int may_go(void)
-{
-	int a;
-
-	if (!doc_changed)
-		return 1;
-	a = ui_ask(win, "Word Processor", "The document was changed. Save it?",
-		   "Save|Don't Save|Cancel");
-	return a == 1 ? save() : a == 2;
-}
-
-static int closing(struct ui *w)
-{
-	(void)w;
-#ifdef MONKEY
-	may_go();
-	return 0;
-#endif
-	return may_go();
-}
-
-/* there is no memory left: what is written goes to a file of its own */
-static void rescue(void)
-{
-	static int once;
-	char path[1100];
-	const char *home = getenv("HOME");
-
-	if (once++ || !doc_changed)
-		return;
-	snprintf(path, sizeof(path), "%s/Rescued.odt", home ? home : "/var/tmp");
-	fprintf(stderr, "sxwrite: no memory left; %s %s\n", path,
-		odt_write(path) ? "has the document" : "could not be written");
+	return strcasecmp(e, "txt") ? NULL :
+		"A text file keeps the words only: no fonts, no pictures, no tables.";
 }
 
 static int write_pdf(const char *path)
 {
-	int ok;
+	int ok = pdf_write(path);
 
-	hold_on("Making the PDF...");
-	errno = 0;
-	ok = pdf_write(tame(path));
-	saying = 0;
-	view_new();				/* page numbers were counted anew */
-	moved(0);
-	if (!ok) {
-		char t[300];
-
-		snprintf(t, sizeof(t), "The PDF could not be written: %s.",
-			 strerror(errno ? errno : EIO));
-		ui_message(win, "PDF", t);
+	if (win) {				/* page numbers were counted anew */
+		view_new();
+		moved(0);
 	}
 	return ok;
 }
 
-/* the file's name with another ending, for a PDF */
-static void pdf_name(char *o, int size, const char *dir)
+static int write_file(const char *path)
 {
-	const char *n = file[0] ? strrchr(file, '/') : "Document";
-	char *e;
+	const char *e = ending(path);
 
-	if (!n)
-		n = file;
-	else if (*n == '/')
-		n++;
-	if (dir)
-		snprintf(o, size - 4, "%s/%.300s", dir, n);
-	else
-		snprintf(o, size - 4, "%.900s", file[0] ? file : n);
-	e = strrchr(o, '.');
-	if (e && !strchr(e, '/'))
-		*e = 0;
-	strcat(o, ".pdf");
+	return !strcasecmp(e, "docx") ? docx_write(path) : !strcasecmp(e, "txt") ? txt_write(path) :
+		!strcasecmp(e, "pdf") ? write_pdf(path) : odt_write(path);
 }
 
 /* ---------- the menus ---------- */
 
 static struct ui_item m_file[], m_edit[], m_view[], m_format[], m_table[], m_tools[];
-
-#define DO(name, what)	static void name(struct ui *w) { (void)w; what; }
-
-DO(c_new, if (may_go()) new_doc())
-
-static void c_open(struct ui *w)
-{
-	char path[1024];
-
-	(void)w;
-	if (!may_go())
-		return;
-	snprintf(path, sizeof(path), "%s", file);
-	if (ui_open_file(win, path, sizeof(path), "odt docx txt"))
-		open_file(path);
-}
-
-DO(c_save, save())
-DO(c_save_as, save_as())
-
-static void c_pdf(struct ui *w)
-{
-	char path[1024];
-
-	(void)w;
-	pdf_name(path, sizeof(path), NULL);
-	if (!ui_save_file(win, path, sizeof(path) - 5, "pdf"))
-		return;
-	if (strcasecmp(ending(path), "pdf"))
-		strcat(path, ".pdf");
-	if (write_pdf(path))
-		say("The PDF is saved");
-}
-
-/*
- * The Print window gets a PDF in a folder of its own, and the shell takes it
- * away afterwards: make() writes it.
- */
-static void print(int (*make)(const char *path))
-{
-	char dir[60], path[400], cmd[1000], *o;
-	const char *s;
-
-	snprintf(dir, sizeof(dir), "/var/tmp/print%d", (int)getpid());
-	mkdir(dir, 0700);
-	pdf_name(path, sizeof(path), dir);
-	if (!make(path)) {
-		rmdir(dir);
-		return;
-	}
-	o = cmd + sprintf(cmd, "sxprint '");
-	for (s = path; *s && o < cmd + sizeof(cmd) - 100; s++)
-		if (*s == '\'')
-			o += sprintf(o, "'\\''");
-		else
-			*o++ = *s;
-	sprintf(o, "'; rm -r %s", dir);
-	ui_start(cmd);
-}
-
-static void c_print(struct ui *w)
-{
-	(void)w;
-	print(write_pdf);
-}
-
-static void open_recent(int i)
-{
-	char key[20], path[1024];
-
-	snprintf(key, sizeof(key), "recent%d", i);
-	snprintf(path, sizeof(path), "%s", ui_setting(key, ""));
-	if (path[0] && may_go())
-		open_file(path);
-}
-DO(c_recent1, open_recent(1))
-DO(c_recent2, open_recent(2))
-DO(c_recent3, open_recent(3))
-DO(c_recent4, open_recent(4))
 
 DO(c_undo, do_undo(0))
 DO(c_redo, do_undo(1))
@@ -482,33 +167,6 @@ DO(c_find, find_open(0))
 DO(c_replace, find_open(1))
 DO(c_next, find_again(0))
 DO(c_previous, find_again(1))
-
-static void press_tools(struct ui *w)
-{
-	(void)w;
-	show_tools(!tools_on());
-	ui_set_value(b_tools, tools_on());
-	ui_set_setting_int("tools", tools_on());
-	ui_focus(view);
-}
-
-static void press_panel(struct ui *w)
-{
-	(void)w;
-	show_panel(!panel_on());
-	ui_set_value(b_panel, panel_on());
-	ui_set_setting_int("panel", panel_on());
-	ui_focus(view);
-}
-
-static void press_full(struct ui *w)
-{
-	(void)w;
-	full = !full;
-	ui_set_value(b_full, full);
-	ui_full(win, full);
-	ui_focus(view);
-}
 
 /* the place in the text that is at the top stays there */
 static void again(void)
@@ -597,7 +255,7 @@ DO(c_zoom_fit, set_zoom(0))
 DO(c_zoom_100, set_zoom(100))
 DO(c_header, edit_story(cur == HEADER ? BODY : HEADER))
 DO(c_footer, edit_story(cur == FOOTER ? BODY : FOOTER))
-DO(c_headings, panel_page(PN_HEADINGS); ui_set_value(b_panel, 1))
+DO(c_headings, panel_page(PN_HEADINGS); show_buttons())
 
 static void c_picture(struct ui *w)
 {
@@ -607,7 +265,7 @@ static void c_picture(struct ui *w)
 	if (!ui_open_file(win, path, sizeof(path), "jpg jpeg png gif bmp"))
 		return;
 	hold_on("Picture...");
-	saying = 0;
+	unsay();
 	if (!insert_picture(path))
 		ui_message(win, "Picture", "This picture can't be read.");
 }
@@ -657,7 +315,7 @@ DO(c_font, dlg_font())
 DO(c_plain, do_plain())
 DO(c_paragraph, dlg_paragraph())
 DO(c_list, dlg_list())
-DO(c_styles, panel_page(PN_STYLES); ui_set_value(b_panel, 1))
+DO(c_styles, panel_page(PN_STYLES); show_buttons())
 DO(c_page, dlg_page())
 DO(c_size, dlg_picture())
 
@@ -804,20 +462,10 @@ static struct ui_item m_context[] = {
 	UI_END
 };
 
-static void flag(struct ui_item *it, int on, int f)
-{
-	if (on)
-		it->flags |= f;
-	else
-		it->flags &= ~f;
-}
-
 /* before a menu opens, and before a key is looked for in them */
 static void menus(struct ui *w)
 {
-	static const ui_fn fn[] = { c_recent1, c_recent2, c_recent3, c_recent4 };
-	static char name[NRECENT][44];
-	int sel = pos_cmp(caret, mark) != 0, in = table_here() != 0, i, n = MF_RECENT;
+	int sel = pos_cmp(caret, mark) != 0, in = table_here() != 0, i;
 	struct look l;
 	struct pos at;
 
@@ -829,8 +477,8 @@ static void menus(struct ui *w)
 	flag(&m_edit[ME_COPY], !sel, UI_OFF);
 	flag(&m_context[0], !sel, UI_OFF);
 	flag(&m_context[1], !sel, UI_OFF);
-	flag(&m_view[MV_TOOLS], tools_on(), UI_TICK);
-	flag(&m_view[MV_PANEL], panel_on(), UI_TICK);
+	flag(&m_view[MV_TOOLS], show_tools(-1), UI_TICK);
+	flag(&m_view[MV_PANEL], show_panel(-1), UI_TICK);
 	flag(&m_view[MV_FULL], full, UI_TICK);
 	flag(&m_view[MV_PAPER], view_paper, UI_TICK);
 	flag(&m_view[MV_FIT], !view_zoom, UI_TICK);
@@ -851,22 +499,7 @@ static void menus(struct ui *w)
 	flag(&m_format[13], !picture_here(&at), UI_OFF);
 	flag(&m_tools[MT_CORRECT], ui_setting_int("correct", 1), UI_TICK);
 
-	for (i = 0; i < NRECENT; i++) {
-		char key[20];
-		const char *v, *s;
-
-		snprintf(key, sizeof(key), "recent%d", i + 1);
-		v = ui_setting(key, "");
-		if (!v[0])
-			break;
-		s = strrchr(v, '/');
-		snprintf(name[i], sizeof(name[i]), "%s", s ? s + 1 : v);
-		m_file[n++] = (struct ui_item){ name[i], 0, fn[i], 0, 0 };
-	}
-	if (i)
-		m_file[n++] = (struct ui_item)UI_LINE;
-	m_file[n++] = (struct ui_item){ "Exit", 0, ui_exit, 0, 0 };
-	m_file[n] = (struct ui_item)UI_END;
+	recent_items(m_file + MF_RECENT);
 }
 
 /* ---------- the keys ---------- */
@@ -953,10 +586,8 @@ static int in_view(int key, int keys)
 	struct pos a, b;
 	int ctrl = keys & UI_CTRL;
 
-	if (saying && key != UI_KEY_F1 + 2) {
-		saying = 0;
-		show_page();
-	}
+	if (is_saying() && key != UI_KEY_F1 + 2)
+		unsay();
 	if (key != UI_KEY_UP && key != UI_KEY_DOWN && key != UI_KEY_PAGEUP && key != UI_KEY_PAGEDOWN)
 		goal = -1;
 	if (keys & UI_ALT)
@@ -1177,10 +808,8 @@ static void view_mouse(struct ui *w, const struct ui_mouse *m)
 	mouse_y = m->y;
 	if (m->what == UI_PRESS) {
 		goal = -1;
-		if (saying) {
-			saying = 0;
-			show_page();
-		}
+		if (is_saying())
+			unsay();
 		edit_stop();
 		typing = -1;
 		p = view_at(m->x, m->y, &end);
@@ -1306,69 +935,35 @@ static void view_mouse(struct ui *w, const struct ui_mouse *m)
 
 /* ---------- the start ---------- */
 
-static struct ui *corner(const char *art, const char *tip, ui_fn fn)
+static int any(void)
 {
-	struct ui *w = ui_toggle(ui_corner(win), "", 0, fn);
-
-	ui_set_art(w, art);
-	ui_tip(w, tip);
-	return w;
+	return story[BODY].n;
 }
 
-static char first[1024];		/* the file it was started with */
-
-/* once the window is there, so that it says "Opening..." */
-static void open_first(struct ui *w)
+static void to_text(void)
 {
-	(void)w;
-	open_file(first);
+	ui_focus(view);
 }
 
-/*
- * Without a window: sxwrite -c DOCUMENT NEW makes a .odt, .docx, .pdf or .txt
- * of it, sxwrite -p DOCUMENT opens the Print window for it (Files does).
- */
-static int no_window(int argc, char **argv)
-{
-	const char *why;
-	int out = argv[1][1] == 'c';
-
-	if (argc != 3 + out || (!out && argv[1][1] != 'p')) {
-		fprintf(stderr, "usage: sxwrite [DOCUMENT]\n"
-			"       sxwrite -c DOCUMENT NEW.odt|.docx|.pdf|.txt\n"
-			"       sxwrite -p DOCUMENT\n");
-		return 1;
-	}
-	why = access(argv[2], R_OK) < 0 ? strerror(errno) : read_file(argv[2]);
-	if (why) {
-		fprintf(stderr, "%s: %s\n", argv[2], why);
-		return 1;
-	}
-	lay(NULL);
-	if (!out) {
-		snprintf(file, sizeof(file), "%s", argv[2]);
-		print(write_file);
-	} else if (!write_file(argv[3])) {
-		fprintf(stderr, "%s: %s\n", argv[3], strerror(errno ? errno : EIO));
-		return 1;
-	}
-	return 0;
-}
+static const struct app writer = {
+	.id = "sxwrite", .name = "Word Processor", .thing = "document",
+	.kinds = "odt docx txt", .art = art_write, .any = any, .changed = &doc_changed,
+	.fresh = new_doc, .read = read_doc, .write = write_file, .before = clip_forget,
+	.after = new_view, .saved = doc_saved, .where = show_page, .loses = loses,
+	.tools = show_tools, .panel = show_panel, .focus = to_text,
+};
 
 int main(int argc, char **argv)
 {
 	struct ui *row;
+	int status;
 
-	if (argc > 1 && argv[1][0] == '-')
-		return no_window(argc, argv);
-	no_memory = rescue;
-	ui_app("sxwrite", art_write);
+	if (app_start(&writer, argc, argv, &status))
+		return status;
 	metric = ui_setting_int("metric", 0);
 	view_zoom = ui_setting_int("zoom", 0);
 	view_paper = ui_setting_int("paper", 0);
-	win = ui_window("Word Processor");
-	ui_size(win, 620, 400);
-	ui_gaps(win, 0, 0);
+	app_window(620, 400);
 	ui_menu(win, "File", m_file);
 	ui_menu(win, "Edit", m_edit);
 	ui_menu(win, "View", m_view);
@@ -1377,13 +972,8 @@ int main(int argc, char **argv)
 	ui_menu(win, "Table", m_table);
 	ui_menu(win, "Tools", m_tools);
 	ui_on_menu(win, menus);
-	ui_on_close(win, closing);
 	ui_on_key(win, win_key);
-	place = ui_label(ui_corner(win), "");
-	ui_width(place, 130);
-	b_tools = corner(art_tools, "Tool bar (F2)", press_tools);
-	b_panel = corner(art_panel, "Side panel (F4)", press_panel);
-	b_full = corner(art_full, "Full screen (F11)", press_full);
+	app_buttons(130);
 	bars_make(win);
 	row = ui_row(win);
 	ui_gaps(row, 0, 0);
@@ -1397,25 +987,5 @@ int main(int argc, char **argv)
 	panel_make(row);
 	find_make(win);
 	ui_focus(view);
-	if (ui_setting_int("tools", 0))
-		press_tools(NULL);
-	if (ui_setting_int("panel", 0))
-		press_panel(NULL);
-	new_doc();
-	if (argc > 1) {
-		if (argv[1][0] == '/' || !getcwd(first, sizeof(first) - 2)) {
-			snprintf(first, sizeof(first), "%s", argv[1]);
-		} else {
-			size_t n = strlen(first);
-
-			snprintf(first + n, sizeof(first) - n, "/%s", argv[1]);
-		}
-		if (access(first, F_OK) < 0 && errno == ENOENT) {
-			snprintf(file, sizeof(file), "%s", first);	/* a new one */
-			show_title();
-		} else {
-			ui_after(1, open_first, NULL);
-		}
-	}
-	return ui_run();
+	return app_run(argc, argv);
 }

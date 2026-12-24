@@ -82,6 +82,31 @@ icons['panel'] = p.dots([(11, 5), (12, 5), (11, 7), (12, 7), (11, 9), (12, 9)], 
 icons['full'] = Pic().art(2, 2, ["#####  #####", "####    ####", "###      ###", "####    ####", "# ##    ## #",
                                  "            ", "            ", "# ##    ## #", "####    ####",
                                  "###      ###", "####    ####", "#####  #####"])
+# the Spreadsheet's
+icons['sum'] = Pic().art(4, 3, ["########", " ##    #", "  ##    ", "   ##   ", "    ##  ", "   ##   ",
+                                "  ##    ", " ##    #", "########"])
+icons['money'] = Pic().art(4, 2, ["   #   ", " ##### ", "## # ##", "## #   ", " ##### ", "   # ##",
+                                  "   # ##", "## # ##", " ##### ", "   #   "], 'g')
+icons['percent'] = Pic().art(3, 3, [" ##    #", "#  #  # ", "#  # #  ", " ## #   ", "   #  ##", "  # #  #",
+                                    " #  #  #", "#    ## "])
+def places(rows, arrow):
+    zero = [" # ", "# #", "# #", "# #", " # "]
+    p = Pic().box(1, 7, 1, 1).box(1, 14, 1, 1)
+    for y, n in zip((3, 10), rows):
+        for k in range(n):
+            p.art(3 + 4 * k, y, zero)
+    return p.art(10, 3 if rows[0] < rows[1] else 10, arrow, 'b')
+icons['places'] = places((1, 3), [" # ", "  #", "###", "  #", " # "])
+icons['fewer'] = places((3, 1), [" # ", "#  ", "###", "#  ", " # "])
+icons['merge'] = Pic().frame(1, 3, 14, 10).art(3, 6, [" #      # ", "##      ##", "## #### ##", "##      ##"], 'b')
+icons['lines'] = Pic().frame(2, 2, 13, 13).box(8, 2, 1, 13).box(2, 8, 13, 1)
+def sort(top, low):
+    p = Pic().art(2, 1, top, 'b').art(2, 9, low, 'r')
+    return p.box(11, 2, 1, 12).art(9, 11, ["#   #", " # # ", "  #  "])
+A, Z = [" ## ", "#  #", "####", "#  #", "#  #", "#  #"], ["####", "   #", "  # ", " #  ", "#   ", "####"]
+icons['sortup'] = sort(A, Z)
+icons['sortdown'] = sort(Z, A)
+icons['chart'] = Pic().box(1, 1, 1, 14).box(1, 14, 14, 1).box(3, 7, 3, 7, 'b').box(7, 3, 3, 11, 'R').box(11, 9, 3, 5, 'g')
 # the Word Processor: a sheet with a corner turned down, and a pen
 def sheet(n):
     p = Pic(n)
@@ -103,7 +128,27 @@ def sheet(n):
         p.box(8, y, 13 if y < 25 else 8, 1, 'b')
     return p
 icons['write'] = sheet(16)
-big = {'write': sheet(32)}
+# the Spreadsheet: a table with its headings, and a chart on it
+def table(n):
+    p = Pic(n)
+    if n == 16:
+        p.frame(1, 1, 14, 14).box(2, 2, 12, 12, 'w').box(2, 2, 12, 2, 'g').box(2, 4, 3, 10, 'l')
+        for y in (4, 7, 10):
+            p.box(2, y, 12, 1, 'd')
+        for x in (5, 9):
+            p.box(x, 2, 1, 12, 'd')
+        return p.box(6, 11, 3, 3, 'b').box(10, 8, 4, 6, 'R')
+    p.box(4, 5, 26, 25, 'd').frame(2, 3, 26, 25).box(3, 4, 24, 23, 'w').box(3, 4, 24, 4, 'g').box(3, 8, 5, 19, 'l')
+    for y in (8, 12, 16, 20, 24):
+        p.box(3, y, 24, 1, 'd')
+    for x in (8, 14, 20):
+        p.box(x, 4, 1, 23, 'd')
+    p.box(10, 21, 4, 6, 'b').box(15, 14, 4, 13, 'R').box(20, 18, 4, 9, 'y')
+    for y in (10, 14, 18, 22):
+        p.box(4, y, 3, 1)
+    return p
+icons['sheet'] = table(16)
+big = {'write': sheet(32), 'sheet': table(32)}
 
 if len(sys.argv) > 1:
     for k, p in big.items():

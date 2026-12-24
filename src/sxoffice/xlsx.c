@@ -1078,7 +1078,8 @@ static void read_sheet(struct sheet *s, const char *part)
 			}
 		} else if (AT("sheetFormatPr")) {
 			double w = (v = att(x, "defaultColWidth")) ? atof(v) * CHAR :
-				(v = att(x, "baseColWidth")) ? (atof(v) + 0.72) * CHAR + 30 : 960;
+				(v = att(x, "baseColWidth")) ?
+				((int)(atof(v) * 7 + 12) & ~7) * 15 : 960;
 
 			s->width = w < 100 || w > 20000 ? 960 : (int)(w + 0.5);
 			i = twips(att(x, "defaultRowHeight"));

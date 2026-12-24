@@ -116,63 +116,32 @@ static void press_more(struct ui *w)
 	list_level(1);
 }
 
-static int for_back;
-static struct ui_item colours[18];
-static char swatch[16][16 * 16 + 1];
-static const char *const colour_name[16] = {
-	"Black", "Navy", "Green", "Teal", "Maroon", "Purple", "Olive", "Light grey",
-	"Grey", "Blue", "Lime", "Cyan", "Red", "Magenta", "Yellow", "White"
-};
-
-static void take_colour(int c)
+static void take_colour(int rgb)
 {
 	struct look l;
 
 	memset(&l, 0, sizeof(l));
-	l.colour = l.back = c < 0 ? NO_COLOUR : rgb_of[c];
-	set_look(for_back ? L_BACK : L_COLOUR, &l);
+	l.colour = rgb;
+	set_look(L_COLOUR, &l);
 }
 
-/* a menu's functions don't say which item it was */
-static void col_none(struct ui *w) { (void)w; take_colour(-1); }
-#define COL(n)	static void col_##n(struct ui *w) { (void)w; take_colour(n); }
-COL(0) COL(1) COL(2) COL(3) COL(4) COL(5) COL(6) COL(7)
-COL(8) COL(9) COL(10) COL(11) COL(12) COL(13) COL(14) COL(15)
-static const ui_fn col_fn[16] = {
-	col_0, col_1, col_2, col_3, col_4, col_5, col_6, col_7,
-	col_8, col_9, col_10, col_11, col_12, col_13, col_14, col_15
-};
-
-static void pick_colour(struct ui *under, int back)
+static void take_back(int rgb)
 {
-	static const char letter[] = "kbgtrmoldBGCRMyw";
-	int i, k;
+	struct look l;
 
-	for_back = back;
-	colours[0].label = back ? "None" : "As usual";
-	colours[0].fn = col_none;
-	for (i = 0; i < 16; i++) {
-		for (k = 0; k < 256; k++) {
-			int x = k & 15, y = k >> 4;
-
-			swatch[i][k] = x < 1 || x > 14 || y < 2 || y > 13 ? '.' :
-				x == 1 || x == 14 || y == 2 || y == 13 ? 'k' : letter[i];
-		}
-		colours[i + 1].label = colour_name[i];
-		colours[i + 1].fn = col_fn[i];
-		colours[i + 1].art = swatch[i];
-	}
-	ui_drop(under, colours);
+	memset(&l, 0, sizeof(l));
+	l.back = rgb;
+	set_look(L_BACK, &l);
 }
 
 static void press_colour(struct ui *w)
 {
-	pick_colour(w, 0);
+	pick_colour(w, "As usual", take_colour);
 }
 
 static void press_marker(struct ui *w)
 {
-	pick_colour(w, 1);
+	pick_colour(w, "None", take_back);
 }
 
 static struct ui *button(const char *art, const char *tip, ui_fn fn, int stays)
@@ -213,37 +182,14 @@ void bars_make(struct ui *w)
 	ui_show(bar, 0);
 }
 
-int tools_on(void)
+int show_tools(int on)
 {
-	return bar_on;
-}
-
-void show_tools(int on)
-{
-	bar_on = on;
-	ui_show(bar, on);
-	bars_sync();
-}
-
-/* the row of a choice with this text, which is added if there is none */
-static void choose(struct ui *w, const char *s, int by_number)
-{
-	int i, n = ui_count(w);
-
-	if (!strcmp(ui_text(w), s))
-		return;
-	for (i = 0; i < n; i++)
-		if (!strcmp(ui_row_text(w, i), s))
-			break;
-	if (i == n) {
-		for (i = 0; by_number && i < n && atof(ui_row_text(w, i)) < atof(s); i++)
-			;
-		if (by_number && i < n)
-			ui_insert(w, i, s);
-		else
-			i = ui_add(w, s);
+	if (on >= 0) {
+		bar_on = on;
+		ui_show(bar, on);
+		bars_sync();
 	}
-	ui_set_value(w, i);
+	return bar_on;
 }
 
 /* ---------- the side panel ---------- */
@@ -254,11 +200,6 @@ static struct ui *n_above, *n_below, *c_line, *f_left, *f_right, *f_first, *k_br
 static struct ui *k_lines, *f_width;
 static int panel_shown, panel_now;
 static int *head_at, nheads, heads_cap;
-
-int panel_on(void)
-{
-	return panel_shown;
-}
 
 static void turn_page(struct ui *w)
 {
@@ -282,12 +223,15 @@ void panel_page(int n)
 		show_panel(1);
 }
 
-void show_panel(int on)
+int show_panel(int on)
 {
-	panel_shown = on;
-	ui_show(panel, on);
-	panel_idle();
-	bars_sync();
+	if (on >= 0) {
+		panel_shown = on;
+		ui_show(panel, on);
+		panel_idle();
+		bars_sync();
+	}
+	return panel_shown;
 }
 
 static void take_style(struct ui *w)

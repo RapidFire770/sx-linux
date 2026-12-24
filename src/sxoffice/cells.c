@@ -1329,6 +1329,20 @@ void keep_charts(struct sheet *s)
 	rec(R_CHARTS, s, 0, 0)->u.charts = chart_copy(s->charts);
 }
 
+void set_name(const char *name, int sheet, struct code *c)
+{
+	int i, n = strlen(name);
+
+	for (i = 0; i < nnames; i++)
+		if (names[i].sheet == sheet && !strcasecmp(names[i].name, name))
+			break;
+	if (i == nnames)
+		name_add(name, n, sheet, NULL);
+	rec(R_NAME, NULL, i, 0)->u.code = names[i].code;
+	names[i].code = c;
+	calc_all();
+}
+
 /* what the move h does to formulas and can't be turned back is kept */
 static void keep_lost(const struct shift *h)
 {

@@ -454,6 +454,7 @@ static void blot(int colour, int solid)
 	if (solid >= 0)
 		GrSetGCBackground(gc, rgb(solid));
 	GrBitmap(ui_window_id(view), gc, x0 - scx, y0 - scy, x1 - x0, high, bits);
+	GrSetGCUseBackground(gc, GR_FALSE);	/* the library's GC */
 }
 
 static int ground_of(const struct para *p)

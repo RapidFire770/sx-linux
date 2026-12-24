@@ -127,6 +127,12 @@ struct ui	*ui_field(struct ui *in, const char *text, int max, ui_fn changed);
 struct ui	*ui_password(struct ui *in, int max, ui_fn changed);
 struct ui	*ui_number(struct ui *in, int now, int least, int most, ui_fn changed);
 struct ui	*ui_progress(struct ui *in);	/* the value is 0 to 100 */
+/* a scroll bar on its own, up and down or sideways, for a canvas that the
+ * program scrolls itself; one with ui_extent() has its own. The value is
+ * what comes first in sight, of all, with page of them in sight. An arrow
+ * moves step. */
+struct ui	*ui_scrollbar(struct ui *in, int upright, ui_fn moved);
+void		ui_range(struct ui *scrollbar, int all, int page, int step);
 
 /* many lines of text, which come back as UTF-8 */
 struct ui	*ui_textbox(struct ui *in, const char *text, ui_fn changed);
