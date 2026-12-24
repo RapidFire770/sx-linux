@@ -20,6 +20,7 @@ static void put(const char *s, int n)
 			n--;
 	}
 	ct.n = u16_of(s, n, ct.s);
+	ct.breaks = memchr(s, '\n', n) != NULL;
 	ct.lines = 1;
 	ct.line[0].from = 0;
 	ct.line[0].n = ct.n;
@@ -102,7 +103,7 @@ void ct_lines(int width)
 		return;
 	if (ct.x->wrap)
 		f = face_get(ct.family, ct.style, ct.x->size);
-	else if (!memchr(ct.s, '\n', ct.n * 2))
+	else if (!ct.breaks)
 		return;
 	ct.lines = 0;
 	while (i < ct.n) {

@@ -1174,6 +1174,11 @@ int step_undo(int redo)
 	}
 	if (now >= nsheets)
 		now = nsheets - 1;
+	for (i = 0; i < t->n; i++)		/* in any formula */
+		if (t->r[i].kind == R_NAME) {
+			calc_all();
+			break;
+		}
 	calc_now();
 	book_changed = at != saved;
 	return 1;

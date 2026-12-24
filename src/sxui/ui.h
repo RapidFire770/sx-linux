@@ -153,6 +153,8 @@ struct window {
 
 /* core.c */
 extern GR_GC_ID ui__gc;
+/* w x h pixels at x, y go to tox, toy */
+void ui__copy(GR_WINDOW_ID wid, int x, int y, int w, int h, int tox, int toy);
 extern struct ui *ui__modal;		/* the dialog that is waited for */
 extern struct ui *ui__windows;
 /* popup.c sets these while a menu, a list or a tip is open: a look at every

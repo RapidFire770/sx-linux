@@ -278,6 +278,7 @@ int grid_page(int cols)
 
 void grid_see(int row, int col)
 {
+	static struct view drawn;
 	struct sheet *s = SH;
 	const struct area *m = merge_at(s, row, col);
 	int r1 = row, c1 = col, room, i;
@@ -289,6 +290,7 @@ void grid_see(int row, int col)
 		r1 = m->r1 - row < 8 ? m->r1 : row;
 		c1 = m->c1 - col < 3 ? m->c1 : col;
 	}
+	drawn = vw;
 	measure();
 	if (row >= s->fr) {
 		if (row < s->top) {
@@ -328,6 +330,7 @@ void grid_see(int row, int col)
 			}
 		}
 	}
+	vw = drawn;	/* it still says what is on the screen */
 }
 
 void grid_scroll(int rows, int cols)
@@ -621,7 +624,7 @@ static int reach(int row, int col, uchar *align)
 {
 	int i, w = 0;
 
-	if (ct_get(SH, row, col) != CT_TEXT || ct.x->wrap || memchr(ct.s, '\n', ct.n * 2))
+	if (ct_get(SH, row, col) != CT_TEXT || ct.x->wrap || ct.breaks)
 		return 0;
 	measured = pix_get(ct.family, ct.style, ppem_of(ct.x));
 	for (i = 0; i < ct.n && w < 4000; )
@@ -983,7 +986,8 @@ static void paint_edges(const struct spot *p, int x, int y, int w, int h)
 			continue;
 		}
 		for (i = 0; i < len; i += 6)
-			grid_fill(c, up ? ex : ex + i, up ? ey + i : ey, up ? 2 : 3, up ? 3 : 2);
+			grid_fill(c, up ? ex : ex + i, up ? ey + i : ey, up ? 2 : len - i < 3 ? len - i : 3,
+				  up ? (len - i < 3 ? len - i : 3) : 2);
 	}
 }
 
@@ -1099,6 +1103,13 @@ static void paint_cells(void)
 	}
 }
 
+static void paint_corner(void)
+{
+	grid_fill(UI_FACE, 0, 0, vw.head, HEAD_H);
+	grid_fill(UI_GREY, vw.head - 1, 0, 1, HEAD_H);
+	grid_fill(UI_GREY, 0, HEAD_H - 1, vw.head, 1);
+}
+
 static void paint_heads(int anew)
 {
 	struct area sel;
@@ -1107,9 +1118,7 @@ static void paint_heads(int anew)
 
 	selection(&sel);
 	if (anew) {
-		grid_fill(UI_FACE, 0, 0, vw.head, HEAD_H);
-		grid_fill(UI_GREY, vw.head - 1, 0, 1, HEAD_H);
-		grid_fill(UI_GREY, 0, HEAD_H - 1, vw.head, 1);
+		paint_corner();
 	}
 	for (i = 0; i < vw.nc; i++) {
 		int on = vw.c[i].i >= sel.c0 && vw.c[i].i <= sel.c1 && !chart_sel;
@@ -1121,7 +1130,6 @@ static void paint_heads(int anew)
 		vw.hc[i] = h;
 		col_name(t, vw.c[i].i);
 		grid_fill(back, x, 0, w - 1, HEAD_H - 1);
-		ui_font(grid, UI_NORMAL);
 		at = ui_text_width(grid, t);
 		if (at < w)
 			ui_print(grid, on ? UI_SELECT_TEXT : UI_BLACK, x + (w - at) / 2, 2, t);
@@ -1138,7 +1146,6 @@ static void paint_heads(int anew)
 		vw.hr[i] = h;
 		snprintf(t, sizeof(t), "%d", vw.r[i].i + 1);
 		grid_fill(back, 0, y, vw.head - 1, hi - 1);
-		ui_font(grid, UI_NORMAL);
 		if (hi >= 11)
 			ui_print(grid, on ? UI_SELECT_TEXT : UI_BLACK,
 				 (vw.head - ui_text_width(grid, t)) / 2, y + (hi - 14) / 2, t);
@@ -1252,7 +1259,40 @@ static int chart_place(const struct chart *c, int *x, int *y, int *w, int *h)
 
 static u32 chart_was;
 
-static void paint_charts(void)
+/* a chart that is partly scrolled away was drawn over the headings, or the
+ * rows and columns that stay */
+static void over_chart(const struct chart *c, int x, int y, int w, int h)
+{
+	int fx = vw.fc ? vw.c[vw.fc - 1].at + vw.c[vw.fc - 1].size : vw.head;
+	int fy = vw.fr ? vw.r[vw.fr - 1].at + vw.r[vw.fr - 1].size : HEAD_H;
+	int i, j, again = 0;
+
+	for (j = 0; j < vw.nc && y < HEAD_H; j++)
+		if (vw.c[j].at < x + w && vw.c[j].at + vw.c[j].size > x)
+			vw.hc[j] = 0;
+	for (i = 0; i < vw.nr && x < vw.head; i++)
+		if (vw.r[i].at < y + h && vw.r[i].at + vw.r[i].size > y)
+			vw.hr[i] = 0;
+	if (x < vw.head && y < HEAD_H)
+		paint_corner();
+	if (c->col < vw.fc || x >= fx)
+		fx = 0;
+	if (c->row < vw.fr || y >= fy)
+		fy = 0;
+	for (i = 0; i < vw.nr; i++)
+		for (j = 0; j < vw.nc; j++) {
+			struct spot *p = AT(cell, i, j);
+
+			p->paint = ((i < vw.fr && fy) || (j < vw.fc && fx)) &&
+				vw.r[i].at < y + h && vw.r[i].at + vw.r[i].size > y &&
+				vw.c[j].at < x + w && vw.c[j].at + vw.c[j].size > x;
+			again |= p->paint;
+		}
+	if (again)
+		paint_cells();
+}
+
+static int paint_charts(void)		/* did it? */
 {
 	struct chart *c;
 	int x, y, w, h, i, j;
@@ -1260,7 +1300,7 @@ static void paint_charts(void)
 
 	if (!vw.charts) {
 		chart_was = 0;
-		return;
+		return 0;
 	}
 	/* a cell under one was drawn */
 	for (c = SH->charts; c; c = c->next) {
@@ -1276,7 +1316,7 @@ static void paint_charts(void)
 					chart_was = 0;
 	}
 	if (sum == chart_was)
-		return;
+		return 0;
 	chart_was = sum;
 	for (c = SH->charts; c; c = c->next) {
 		if (!chart_place(c, &x, &y, &w, &h))
@@ -1288,7 +1328,9 @@ static void paint_charts(void)
 					continue;
 				grid_fill(0, x + (i % 3) * (w - 6) / 2, y + i / 3 * (h - 6) / 2, 6, 6);
 			}
+		over_chart(c, x, y, w, h);
 	}
+	return 1;
 }
 
 /* a chart that isn't where it was: what it covered has to be drawn */
@@ -1365,8 +1407,8 @@ static void scroll_area(int x, int y, int dx, int dy)
 
 	if (w - abs(dx) <= 0 || h - abs(dy) <= 0)
 		return;
-	GrCopyArea(ui_window_id(grid), ui_gc(), x + (dx > 0 ? dx : 0), y + (dy > 0 ? dy : 0),
-		   w - abs(dx), h - abs(dy), ui_window_id(grid), x + sx, y + sy, MWROP_COPY);
+	ui_copy_area(grid, x + sx, y + sy, w - abs(dx), h - abs(dy),
+		     x + (dx > 0 ? dx : 0), y + (dy > 0 ? dy : 0));
 }
 
 static void bars(void)
@@ -1397,6 +1439,9 @@ void grid_update(void)
 
 	if (!grid || !ui_window_id(grid) || !nsheets)
 		return;
+	if (ui_undrawn(grid, &i, &j, &dx, &dy))
+		grid_uncover(i, j, dx, dy);	/* before it is moved about */
+	dx = dy = 0;
 	last = vw;
 	t = old;
 	old = cell;
@@ -1491,7 +1536,8 @@ void grid_update(void)
 				    vw.c[j].at + vw.c[j].size > box_x)
 					boxed = 1;
 	paint_cells();
-	paint_charts();
+	if (paint_charts() && box_w)
+		boxed = 1;
 	paint_heads(!keep);
 	if (boxed || (box_w && !keep))
 		edit_draw();
@@ -1506,34 +1552,40 @@ void grid_new(void)
 	grid_update();
 }
 
-/* a part was uncovered */
-static void draw(struct ui *c, int x, int y, int w, int h)
+/* what is there has to be drawn again: at the next grid_update(), which may
+ * also move it */
+void grid_uncover(int x, int y, int w, int h)
 {
 	int i, j;
 
+	if (vw.w != ui_width_of(grid) || vw.h != ui_height_of(grid) || !cell || vw.s != SH) {
+		all_new = 1;
+		return;
+	}
+	for (i = 0; i < vw.nr; i++) {
+		if (vw.r[i].at >= y + h || vw.r[i].at + vw.r[i].size <= y)
+			continue;
+		if (x < vw.head)
+			vw.hr[i] = 0;
+		for (j = 0; j < vw.nc; j++)
+			if (vw.c[j].at < x + w && vw.c[j].at + vw.c[j].size > x)
+				AT(cell, i, j)->sum = 0;
+	}
+	for (j = 0; j < vw.nc; j++)
+		if (y < HEAD_H && vw.c[j].at < x + w && vw.c[j].at + vw.c[j].size > x)
+			vw.hc[j] = 0;
+	if (x < vw.head && y < HEAD_H)
+		all_new = 1;
+	/* on a chart */
+	chart_was = 0;
+}
+
+static void draw(struct ui *c, int x, int y, int w, int h)
+{
 	(void)c;
 	if (!nsheets)
 		return;
-	if (vw.w == ui_width_of(grid) && vw.h == ui_height_of(grid) && cell && vw.s == SH) {
-		for (i = 0; i < vw.nr; i++) {
-			if (vw.r[i].at >= y + h || vw.r[i].at + vw.r[i].size <= y)
-				continue;
-			if (x < vw.head)
-				vw.hr[i] = 0;
-			for (j = 0; j < vw.nc; j++)
-				if (vw.c[j].at < x + w && vw.c[j].at + vw.c[j].size > x)
-					AT(cell, i, j)->sum = 0;
-		}
-		for (j = 0; j < vw.nc; j++)
-			if (y < HEAD_H && vw.c[j].at < x + w && vw.c[j].at + vw.c[j].size > x)
-				vw.hc[j] = 0;
-		if (x < vw.head && y < HEAD_H)
-			all_new = 1;
-		/* on a chart */
-		chart_was = 0;
-	} else {
-		all_new = 1;
-	}
+	grid_uncover(x, y, w, h);
 	grid_update();
 	if (box_w && box_x < x + w && box_x + box_w > x && box_y < y + h && box_y + box_h > y)
 		edit_draw();

@@ -301,7 +301,9 @@ struct ui *c = ui_canvas(win, 200, 120, draw);
 
 `draw` is called when a part of the canvas has to be drawn: at first, and
 after `ui_redraw(c)` or `ui_redraw_area(c, x, y, w, h)`. Draw everything
-that touches that part, and nothing at other times. There are `ui_frame`,
+that touches that part, and nothing at other times. (A program may
+move what is on the screen with `ui_copy_area`; it asks `ui_undrawn` first
+which part isn't there yet.) There are `ui_frame`,
 `ui_disc`, `ui_ring`, `ui_art` (an icon) and `ui_pixels` (a picture) too.
 
 The colours are the 16 of the screen, `UI_BLACK` to `UI_WHITE`, and those

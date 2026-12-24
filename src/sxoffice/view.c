@@ -948,9 +948,11 @@ static int same_line(const struct item *a, const struct item *b)
  */
 static void move_lines(int i, int j, int y0, int y1)
 {
-	int a, b, k, n = 0, up, wid = ui_window_id(view);
+	int a, b, k, n = 0, up;
 	int o0, o1, n0, n1, x, w;
 
+	if (ui_undrawn(view, &a, &b, &k, &w))
+		return;
 	for (b = j; b < nitems && b < j + 6 && !n; b++)
 		for (a = i; a < nold && a < i + 6; a++)
 			if (same_line(&old[a], &items[b]) && old[a].y != items[b].y &&
@@ -983,8 +985,7 @@ static void move_lines(int i, int j, int y0, int y1)
 		int m = up ? k : n - 1 - k;
 		struct item *p = &old[i + m], *q = &items[j + m];
 
-		GrCopyArea(wid, gc, x - scx, q->y - scy, w, q->h, wid, x - scx,
-			   p->y - scy, MWROP_COPY);
+		ui_copy_area(view, x, p->y, w, q->h, x, q->y);
 	}
 	o1 = old[i + n - 1].y + old[i + n - 1].h;
 	n1 = items[j + n - 1].y + items[j + n - 1].h;

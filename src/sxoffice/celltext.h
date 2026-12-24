@@ -21,6 +21,7 @@ struct celltext {
 	int family, style;		/* of the letters: pix_get(), face_get() */
 	u16 s[CT_MAX + 1];
 	int n;
+	int breaks;			/* there are ends of lines in it */
 	struct { int from, n; } line[CT_LINES];
 	int lines;
 	int general;			/* a number that may lose digits */

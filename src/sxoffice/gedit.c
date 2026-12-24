@@ -204,7 +204,6 @@ static void lay_box(void)
 	most = w > most ? w : most;
 	box_w = most + 7 > cw ? most + 7 : cw;
 	hint_h = 0;
-	ui_font(grid, UI_NORMAL);
 	if (hint[0]) {
 		int hw = ui_text_width(grid, hint) + 8;
 
@@ -246,7 +245,6 @@ void edit_draw(void)
 	if (hint_h) {
 		grid_fill(UI_FACE, box_x, box_y + h, box_w, hint_h);
 		ui_frame(grid, UI_GREY, box_x, box_y + h, box_w, hint_h);
-		ui_font(grid, UI_NORMAL);
 		ui_print(grid, 0, box_x + 4, box_y + h + 2, hint);
 	}
 }
@@ -469,13 +467,18 @@ static void show(void)
 	lay_box();
 	if (w && (!box_w || x != box_x || y != box_y || w > box_w || h > box_h)) {
 		/* what was under it */
-		ui_redraw_area(grid, x, y, w, h);
+		grid_uncover(x, y, w, h);
 	}
 	grid_update();
 	edit_draw();
 	line_draw();
 }
 
+#ifdef MONKEY				/* tests/sxoffice compares pictures */
+#define REST	0
+#else
+#define REST	40
+#endif
 static int beats;
 
 static void blink(struct ui *w)
@@ -485,7 +488,7 @@ static void blink(struct ui *w)
 		ui_stop(blink, grid);
 		return;
 	}
-	caret_on = ++beats > 40 ? 1 : !caret_on;
+	caret_on = ++beats > REST ? 1 : !caret_on;
 	edit_draw();
 	line_draw();
 }
@@ -573,7 +576,7 @@ static void leave(void)
 	caret_on = 0;
 	ui_stop(blink, grid);
 	if (box_w)
-		ui_redraw_area(grid, box_x, box_y, box_w, box_h);
+		grid_uncover(box_x, box_y, box_w, box_h);
 	box_w = 0;
 	if (i >= 0 && i != now)
 		go_sheet(i);

@@ -41,6 +41,7 @@ void next_cell(int *row, int *col, int dr, int dc);	/* one on, not a hidden one 
 extern struct ui *grid;			/* the canvas */
 void grid_make(struct ui *in);
 struct ui *grid_bar(struct ui *in);	/* its scroll bar sideways */
+void grid_uncover(int x, int y, int w, int h);	/* at the next grid_update() */
 void grid_new(void);			/* another sheet, or zoom: all of it */
 void grid_update(void);			/* it draws what looks different now */
 void grid_see(int row, int col);	/* it comes into sight */

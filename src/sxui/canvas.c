@@ -113,9 +113,9 @@ static void go(struct ui *w, int x, int y)
 		return;
 	}
 	/* what stays in sight is copied, the rest is drawn */
-	GrCopyArea(c->wid, ui__gc, dx < 0 ? -dx : 0, dy < 0 ? -dy : 0,
-		   wd - (dx < 0 ? -dx : dx), ht - (dy < 0 ? -dy : dy), c->wid,
-		   dx > 0 ? dx : 0, dy > 0 ? dy : 0, MWROP_COPY);
+	ui__copy(c->wid, dx > 0 ? dx : 0, dy > 0 ? dy : 0,
+		 wd - (dx < 0 ? -dx : dx), ht - (dy < 0 ? -dy : dy),
+		 dx < 0 ? -dx : 0, dy < 0 ? -dy : 0);
 	if (dx)
 		exposed(w, dx > 0 ? wd - dx : 0, 0, dx > 0 ? dx : -dx, ht);
 	if (dy)
@@ -406,6 +406,28 @@ void ui_redraw(struct ui *w)
 		exposed(w, 0, 0, V(w)->see[X], V(w)->see[Y]);
 	else
 		ui__dirty(w);
+}
+
+int ui_undrawn(struct ui *w, int *x, int *y, int *wd, int *ht)
+{
+	struct canvas *c = V(w);
+
+	if (ui__wrong(w, &canvas_ops, "ui_undrawn") || c->ex.x0 >= c->ex.x1)
+		return 0;
+	*x = c->ex.x0 + c->pos[X];
+	*y = c->ex.y0 + c->pos[Y];
+	*wd = c->ex.x1 - c->ex.x0;
+	*ht = c->ex.y1 - c->ex.y0;
+	return 1;
+}
+
+void ui_copy_area(struct ui *w, int x, int y, int wd, int ht, int tox, int toy)
+{
+	struct canvas *c = V(w);
+
+	if (!ui__wrong(w, &canvas_ops, "ui_copy_area") && c->wid)
+		ui__copy(c->wid, x - c->pos[X], y - c->pos[Y], wd, ht,
+			 tox - c->pos[X], toy - c->pos[Y]);
 }
 
 void ui_redraw_area(struct ui *w, int x, int y, int wd, int ht)

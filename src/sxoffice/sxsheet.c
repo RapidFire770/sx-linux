@@ -2,9 +2,9 @@
  * sxsheet.c - the Spreadsheet's window: its menus, the keys and the mouse,
  * and what is selected. grid.h says what the other files do.
  *
- * As in the other Office programs only the menu bar and the document are
- * there at first, with the sheets' tabs below; the tool bar, the formula line
- * and the side panel come when they are asked for.
+ * As in the other Office programs the tool bar and the side panel come when
+ * they are asked for. The formula line is there at first, since much of what
+ * it shows can't be seen in the cells; it can be hidden too.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */

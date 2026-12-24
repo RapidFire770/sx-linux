@@ -1378,7 +1378,7 @@ int read_input(const char *s, double *v, int *fmt)
 			open = 1;
 		else if (*p == '$' && !money)
 			money = 1;
-		else if (!memcmp(p, "\xE2\x82\xAC", 3) && !money)
+		else if (!strncmp(p, "\xE2\x82\xAC", 3) && !money)
 			money = 2, p += 2;
 		else if (!memcmp(p, "\xC2\xA3", 2) && !money)
 			money = 3, p++;
@@ -1449,7 +1449,7 @@ int read_input(const char *s, double *v, int *fmt)
 				pct = 1;
 			else if (*p == ')' && open == 1)
 				open = 2;
-			else if (!memcmp(p, "\xE2\x82\xAC", 3) && !money)
+			else if (!strncmp(p, "\xE2\x82\xAC", 3) && !money)
 				money = 4, p += 2;
 			else if (*p != ' ')
 				break;

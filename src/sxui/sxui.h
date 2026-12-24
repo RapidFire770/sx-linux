@@ -261,6 +261,12 @@ struct ui	*ui_canvas(struct ui *in, int width, int height,
 			void (*draw)(struct ui *c, int x, int y, int w, int h));
 void		ui_redraw(struct ui *w);
 void		ui_redraw_area(struct ui *c, int x, int y, int w, int h);
+/* moves what is on the screen: w x h pixels at x, y go to tox, toy. Ask
+ * ui_undrawn() first which part isn't there yet: the one that the canvas's
+ * function will soon be called for (0: everything is there). */
+void		ui_copy_area(struct ui *c, int x, int y, int w, int h,
+			     int tox, int toy);
+int		ui_undrawn(struct ui *c, int *x, int *y, int *w, int *h);
 int		ui_width_of(struct ui *w);
 int		ui_height_of(struct ui *w);
 /* the picture is this big: scroll bars and the wheel move it */

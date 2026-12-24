@@ -548,7 +548,6 @@ static void draw_tabs(struct ui *c, int x, int y, int w, int h)
 	(void)c, (void)x, (void)y, (void)w, (void)h;
 	if (!nsheets)
 		return;
-	ui_font(tabs, UI_NORMAL);
 	ui_fill(tabs, UI_FACE, 0, 0, all, 17);
 	if (all_fit()) {
 		first = 0;
@@ -652,7 +651,6 @@ void tabs_sync(void)
 	/* the one that is open is in sight */
 	if (now < first)
 		first = now;
-	ui_font(tabs, UI_NORMAL);
 	for (;;) {
 		for (at = ARROWS + 2, i = first; i <= now; i++)
 			at += sheets[i]->hidden ? 0 : tab_wide(i);
