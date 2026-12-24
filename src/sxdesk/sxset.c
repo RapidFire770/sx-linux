@@ -8,7 +8,7 @@
  *   Terminal   the colours new Terminal windows use
  *   Mouse      touchpad, PS/2 mouse or both (from the next restart);
  *              on SX-Linux also what a window drag shows (outline or the
- *              whole window, /etc/sxwin.drag)
+ *              whole window)
  *   Date & Time  date, time, time zone, and setting the clock from the
  *              internet (nettime on SX-ELKS, ntpd on SX-Linux) at start
  *              or now
@@ -20,8 +20,12 @@
  *
  * OK saves and closes, Apply saves and stays open, Cancel closes without
  * saving. The settings are files described in sxconf.h. After saving,
- * sxset tells the desktop (sxdesk) to read them again, and repaints the
- * window frames when the colour scheme changed.
+ * sxset tells the desktop (sxdesk) to read them again; the desktop then
+ * has the windows drawn in a new colour scheme.
+ *
+ * On SX-Linux the wallpaper, the colours, the Terminal's look, the sounds
+ * and the window drag are the user's own, in their home folder. Whoever
+ * isn't an administrator sees only those, and the System page.
  *
  *   sxset [desktop|colors|terminal|mouse|datetime|network|system]
  *                                                opens at that page
@@ -45,6 +49,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <sys/time.h>
 #include <time.h>
@@ -56,6 +61,7 @@
 #ifdef SXLINUX
 #include "sxnetconf.h"
 #include "sxinfo.h"
+#include "sxacct.h"
 #include "icons.h"
 static GR_GC_ID gc;
 #include "sxfield.h"
@@ -316,6 +322,47 @@ static void checkbox(int x, int y, int on)
 			vline(C_BLACK, x + 6 + k, y + 6 - k, y + 8 - k);
 	}
 }
+
+/* ---------- who is it ---------- */
+
+#ifdef SXLINUX
+static int admin;		/* may change the computer's settings too */
+
+/*
+ * Settings is setuid root, for everybody (rcS). The first thing it does is
+ * to give root up: for good, unless root or a member of wheel runs it. For
+ * those as_root(1) takes it back around what only root may do; a person's
+ * own settings are always written with their own rights, in their home.
+ */
+static void as_root(int on)
+{
+	if (admin && seteuid(on ? 0 : getuid()) < 0 && !on)
+		_exit(1);		/* never go on as root by mistake */
+}
+
+static void who_is_it(void)
+{
+	char name[40];
+
+	admin = geteuid() == 0 &&
+		(getuid() == 0 || (uid_name(getuid(), name, sizeof(name)) && in_wheel(name)));
+	if (!admin && (setgid(getgid()) < 0 || setuid(getuid()) < 0 ||
+		       geteuid() != getuid()))
+		_exit(1);
+	as_root(0);
+}
+
+/* the clock and the network are the computer's: only administrators see
+ * those pages */
+static int page_there(int p)
+{
+	return p >= 0 && p < NPAGES && (admin || (p != P_DATETIME && p != P_NETWORK));
+}
+#else
+#define admin		1
+#define as_root(on)	((void)0)
+#define page_there(p)	((p) >= 0 && (p) < NPAGES)
+#endif
 
 /* ---------- settings files ---------- */
 
@@ -612,21 +659,21 @@ static void load(void)
 
 	find_walls();
 	strcpy(word, WALL_DEFAULT);
-	load_word(WALL_FILE, word, sizeof(word));
+	load_pref(WALL_PREF, word, sizeof(word));
 	cur.wall = 0;
 	for (i = 0; i < nwalls; i++)
 		if (!strcmp(word, walls[i]))
 			cur.wall = i;
 	strcpy(word, "auto");
-	load_word(COLOR_FILE, word, sizeof(word));
+	load_pref(COLOR_PREF, word, sizeof(word));
 	cur.color = parse_color(word);
 	cur.theme = load_theme(cur.cols);
 	cur.titlefont = load_title_font();
 	strcpy(word, "small");
-	load_word(TERMFONT_FILE, word, sizeof(word));
+	load_pref(TERMFONT_PREF, word, sizeof(word));
 	cur.termfont = !strcmp(word, "large");
 	strcpy(word, "white");
-	load_word(LOOK_FILE, word, sizeof(word));
+	load_pref(LOOK_PREF, word, sizeof(word));
 	cur.look = word_index(word, looks, 3);
 	cur.mouse = read_mouse();
 	load_zone();
@@ -636,7 +683,7 @@ static void load(void)
 	cur.sound = snd_on();
 #ifdef SXLINUX
 	strcpy(word, "outline");
-	load_word(DRAG_FILE, word, sizeof(word));
+	load_pref(DRAG_PREF, word, sizeof(word));
 	cur.drag = !strcmp(word, "full");
 	netconf_load(&cur.net4);
 #endif
@@ -646,20 +693,6 @@ static void load(void)
 static int changed(void)
 {
 	return memcmp(&cur, &saved, sizeof(cur)) != 0 || dt_edited;
-}
-
-/* frames are drawn by the window manager: make it paint them again */
-static void repaint_frames(void)
-{
-	GR_WINDOW_INFO ri, ci;
-	GR_WINDOW_ID w;
-
-	GrGetWindowInfo(GR_ROOT_WINDOW_ID, &ri);
-	for (w = ri.child; w; w = ci.sibling) {
-		GrGetWindowInfo(w, &ci);
-		if (ci.mapped && ci.child)
-			GrClearArea(w, 0, 0, 0, 0, GR_TRUE);
-	}
 }
 
 #ifdef SXLINUX
@@ -676,22 +709,25 @@ static void apply(void)
 		dt_from_clock();	/* in the zone that was in use */
 
 	if (cur.wall != saved.wall)
-		save_word(WALL_FILE, walls[cur.wall]);
+		save_pref(WALL_PREF, walls[cur.wall]);
 	if (cur.color != saved.color) {
 		if (cur.color < 0)
-			save_word(COLOR_FILE, "auto");
+			save_pref(COLOR_PREF, "auto");
 		else {
 			snprintf(num, sizeof(num), "%d", cur.color);
-			save_word(COLOR_FILE, num);
+			save_pref(COLOR_PREF, num);
 		}
 	}
 	if (cur.look != saved.look)
-		save_word(LOOK_FILE, looks[cur.look]);
+		save_pref(LOOK_PREF, looks[cur.look]);
 #ifdef SXLINUX
-	if (cur.mouse != saved.mouse)
+	if (cur.mouse != saved.mouse) {
+		as_root(1);
 		save_word(MOUSE_FILE, mice[cur.mouse]);	/* rcS reads it */
-	if (cur.drag != saved.drag)	/* sxwin reads it at each drag */
-		save_word(DRAG_FILE, cur.drag ? "full" : "outline");
+		as_root(0);
+	}
+	if (cur.drag != saved.drag)
+		save_pref(DRAG_PREF, cur.drag ? "full" : "outline");
 	if (memcmp(&cur.net4, &saved.net4, sizeof(cur.net4)))
 		net_apply();
 #else
@@ -715,18 +751,23 @@ static void apply(void)
 	    cur.titlefont != saved.titlefont) {
 		if (cur.theme == THEME_CUSTOM) {
 			save_custom(cur.cols);
-			save_word(THEME_FILE, "custom");
+			save_pref(THEME_PREF, "custom");
 		} else
-			save_word(THEME_FILE, themes[cur.theme].name);
-		save_word(TITLE_FILE, cur.titlefont ? "large" : "normal");
+			save_pref(THEME_PREF, themes[cur.theme].name);
+		save_pref(TITLE_PREF, cur.titlefont ? "large" : "normal");
+#ifndef SXLINUX			/* the desktop does it, see below */
 		set_theme_colors(cur.cols);
-#ifdef SXLINUX
-		SxTitleFont(cur.titlefont);
-#endif
 		repaint_frames();
+#endif
+	}
+	if (cur.sound != saved.sound) {
+		save_pref(SOUND_PREF, cur.sound ? "on" : "off");
+		if (cur.sound)
+			snd_play("ding");	/* so the user hears it works */
 	}
 	if (cur.termfont != saved.termfont)
-		save_word(TERMFONT_FILE, cur.termfont ? "large" : "small");
+		save_pref(TERMFONT_PREF, cur.termfont ? "large" : "small");
+	as_root(1);
 	if (cur.net != saved.net) {
 		save_word(NETTIME_FILE, cur.net ? "on" : "off");
 #ifdef SXLINUX
@@ -738,11 +779,6 @@ static void apply(void)
 				run_wait("/usr/bin/killall", "ntpd", NULL);
 		}
 #endif
-	}
-	if (cur.sound != saved.sound) {
-		save_word(SOUND_FILE, cur.sound ? "on" : "off");
-		if (cur.sound)
-			snd_play("ding");	/* so the user hears it works */
 	}
 	if (cur.zone != saved.zone || cur.dst != saved.dst) {
 		char tz[16];
@@ -764,6 +800,7 @@ static void apply(void)
 		set_system_time(time(NULL) + (old_east - new_east) * 3600L);
 	}
 #endif
+	as_root(0);
 	dt_edited = 0;
 #ifdef SXLINUX
 	/* the same UTC in another zone: show the new local time */
@@ -1197,7 +1234,8 @@ static void draw_terminal_page(void)
 #define MOUSE_ROW	26
 
 #ifdef SXLINUX
-#define DRAG_Y		(MOUSE_Y + 150)	/* "Dragging a window shows" choices */
+#define DRAG_Y		(MOUSE_Y + (admin ? 150 : 22))	/* "Dragging a window
+							   shows" choices */
 #define DRAG_ROW	22
 static const char *const drag_labels[2] = {
 	"An outline (quicker)", "The whole window" };
@@ -1207,13 +1245,19 @@ static void draw_mouse_page(void)
 {
 	int i;
 
-	text(C_BLACK, 24, MOUSE_Y, "Use for pointing:");
-	for (i = 0; i < 3; i++)
-		radio_item(32, MOUSE_Y + 26 + i * MOUSE_ROW, mouse_labels[i], i == cur.mouse);
+	if (admin) {
+		text(C_BLACK, 24, MOUSE_Y, "Use for pointing:");
+		for (i = 0; i < 3; i++)
+			radio_item(32, MOUSE_Y + 26 + i * MOUSE_ROW, mouse_labels[i],
+				   i == cur.mouse);
+	}
 #ifdef SXLINUX
-	text(C_BLACK, 24, MOUSE_Y + 100, "The pointing choice counts from the next restart.");
-	hline(C_DKGRAY, 16, PANEL_X + PANEL_W - 12, DRAG_Y - 34);
-	hline(C_WHITE, 16, PANEL_X + PANEL_W - 12, DRAG_Y - 33);
+	if (admin) {
+		text(C_BLACK, 24, MOUSE_Y + 100,
+		     "The pointing choice counts from the next restart.");
+		hline(C_DKGRAY, 16, PANEL_X + PANEL_W - 12, DRAG_Y - 34);
+		hline(C_WHITE, 16, PANEL_X + PANEL_W - 12, DRAG_Y - 33);
+	}
 	text(C_BLACK, 24, DRAG_Y - 22, "Dragging a window by its title bar shows:");
 	for (i = 0; i < 2; i++)
 		radio_item(32, DRAG_Y + i * DRAG_ROW, drag_labels[i], i == cur.drag);
@@ -1867,7 +1911,9 @@ static void set_now(void)
 	text(C_BLACK, 20, NET_Y + 40, dt_status);
 	GrFlush();
 #ifdef SXLINUX
+	as_root(1);
 	r = ntp_once();
+	as_root(0);
 #else
 	r = run_wait(BINDIR "nettime", "-q", NULL);
 #endif
@@ -1967,6 +2013,7 @@ static void net_restart(void)
 		int fd = open("/dev/null", O_RDWR);
 
 		/* root for real: a shell may drop a setuid program's rights */
+		as_root(1);
 		setsid();
 		setgid(0);
 		setuid(0);
@@ -1983,8 +2030,10 @@ static void net_restart(void)
 
 static void net_apply(void)
 {
+	as_root(1);
 	if (netconf_save(&cur.net4) == 0)
 		net_restart();
+	as_root(0);
 }
 
 /* are the addresses right? If not, show the page and say which isn't */
@@ -2306,7 +2355,8 @@ static int tab_x(int i, int *w)
 	int x = PANEL_X + 2, k;
 
 	for (k = 0; k < i; k++)
-		x += text_width(tab_labels[k]) + TAB_PAD;
+		if (page_there(k))
+			x += text_width(tab_labels[k]) + TAB_PAD;
 	*w = text_width(tab_labels[i]) + TAB_PAD;
 	return x;
 }
@@ -2318,7 +2368,7 @@ static void draw_tabs(void)
 	fill(C_FACE, 0, 0, WIN_W, PANEL_Y);
 	for (i = 0; i < NPAGES; i++) {
 		x = tab_x(i, &w);
-		if (i == page)
+		if (i == page || !page_there(i))
 			continue;
 		hline(C_WHITE, x + 2, x + w - 3, TAB_Y + 2);
 		vline(C_WHITE, x, TAB_Y + 4, PANEL_Y - 1);
@@ -2412,9 +2462,19 @@ static void draw_all(void)
 	}
 }
 
+/* Left and Right: the page beside this one */
+static int next_page(int dir)
+{
+	int p = page + dir;
+
+	while (p > 0 && p < NPAGES - 1 && !page_there(p))
+		p += dir;
+	return p;
+}
+
 static void set_page(int p)
 {
-	if (p < 0 || p >= NPAGES || p == page)
+	if (!page_there(p) || p == page)
 		return;
 	commit_edit();
 	drop_forget();
@@ -2464,8 +2524,10 @@ static void choice_changed(const struct choice *old)
 #endif
 		break;
 	case P_MOUSE:
-		radio(32, MOUSE_Y + 27 + old->mouse * MOUSE_ROW, 0);
-		radio(32, MOUSE_Y + 27 + cur.mouse * MOUSE_ROW, 1);
+		if (admin) {
+			radio(32, MOUSE_Y + 27 + old->mouse * MOUSE_ROW, 0);
+			radio(32, MOUSE_Y + 27 + cur.mouse * MOUSE_ROW, 1);
+		}
 #ifdef SXLINUX
 		radio(32, DRAG_Y + 1 + old->drag * DRAG_ROW, 0);
 		radio(32, DRAG_Y + 1 + cur.drag * DRAG_ROW, 1);
@@ -2511,7 +2573,7 @@ static void page_click(int x, int y)
 #endif
 		break;
 	case P_MOUSE:
-		for (i = 0; i < 3; i++)
+		for (i = 0; i < 3 && admin; i++)
 			if (in_rect(x, y, 28, MOUSE_Y + 24 + i * MOUSE_ROW, 240, MOUSE_ROW - 4))
 				cur.mouse = i;
 #ifdef SXLINUX
@@ -2545,7 +2607,12 @@ static void page_key(int dir)
 	case P_DESKTOP:	v = &cur.wall;	n = nwalls;	break;
 	case P_COLORS:	v = &cur.theme;	n = NTHEMES + 1; break;
 	case P_TERMINAL: v = &cur.look;	n = 3;		break;
-	case P_MOUSE:	v = &cur.mouse;	n = 3;		break;
+	case P_MOUSE:	v = &cur.mouse;	n = 3;
+#ifdef SXLINUX
+		if (!admin)
+			v = &cur.drag, n = 2;
+#endif
+		break;
 	case P_DATETIME:	/* the time zone, without painting the page */
 		spin_field(S_ZONE, dir);
 		return;
@@ -2609,7 +2676,7 @@ static void button_down(int x, int y)
 		 */
 		int tx = tab_x(b, &w);
 
-		if (in_rect(x, y, tx, TAB_Y, w, TAB_H)) {
+		if (page_there(b) && in_rect(x, y, tx, TAB_Y, w, TAB_H)) {
 			set_page(b);
 			return;
 		}
@@ -2672,6 +2739,10 @@ int main(int argc, char **argv)
 	GR_EVENT ev;
 	int i;
 
+#ifdef SXLINUX
+	who_is_it();
+	umask(022);
+#endif
 	if (GrOpen() < 0) {
 		fprintf(stderr, "sxset: cannot open Nano-X\n");
 		return 1;
@@ -2682,7 +2753,7 @@ int main(int argc, char **argv)
 	}
 	if (argc > 1)
 		for (i = 0; i < NPAGES; i++)
-			if (!strcmp(argv[1], page_names[i]))
+			if (!strcmp(argv[1], page_names[i]) && page_there(i))
 				page = i;
 	GrGetScreenInfo(&si);
 	scr_w = si.cols;
@@ -2781,8 +2852,8 @@ int main(int argc, char **argv)
 				if (page == P_DATETIME)
 					start_edit(S_DAY);
 				break;
-			case MWKEY_LEFT:	set_page(page - 1); break;
-			case MWKEY_RIGHT:	set_page(page + 1); break;
+			case MWKEY_LEFT:	set_page(next_page(-1)); break;
+			case MWKEY_RIGHT:	set_page(next_page(1)); break;
 			case MWKEY_UP:		page_key(-1); break;
 			case MWKEY_DOWN:	page_key(1); break;
 			case '\r':

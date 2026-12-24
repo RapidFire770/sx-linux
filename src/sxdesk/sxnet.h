@@ -7,6 +7,7 @@
  *   net_write_all(fd, buf, n);                     0, or -1 if cut off
  *   n = net_reply(fd, buf, size, why, sizeof(why)); body bytes so far,
  *                                    or -1 with the server's reason in why
+ *   net_code                       the last reply's number, such as 404
  *
  * On ELKS, ktcp gives programs TCP only; names are looked up with
  * in_gethostbyname (an address like 192.168.1.20 works without DNS). The
@@ -121,6 +122,8 @@ SXNET_FN int net_write_all(int fd, const char *p, int n)
 	return 0;
 }
 
+static __attribute__((unused)) int net_code;
+
 /*
  * Read the reply's status line and headers. Whatever of the body came with
  * them is moved to the start of buf; returns its length. If the reply isn't
@@ -139,6 +142,7 @@ SXNET_FN int net_reply(int fd, char *buf, int size, char *why, int wsize)
 			break;
 	}
 	buf[len] = '\0';
+	net_code = 0;
 	p = strstr(buf, "\r\n\r\n");
 	if (strncmp(buf, "HTTP/", 5) || !p) {
 		snprintf(why, wsize, "The server sent something unexpected");
@@ -146,7 +150,7 @@ SXNET_FN int net_reply(int fd, char *buf, int size, char *why, int wsize)
 	}
 	hlen = (int)(p - buf) + 4;
 	p = strchr(buf, ' ');
-	code = p ? atoi(p + 1) : 0;
+	code = net_code = p ? atoi(p + 1) : 0;
 	if (code != 200) {
 		while (len < size - 1 && (n = read(fd, buf + len, size - 1 - len)) > 0)
 			len += n;	/* the rest: the server's own words */

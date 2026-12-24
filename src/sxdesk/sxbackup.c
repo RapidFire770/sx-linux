@@ -1,43 +1,41 @@
 /*
- * sxbackup - Backup: save the laptop's settings and files on the store
- * server (tools/store-server.py on a PC), and put them back.
+ * sxbackup - Backup: save the user's files, and for an administrator the
+ * whole laptop's, on the store server (tools/store-server.py on a PC) or a
+ * USB stick, and put them back.
  *
- * Back Up Now sends one tar file over the network (HTTP PUT, chunked, so
- * it is made as it goes and needs no space on the laptop). It holds:
+ * Every user has backups of their own. A standard user's holds their home
+ * folder, with their settings in it. An administrator picks the parts:
+ * their own home folder, the other users', /etc, the Store's programs and
+ * the rest of /data. bkfiles.c saves and restores the files; its header
+ * comment says how that stays safe. The program is setuid root for that
+ * (rcS makes it so); bk_whoami() gives root up when a standard user runs it.
  *
- *   Settings     /etc, /bootopts and the home folder /root
- *   Files        everything on the data partition /data (your files and
- *                the programs installed from the Store), but not the Trash
+ * Back Up Now sends one tar file over the network (HTTP PUT, chunked, so it
+ * is made as it goes and needs no space on the laptop). Its name is the date
+ * and the letters of its parts (BK_LETTERS): 261224-1915_hospf. Without
+ * letters it is from before 2026-12-24, when a backup always was everything.
  *
- * The server keeps it as backups/<YYMMDD-HHMM>.tar in its folder and lists
- * them in backups.txt. Restore downloads the chosen one and writes each
- * file back where it came from, replacing what is there; files that are
- * not in the backup are left alone. Restart afterwards so every program
- * reads the restored settings.
+ * The server keeps each user's backups apart and asks for their password,
+ * which the first backup sets. It is asked for once and never stored: what
+ * goes to the server (X-Backup-Key), and stays on the laptop in
+ * ~/.sxbackup.key (root: /etc/sxbackup.key), is a hash of it. On a new card
+ * the server says 401, and Backup asks for the password again. Backups from
+ * before the users were everybody's; an administrator is offered to take
+ * them over (ask_adopt).
  *
- * The server is the Store's (/etc/sxstore.conf, set with Server... in the
- * Store).
+ * On a USB stick, which only administrators can use (sxusb.h), it is
+ * sxbackup/NAME-USER.tar, without a password. Backup mounts the stick itself
+ * and unmounts it again when done if it wasn't mounted before, so the stick
+ * can be pulled out right after.
  *
- * Or the same tar file goes on a USB stick (the choice at the top), as
- * sxbackup/MMDDHHMM.tar: the stick is FAT and ELKS writes 8.3 names only,
- * so the year is in the file's date, which the list shows. Backup mounts
- * the stick itself (sxusb.h) and unmounts it again when done if it wasn't
- * mounted before, so the stick can be pulled out right after.
- *
- * Delete... removes the chosen backup (asks first). On the server it is
- * moved to backups/deleted/ (DELETE /backups/<name>.tar), so a slip can be
- * undone on the PC; on the USB stick the file is removed.
+ * Delete... removes the chosen backup (asks first). The server moves it to a
+ * folder deleted, so a slip can be undone on the PC; on the USB stick the
+ * file is removed.
  *
  * Keys: Up/Down choose a backup, Enter restores it and Delete deletes it
  * (both ask first), Ctrl+R (or F5) reads the list again.
  *
- * SX-Linux (#ifdef SXLINUX): there is no /bootopts, so Settings is /etc,
- * /root and the users' homes in /home (with each file's owner, and the
- * links to homes on /data), and the USB stick choice is only there with the USB chip
- * (usb_present()). /etc
- * also holds the start-up scripts, which come with the system (a System
- * Update replaces them): they are not backed up or restored, so an older
- * backup can't undo an update.
+ * It came from SX-ELKS, where one user (root) saved everything.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,16 +46,16 @@
 #include <signal.h>
 #include <time.h>
 #include <dirent.h>
+#include <crypt.h>
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <utime.h>
+#include <sys/time.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#ifndef ELKS
 #include <netdb.h>
-#endif
 #include "nano-X.h"
+#include "bkfiles.h"
 
 #define CONF_FILE	"/etc/sxstore.conf"	/* the Store's server */
 #define PID_ENV		"SXDESK_PID"
@@ -66,33 +64,35 @@
 #define C_DKGRAY	GR_RGB(128, 128, 128)
 #define C_FACE		GR_RGB(192, 192, 192)
 #define C_WHITE		GR_RGB(255, 255, 255)
-#define C_NAVY		GR_RGB(0, 0, 128)
+#define C_MAROON	GR_RGB(128, 0, 0)
 
 #define WIN_W		440
-#define WIN_H		322
+#define WIN_H		(STAT_Y + 18)
 #define BTN_W		110
 #define BTN_H		24
 #define TOP_H		24
-#define CHK_Y		54		/* the two check boxes */
+#define CHK_Y		54		/* the parts, one row each */
 #define CHK_H		20
-#define BAK_Y		(CHK_Y + 2 * CHK_H + 6)
+#define BAK_Y		(CHK_Y + (bk_me.admin ? BK_N : 1) * CHK_H + 6)
 #define LIST_LBL	(BAK_Y + BTN_H + 14)
 #define LIST_Y		(LIST_LBL + 18)
 #define ROW_H		18
 #define ROWS		6
 #define LIST_H		(ROWS * ROW_H + 4)
 #define RES_Y		(LIST_Y + LIST_H + 6)
-#define STAT_Y		(WIN_H - 18)
+#define STAT_Y		(RES_Y + BTN_H + 8)
 #define DEL_X		(16 + BTN_W + 8)	/* Delete... and Refresh, after Restore... */
 #define REF_X		(DEL_X + BTN_W + 8)
 
 #define PATHLEN		128
-#define MAXBK		24
+#define MAXBK		60
 
 struct bk {
-	char name[26];
-	char kb[8];
+	char name[64];
+	char kb[14];
 	char date[18];
+	char user[32];		/* USB: whose it is, "" if the name doesn't say */
+	int parts;
 	long t;			/* USB: the file's date, for newest first */
 };
 
@@ -101,7 +101,7 @@ static GR_GC_ID gc;
 static int font_h = 13;
 static char server[48];
 static char status[80];
-static int want_set = 1, want_data = 1;
+static int want = BK_ALL;		/* the parts to save */
 static int to_usb;			/* where to: 0 the server, 1 a USB stick */
 static struct bk bks[MAXBK];
 static int nbk, sel, top;
@@ -111,6 +111,7 @@ static int nbk, sel, top;
 #include "sxusb.h"
 #include "sxradio.h"
 #include "sxtheme.h"
+#include "sxfield.h"
 
 #define USB_BAK		USB_DIR "/sxbackup"
 #define USB_X		(WIN_W - 120)	/* the "USB stick" choice */
@@ -173,19 +174,101 @@ static void button(GR_WINDOW_ID w, int x, int y, int wd, const char *label, int 
 	     y + (BTN_H - font_h) / 2, label);
 }
 
-static void checkbox(int x, int y, int on, const char *label)
+static void checkbox(GR_WINDOW_ID w, int x, int y, int on, const char *label)
 {
-	fill(win, C_WHITE, x + 2, y + 2, 9, 9);
-	sunken(win, x, y, 13, 13);
+	fill(w, C_WHITE, x + 2, y + 2, 9, 9);
+	sunken(w, x, y, 13, 13);
 	if (on) {
 		int i;
 
 		for (i = 0; i < 3; i++) {	/* a tick */
-			line(win, C_BLACK, x + 3, y + 5 + i, x + 5, y + 7 + i);
-			line(win, C_BLACK, x + 5, y + 7 + i, x + 9, y + 3 + i);
+			line(w, C_BLACK, x + 3, y + 5 + i, x + 5, y + 7 + i);
+			line(w, C_BLACK, x + 5, y + 7 + i, x + 9, y + 3 + i);
 		}
 	}
-	text(win, C_BLACK, x + 20, y + (13 - font_h) / 2, label);
+	text(w, C_BLACK, x + 20, y + (13 - font_h) / 2, label);
+}
+
+/* ---------- the parts of a backup ---------- */
+
+/* a part (0 to BK_N - 1) in words, beside its check box */
+static const char *part_label(int i)
+{
+	static char buf[80];
+
+	switch (1 << i) {
+	case BK_ME:
+		if (bk_me.uid == 0)
+			return "My files (/root)";
+		snprintf(buf, sizeof(buf), "My settings and files (/home/%s)", bk_me.name);
+		return buf;
+	case BK_HOMES:
+		return bk_me.uid == 0 ? "The users' settings and files (/home)" :
+			"The other users' settings and files (/home, /root)";
+	case BK_ETC:
+		return "The laptop's settings and the accounts (/etc)";
+	case BK_PROGS:
+		return "Programs from the Store";
+	}
+	return "Shared files, such as music (/data), not the Trash";
+}
+
+/* what a backup holds, for the list */
+static const char *parts_text(const struct bk *b)
+{
+	static const char *const name[BK_N] = {
+		"my files", "others' files", "settings", "programs", "shared files"
+	};
+	static char buf[100];
+	int i, n = 0, off = 0;
+
+	for (i = 0; i < BK_N; i++) {
+		n += b->parts >> i & 1;
+		if (!(b->parts >> i & 1))
+			off = i;
+	}
+	if (n == BK_N)
+		return "Everything";
+	if (n == BK_N - 1) {
+		snprintf(buf, sizeof(buf), "All but %s", name[off]);
+		return buf;
+	}
+	if (b->parts == BK_HOMES && b->user[0] && strcmp(b->user, bk_me.name)) {
+		snprintf(buf, sizeof(buf), "%s's files", b->user);
+		return buf;
+	}
+	buf[0] = '\0';
+	for (i = 0; i < BK_N; i++)
+		if (b->parts >> i & 1)
+			sprintf(buf + strlen(buf), "%s%s", buf[0] ? ", " : "", name[i]);
+	if (buf[0] >= 'a')
+		buf[0] -= 'a' - 'A';
+	return buf;
+}
+
+/* the parts, from the letters in a backup's name */
+static void read_name(struct bk *b)
+{
+	const char *p = strchr(b->name, '_'), *l;
+
+	b->parts = 0;
+	b->user[0] = '\0';
+	while (p && *++p && (l = strchr(BK_LETTERS, *p)) != NULL)
+		b->parts |= 1 << (l - BK_LETTERS);
+	if (!b->parts)			/* from before the parts */
+		b->parts = BK_ALL;
+	else if (to_usb && *p == '-') {
+		snprintf(b->user, sizeof(b->user), "%.31s", p + 1);
+		if (strcmp(b->user, bk_me.name)) {
+			/* their "my" and "others'" files are not this user's */
+			if (b->parts & BK_HOMES)
+				b->parts |= BK_ME;
+			else if (b->parts & BK_ME)
+				b->parts ^= BK_ME | BK_HOMES;
+		}
+	}
+	if (!bk_me.admin)		/* made when this user was one */
+		b->parts &= BK_ME;
 }
 
 /* ---------- the window ---------- */
@@ -199,8 +282,7 @@ static void draw_status(void)
 
 static void set_status(const char *s)
 {
-	strncpy(status, s, sizeof(status) - 1);
-	status[sizeof(status) - 1] = '\0';
+	snprintf(status, sizeof(status), "%s", s);
 	draw_status();
 	GrFlush();
 }
@@ -208,18 +290,16 @@ static void set_status(const char *s)
 static void draw_top(void)
 {
 	char buf[80];
+	int i;
 
 	fill(win, C_FACE, 0, 0, WIN_W, LIST_Y);
 	if (server[0])
 		snprintf(buf, sizeof(buf), "Server %.30s", server);
 	else
 		strcpy(buf, "Server (none set yet)");
-#ifdef SXLINUX
-	if (!usb_present())	/* no USB chip: the server is the only place */
+	if (!bk_me.admin || !usb_present())	/* the server is the only place */
 		text(win, C_BLACK, 8, (TOP_H - font_h) / 2 + 2, buf);
-	else
-#endif
-	{
+	else {
 		sx_radio(win, gc, 8, (TOP_H - 12) / 2 + 2, !to_usb);
 		text(win, C_BLACK, 26, (TOP_H - font_h) / 2 + 2, buf);
 		sx_radio(win, gc, USB_X, (TOP_H - 12) / 2 + 2, to_usb);
@@ -229,15 +309,14 @@ static void draw_top(void)
 	line(win, C_WHITE, 4, TOP_H + 3, WIN_W - 5, TOP_H + 3);
 	text(win, C_BLACK, 8, TOP_H + 10, to_usb ? "Back up to the USB stick:" :
 	     "Back up to the server:");
-#ifdef SXLINUX
-	checkbox(16, CHK_Y, want_set, "Settings (/etc) and the home folders (/root, /home)");
-#else
-	checkbox(16, CHK_Y, want_set, "Settings (/etc, /bootopts) and the home folder (/root)");
-#endif
-	checkbox(16, CHK_Y + CHK_H, want_data, "Files on the data partition (/data), not the Trash");
-	button(win, 16, BAK_Y, BTN_W, "Back Up Now", (to_usb || server[0]) && (want_set || want_data));
+	if (bk_me.admin)
+		for (i = 0; i < BK_N; i++)
+			checkbox(win, 16, CHK_Y + i * CHK_H, want >> i & 1, part_label(i));
+	else				/* nothing to choose */
+		text(win, C_BLACK, 16, CHK_Y + (13 - font_h) / 2, part_label(0));
+	button(win, 16, BAK_Y, BTN_W, "Back Up Now", (to_usb || server[0]) && want);
 	text(win, C_BLACK, 8, LIST_LBL, to_usb ? "Backups on the USB stick:" :
-	     "Backups on the server:");
+	     "My backups on the server:");
 }
 
 static void draw_row(int i)
@@ -250,10 +329,11 @@ static void draw_row(int i)
 	fill(win, i == sel && i < nbk ? C_SEL : C_WHITE, 10, y, WIN_W - 20, ROW_H);
 	if (i >= nbk)
 		return;
+	y += (ROW_H - font_h) / 2;
 	fg = i == sel ? C_SELTEXT : C_BLACK;
-	text(win, fg, 16, y + (ROW_H - font_h) / 2, bks[i].date);
-	text(win, fg, 170, y + (ROW_H - font_h) / 2, bks[i].name);
-	text(win, fg, WIN_W - 90, y + (ROW_H - font_h) / 2, bks[i].kb);
+	text(win, fg, 16, y, bks[i].date);
+	text(win, fg, 126, y, bks[i].parts ? parts_text(&bks[i]) : "Not my files");
+	text(win, fg, WIN_W - 18 - text_width(bks[i].kb), y, bks[i].kb);
 }
 
 static void draw_list(void)
@@ -268,7 +348,7 @@ static void draw_list(void)
 static void draw_bottom(void)
 {
 	fill(win, C_FACE, 0, RES_Y, WIN_W, STAT_Y - RES_Y);
-	button(win, 16, RES_Y, BTN_W, "Restore...", sel < nbk);
+	button(win, 16, RES_Y, BTN_W, "Restore...", sel < nbk && bks[sel].parts);
 	button(win, DEL_X, RES_Y, BTN_W, "Delete...", sel < nbk);
 	button(win, REF_X, RES_Y, BTN_W, "Refresh", to_usb || server[0]);
 }
@@ -307,6 +387,67 @@ static void select_row(int i)
 	draw_bottom();
 }
 
+/* ---------- the password for the backups on the server ---------- */
+
+static char bkey[64];			/* what the server gets; "" if not known */
+
+/* the key file is the user's: as root, reading it could follow a link */
+static void as_user(int on)
+{
+	if (bk_me.admin && seteuid(on ? bk_me.uid : 0) < 0)
+		_exit(1);
+}
+
+static void load_key(void)
+{
+	int fd, n = 0;
+
+	as_user(1);
+	fd = open(bk_keyfile(), O_RDONLY | O_NOFOLLOW);
+	if (fd >= 0) {
+		n = read(fd, bkey, sizeof(bkey) - 1);
+		close(fd);
+	}
+	as_user(0);
+	bkey[n > 0 ? n : 0] = '\0';
+	bkey[strspn(bkey, "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")] = '\0';
+}
+
+static void save_key(void)
+{
+	int fd;
+
+	as_user(1);
+	unlink(bk_keyfile());
+	fd = open(bk_keyfile(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+	if (fd >= 0) {
+		if (write(fd, bkey, strlen(bkey)) < 0)
+			;		/* no room: it is asked for again */
+		close(fd);
+	}
+	as_user(0);
+}
+
+/*
+ * The key for a password: SHA-256 crypt as for signing in, about 3 s on the
+ * laptop. The user's name is the salt, so that the same password gives the
+ * same key on a new card.
+ */
+static void make_key(const char *pw, char *out)
+{
+	char salt[40];
+	const char *h;
+	char *p;
+
+	snprintf(salt, sizeof(salt), "$5$rounds=1000$bk%.14s$", bk_me.name);
+	for (p = salt + 15; *p; p++)	/* only letters, digits, . and / */
+		if (*p == '_' || *p == '-')
+			*p = *p == '_' ? '.' : '/';
+	h = crypt(pw, salt);
+	h = h ? strrchr(h, '$') : NULL;
+	snprintf(out, sizeof(bkey), "%s", h ? h + 1 : "");
+}
+
 /* ---------- HTTP ---------- */
 
 static char host[40];
@@ -337,18 +478,23 @@ static int read_reply(int fd, char *buf, int size)
 	return n;
 }
 
-/* ---------- the list of backups ---------- */
-
-static char *field(char *s, char *out, int max)
+/* ask for something of this user's; the connection, or -1 (status says why) */
+static int request(const char *what, const char *name, const char *more)
 {
-	int n = strcspn(s, "|\r\n");
+	char req[320];
+	int fd = open_server();
 
-	if (n >= max)
-		n = max - 1;
-	memcpy(out, s, n);
-	out[n] = '\0';
-	s += strcspn(s, "|\r\n");
-	return *s == '|' ? s + 1 : s;
+	if (fd < 0)
+		return -1;
+	snprintf(req, sizeof(req), "%s /backups/%s/%s HTTP/1.%d\r\nHost: %s\r\n%s%s%s%s\r\n",
+	         what, bk_me.name, name, !strcmp(what, "PUT"), host,
+	         bkey[0] ? "X-Backup-Key: " : "", bkey, bkey[0] ? "\r\n" : "", more);
+	if (write_all(fd, req, strlen(req)) < 0) {
+		close(fd);
+		set_status("The server closed the connection");
+		return -1;
+	}
+	return fd;
 }
 
 /* ---------- the USB stick ---------- */
@@ -380,11 +526,31 @@ static void usb_close(void)
 	usb_ours = 0;
 }
 
+/* ---------- the list of backups ---------- */
+
+static int nold;			/* backups there from before the users */
+static int answers;			/* the server gave the list the last time */
+
+static char *field(char *s, char *out, int max)
+{
+	int n = strcspn(s, "|\r\n");
+
+	snprintf(out, max, "%.*s", n, s);
+	return s[n] == '|' ? s + n + 1 : s + n;
+}
+
+static void size_text(char *out, int max, long kb)
+{
+	if (kb < 10000)
+		snprintf(out, max, "%ld KB", kb);
+	else
+		snprintf(out, max, "%ld MB", (kb + 512) / 1024);
+}
+
 static void load_usb_list(void)
 {
 	char path[PATHLEN];
 	struct stat st;
-	struct tm *tm;
 	struct bk b;
 	DIR *d;
 	struct dirent *e;
@@ -400,12 +566,11 @@ static void load_usb_list(void)
 		snprintf(path, sizeof(path), "%s/%s", USB_BAK, e->d_name);
 		if (stat(path, &st) < 0)
 			continue;
-		memcpy(b.name, e->d_name, n - 4);
-		b.name[n - 4] = '\0';
-		snprintf(b.kb, sizeof(b.kb), "%ld KB", (long)((st.st_size + 1023) / 1024));
+		snprintf(b.name, sizeof(b.name), "%.*s", n - 4, e->d_name);
+		size_text(b.kb, sizeof(b.kb), (long)((st.st_size + 1023) / 1024));
 		b.t = st.st_mtime;
-		tm = localtime(&st.st_mtime);
-		strftime(b.date, sizeof(b.date), "%Y-%m-%d %H:%M", tm);
+		strftime(b.date, sizeof(b.date), "%Y-%m-%d %H:%M", localtime(&st.st_mtime));
+		read_name(&b);
 		for (i = nbk; i > 0 && bks[i - 1].t < b.t; i--)	/* newest first */
 			bks[i] = bks[i - 1];
 		bks[i] = b;
@@ -421,405 +586,261 @@ static void load_usb_list(void)
 		strcpy(status, "No backups on the USB stick yet");
 }
 
-static void load_list(void)
+/* read this user's list from the server; status says how it went */
+enum { L_FAILED, L_OK, L_PASSWORD };	/* L_PASSWORD: bkey is wrong or missing */
+
+static int fetch_list(void)
 {
-	static char buf[1536];
-	char req[128], *p, *e;
+	static char buf[4096];
+	char kb[14], *p, *e;
 	int fd, n, len;
 
-	nbk = 0;
-	sel = top = 0;
-	if (to_usb) {
-		load_usb_list();
-		draw_all();
-		return;
-	}
-	if (!server[0]) {
-		strcpy(status, "No server yet: set it with Server... in the Store");
-		draw_all();
-		return;
-	}
+	nbk = nold = answers = 0;
 	set_status("Reading the list of backups...");
-	fd = open_server();
-	if (fd < 0) {
-		draw_all();
-		return;
-	}
-	snprintf(req, sizeof(req), "GET /backups.txt HTTP/1.0\r\nHost: %s\r\n\r\n", host);
-	len = -1;
-	if (write_all(fd, req, strlen(req)) == 0)
-		len = read_reply(fd, buf, sizeof(buf));
+	fd = request("GET", "list.txt", "");
+	if (fd < 0)
+		return L_FAILED;
+	len = read_reply(fd, buf, sizeof(buf));
 	while (len >= 0 && len < (int)sizeof(buf) - 1 &&
 	       (n = read(fd, buf + len, sizeof(buf) - 1 - len)) > 0)
 		len += n;
 	close(fd);
-	if (len < 0) {
-		draw_all();
-		return;
+	if (len < 0 && net_code == 401)
+		return L_PASSWORD;
+	if (len >= 0)
+		buf[len] = '\0';
+	if (net_code == 404 || (len >= 0 && strncmp(buf, "?|", 2))) {
+		set_status("The store server on the PC is too old: update it there");
+		return L_FAILED;
 	}
-	buf[len] = '\0';
+	if (len < 0)
+		return L_FAILED;
 	for (p = buf; *p && nbk < MAXBK; p = e) {
 		struct bk *b = &bks[nbk];
-		char kb[8];
 
 		e = strchr(p, '\n');
-		e = e ? e + 1 : p + strlen(p);
+		if (!e)			/* cut off: the list is longer than buf */
+			break;
+		e++;
 		p = field(p, b->name, sizeof(b->name));
 		p = field(p, kb, sizeof(kb));
 		field(p, b->date, sizeof(b->date));
-		if (!b->name[0])
-			continue;
-		snprintf(b->kb, sizeof(b->kb), "%s KB", kb);
-		nbk++;
+		if (!strcmp(b->name, "?"))	/* the first line: see store-server.py */
+			nold = atoi(b->date);
+		else if (b->name[0]) {
+			size_text(b->kb, sizeof(b->kb), atol(kb));
+			read_name(b);
+			nbk++;
+		}
 	}
 	if (nbk)
 		snprintf(status, sizeof(status), "%d backup%s on the server", nbk,
 		         nbk == 1 ? "" : "s");
 	else
 		strcpy(status, "No backups on the server yet");
+	answers = 1;
+	return L_OK;
+}
+
+static void ask_password(int choose, void (*then)(void));
+static void ask_adopt(void);
+
+static void load_list(void)
+{
+	int r = L_FAILED;
+
+	nbk = sel = top = 0;
+	if (to_usb)
+		load_usb_list();
+	else if (!server[0])
+		strcpy(status, "No server yet: set it with Server... in the Store");
+	else
+		r = fetch_list();
+	if (r == L_PASSWORD)
+		strcpy(status, "Your backups on the server have a password");
 	draw_all();
+	if (r == L_PASSWORD)
+		ask_password(0, load_list);
+	else if (r == L_OK && nold && bk_me.admin)
+		ask_adopt();
+}
+
+/*
+ * Is the server there, and a key for it? Without a key ask for the password,
+ * or for a new one if the server has none yet, and call then() once there is.
+ */
+static int have_key(void (*then)(void))
+{
+	int r;
+
+	if (bkey[0] && answers)
+		return 1;
+	r = fetch_list();
+	draw_all();
+	if (r == L_OK && bkey[0])
+		return 1;
+	if (r != L_FAILED)
+		ask_password(r == L_OK, then);
+	return 0;
 }
 
 /* ---------- backing up: a tar file, sent as it is made ---------- */
 
 static int sock;			/* the server, or the file on the stick */
-static char obuf[1024];
+static char obuf[8 + 8192 + 2];		/* a chunk: its size, the data, CR LF */
 static int olen;
-static long sent, next_show;
-static int nfiles, nskipped, net_err;
+static long long moved;			/* bytes of the tar file so far */
+static struct timeval shown;		/* when the status said so last */
 
-static void flush_chunk(void)
+/* say how far it is, twice a second at most */
+static void progress(const char *what)
 {
-	char head[8];
+	struct timeval now;
+	char msg[80];
 
-	if (olen == 0 || net_err)
+	gettimeofday(&now, NULL);
+	if (now.tv_sec == shown.tv_sec && now.tv_usec / 500000 == shown.tv_usec / 500000)
 		return;
-	if (to_usb) {			/* a plain file */
-		if (write_all(sock, obuf, olen) < 0)
-			net_err = 1;
-		olen = 0;
-		return;
-	}
-	snprintf(head, sizeof(head), "%x\r\n", olen);
-	if (write_all(sock, head, strlen(head)) < 0 || write_all(sock, obuf, olen) < 0 ||
-	    write_all(sock, "\r\n", 2) < 0)
-		net_err = 1;
-	olen = 0;
+	shown = now;
+	snprintf(msg, sizeof(msg), "%s... %lld KB, %d files", what, moved / 1024, bk_nfiles);
+	set_status(msg);
 }
 
-static void out(const char *p, int n)
+static int send_chunk(void)
+{
+	char head[9];
+	int n = olen;
+
+	olen = 0;
+	if (!n)
+		return 0;
+	if (to_usb)			/* a plain file */
+		return write_all(sock, obuf + 8, n);
+	snprintf(head, sizeof(head), "%06x\r\n", n);
+	memcpy(obuf, head, 8);
+	memcpy(obuf + 8 + n, "\r\n", 2);
+	return write_all(sock, obuf, n + 10);
+}
+
+int bk_put(const char *p, int n)
 {
 	int k;
 
-	sent += n;
+	moved += n;
 	while (n > 0) {
-		k = sizeof(obuf) - olen;
+		k = 8192 - olen;
 		if (k > n)
 			k = n;
-		memcpy(obuf + olen, p, k);
+		memcpy(obuf + 8 + olen, p, k);
 		olen += k;
 		p += k;
 		n -= k;
-		if (olen == sizeof(obuf))
-			flush_chunk();
+		if (olen == 8192) {
+			if (send_chunk() < 0)
+				return -1;
+			progress("Backing up");
+		}
 	}
-	if (sent >= next_show) {
-		char msg[64];
-
-		snprintf(msg, sizeof(msg), "Backing up... %ld KB, %d files", sent / 1024, nfiles);
-		set_status(msg);
-		next_show = sent + 16384;
-	}
-}
-
-static void octal(char *p, int width, unsigned long v)
-{
-	p[--width] = '\0';
-	while (width-- > 0) {
-		p[width] = '0' + (v & 7);
-		v >>= 3;
-	}
-}
-
-#ifdef SXLINUX
-static const char *tar_link;	/* tar_header: a link to this */
-#endif
-
-/* a ustar header for path (without the leading /) */
-static int tar_header(const char *path, struct stat *st, int dir)
-{
-	char h[512];
-	unsigned int sum = 0;
-	int len = strlen(path), i, cut = 0;
-
-	memset(h, 0, sizeof(h));
-	if (len > 99) {			/* the start goes in the prefix field */
-		for (i = len - 1; i > 0; i--)
-			if (path[i] == '/' && len - i - 1 <= 99 && i <= 155) {
-				cut = i;
-				break;
-			}
-		if (!cut)
-			return -1;
-		memcpy(h + 345, path, cut);
-		strcpy(h, path + cut + 1);
-	} else
-		strcpy(h, path);
-	octal(h + 100, 8, st->st_mode & 07777);
-#ifdef SXLINUX			/* a user's files stay theirs */
-	octal(h + 108, 8, st->st_uid);
-	octal(h + 116, 8, st->st_gid);
-#else
-	octal(h + 108, 8, 0);
-	octal(h + 116, 8, 0);
-#endif
-	octal(h + 124, 12, dir ? 0L : (unsigned long)st->st_size);
-	octal(h + 136, 12, (unsigned long)st->st_mtime);
-	h[156] = dir ? '5' : '0';
-#ifdef SXLINUX
-	if (tar_link) {
-		h[156] = '2';
-		octal(h + 124, 12, 0L);
-		strncpy(h + 157, tar_link, 100);
-	}
-#endif
-	memcpy(h + 257, "ustar", 6);
-	memcpy(h + 263, "00", 2);
-	strcpy(h + 265, "root");
-	strcpy(h + 297, "root");
-	memset(h + 148, ' ', 8);
-	for (i = 0; i < 512; i++)
-		sum += (unsigned char)h[i];
-	octal(h + 148, 7, sum);
-	out(h, 512);
 	return 0;
-}
-
-static void add_file(const char *path, struct stat *st)
-{
-	char buf[512];
-	long left = st->st_size;
-	int fd = open(path, O_RDONLY), n;
-
-	if (fd < 0) {
-		nskipped++;
-		return;
-	}
-	if (tar_header(path + 1, st, 0) < 0) {
-		close(fd);
-		nskipped++;
-		return;
-	}
-	while (left > 0 && !net_err) {
-		n = read(fd, buf, sizeof(buf));
-		if (n <= 0)		/* shorter than it said: fill with zeros */
-			n = 0;
-		if (n < (int)sizeof(buf))
-			memset(buf + n, 0, sizeof(buf) - n);
-		out(buf, 512);		/* whole blocks: the padding comes too */
-		left -= 512;
-	}
-	close(fd);
-	nfiles++;
-}
-
-#ifdef SXLINUX
-/* the system's own files in /etc: a System Update brings them */
-static int system_file(const char *path)
-{
-	return !strcmp(path, "/etc/init.d") || !strncmp(path, "/etc/init.d/", 12) ||
-	       !strcmp(path, "/etc/inittab") || !strcmp(path, "/etc/profile") ||
-	       !strcmp(path, "/etc/sxsys.ver") || !strcmp(path, "/etc/sx-version");
-}
-#endif
-
-static int skip_path(const char *path)
-{
-#ifdef SXLINUX
-	if (system_file(path))
-		return 1;
-#endif
-	return !strcmp(path, "/data/trash") || !strcmp(path, "/data/store.tar") ||
-	       !strcmp(path, "/etc/mtab");
-}
-
-static void walk(char *path)
-{
-	struct stat st;
-	DIR *d;
-	struct dirent *e;
-	int len;
-
-	if (net_err || skip_path(path) || lstat(path, &st) < 0)
-		return;
-	if (S_ISREG(st.st_mode)) {
-		add_file(path, &st);
-		return;
-	}
-#ifdef SXLINUX
-	/* a link: /home/NAME to a home on /data */
-	if (S_ISLNK(st.st_mode) && !strncmp(path, "/home/", 6)) {
-		char to[100];
-		int n = readlink(path, to, sizeof(to) - 1);
-
-		if (n > 0) {
-			to[n] = '\0';
-			tar_link = to;
-			if (tar_header(path + 1, &st, 0) == 0)
-				nfiles++;
-			tar_link = NULL;
-		}
-		return;
-	}
-#endif
-	if (!S_ISDIR(st.st_mode))
-		return;			/* devices, other links: not needed */
-	len = strlen(path);
-	if (len + 2 < PATHLEN) {
-		path[len] = '/';
-		path[len + 1] = '\0';
-		tar_header(path + 1, &st, 1);
-		path[len] = '\0';
-	}
-	d = opendir(path);
-	if (!d) {
-		nskipped++;
-		return;
-	}
-	while (!net_err && (e = readdir(d)) != NULL) {
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
-			continue;
-		if (len + 1 + (int)strlen(e->d_name) >= PATHLEN) {
-			nskipped++;
-			continue;
-		}
-		path[len] = '/';
-		strcpy(path + len + 1, e->d_name);
-		walk(path);
-		path[len] = '\0';
-	}
-	closedir(d);
-}
-
-static int has_data(void)
-{
-	struct stat r, d;
-
-	return stat("/", &r) == 0 && stat("/data", &d) == 0 && d.st_dev != r.st_dev;
 }
 
 static char usb_file[PATHLEN];
 
 /* the backup's file on the stick, never over an older one; -1 if not */
-static int usb_create(const struct tm *tm)
+static int usb_create(const char *name)
 {
-	char name[16];
 	int fd;
 
 	mkdir(USB_BAK, 0755);
-	strftime(name, sizeof(name), "%m%d%H%M", tm);
-	snprintf(usb_file, sizeof(usb_file), "%s/%s.tar", USB_BAK, name);
-	fd = open(usb_file, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	snprintf(usb_file, sizeof(usb_file), "%s/%s-%s.tar", USB_BAK, name, bk_me.name);
+	fd = open(usb_file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
 	if (fd < 0)
 		set_status(errno == EEXIST ? "There is a backup from this minute already" :
 		           "Can't write on the USB stick");
 	return fd;
 }
 
+/* the backup is there: what it came to */
+static void saved(void)
+{
+	char kb[14];
+
+	load_list();
+	if (dlg)
+		return;
+	size_text(kb, sizeof(kb), (long)((moved + 1023) / 1024));
+	snprintf(status, sizeof(status), "Backed up %d files (%s)", bk_nfiles, kb);
+	if (bk_nbad)
+		snprintf(status + strlen(status), sizeof(status) - strlen(status),
+		         ", %d couldn't be read", bk_nbad);
+	else if (to_usb && !usb_mounted())
+		strcat(status, ". The stick can come out.");
+	draw_status();
+}
+
 static void back_up(void)
 {
-	char req[160], name[16], path[PATHLEN], reply[256];
+	char name[24], reply[256];
 	time_t now = time(NULL);
-	struct tm *tm = localtime(&now);
-	int n;
+	int i, n, bad;
 
-	if ((!to_usb && !server[0]) || (!want_set && !want_data))
+	if ((!to_usb && !server[0]) || !want)
 		return;
+	if (!to_usb && !have_key(back_up))
+		return;
+	n = strftime(name, sizeof(name), "%y%m%d-%H%M_", localtime(&now));
+	for (i = 0; i < BK_N; i++)
+		if (want >> i & 1)
+			name[n++] = BK_LETTERS[i];
+	name[n] = '\0';
 	if (to_usb) {
 		if (usb_open() < 0)
 			return;
-		sock = usb_create(tm);
+		sock = usb_create(name);
 		if (sock < 0) {
 			usb_close();
 			return;
 		}
-		net_err = 0;
 	} else {
-		strftime(name, sizeof(name), "%y%m%d-%H%M", tm);
-		sock = open_server();
+		strcat(name, ".tar");
+		sock = request("PUT", name, "Transfer-Encoding: chunked\r\nConnection: close\r\n");
 		if (sock < 0)
 			return;
-		snprintf(req, sizeof(req), "PUT /backup/%s.tar HTTP/1.1\r\nHost: %s\r\n"
-		         "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n", name, host);
-		net_err = write_all(sock, req, strlen(req)) < 0;
 	}
 	olen = 0;
-	sent = next_show = 0;
-	nfiles = nskipped = 0;
-	if (want_set) {
-		strcpy(path, "/etc");
-		walk(path);
-		strcpy(path, "/bootopts");
-		walk(path);
-		strcpy(path, "/root");
-		walk(path);
-#ifdef SXLINUX
-		strcpy(path, "/home");
-		walk(path);
-#endif
-	}
-	if (want_data && has_data()) {
-		strcpy(path, "/data");
-		walk(path);
-	}
-	{
-		static const char zero[512];
-
-		out(zero, 512);		/* the end of a tar file: two zero blocks */
-		out(zero, 512);
-	}
-	flush_chunk();
+	moved = 0;
+	shown.tv_sec = 0;
+	set_status("Backing up...");
+	bad = bk_save(want) < 0 || send_chunk() < 0;
 	if (to_usb) {
 		if (close(sock) < 0)
-			net_err = 1;
-		if (net_err) {		/* the stick is full: no half backup */
+			bad = 1;
+		if (bad)		/* the stick is full: no half backup */
 			unlink(usb_file);
-			usb_close();
-			set_status("The USB stick is full (or was pulled out): not backed up");
-			return;
-		}
 		usb_close();
-		load_list();
-		snprintf(status, sizeof(status), "Backed up %d files (%ld KB)%s%s", nfiles,
-		         sent / 1024, nskipped ? ", some unread" : "",
-		         usb_mounted() ? "" : ". The stick can come out.");
-		draw_status();
+		if (bad)
+			set_status("The USB stick is full (or was pulled out): not backed up");
+		else
+			saved();
 		return;
 	}
-	if (!net_err && write_all(sock, "0\r\n\r\n", 5) < 0)
-		net_err = 1;
-	n = net_err ? -1 : read_reply(sock, reply, sizeof(reply));
+	if (!bad && write_all(sock, "0\r\n\r\n", 5) < 0)
+		bad = 1;
+	n = bad ? -1 : read_reply(sock, reply, sizeof(reply));
 	close(sock);
-	if (net_err) {
+	if (bad)
 		set_status("The connection to the server broke off: not backed up");
-		return;
-	}
-	if (n < 0)
-		return;			/* read_reply said why */
-	load_list();
-	snprintf(status, sizeof(status), "Backed up %d files (%ld KB)%s", nfiles, sent / 1024,
-	         nskipped ? ", some couldn't be read" : "");
-	draw_status();
+	else if (n >= 0)		/* else read_reply said why not */
+		saved();
 }
 
 /* ---------- restoring ---------- */
 
 static int rfd;
-static char rbuf[512];
+static char rbuf[8192];
 static int rlen, rpos;
 
-/* the next n bytes of the download into p (p NULL: skip them); 0 if all came */
-static int get(char *p, long n)
+int bk_get(char *p, int n)
 {
 	int k;
 
@@ -831,229 +852,83 @@ static int get(char *p, long n)
 				rlen = 0;
 				return -1;
 			}
+			moved += rlen;
+			progress("Restoring");
 		}
 		k = rlen - rpos;
 		if (k > n)
 			k = n;
-		if (p) {
-			memcpy(p, rbuf + rpos, k);
-			p += k;
-		}
+		memcpy(p, rbuf + rpos, k);
+		p += k;
 		rpos += k;
 		n -= k;
 	}
 	return 0;
 }
 
-static unsigned long unoctal(const char *p, int n)
+static void restore(int parts)
 {
-	unsigned long v = 0;
-	int i = 0;
-
-	while (i < n && p[i] == ' ')
-		i++;
-	for (; i < n && p[i] >= '0' && p[i] <= '7'; i++)
-		v = (v << 3) | (p[i] - '0');
-	return v;
-}
-
-static int fieldlen(const char *p, int max)
-{
-	int n = 0;
-
-	while (n < max && p[n])
-		n++;
-	return n;
-}
-
-/* only what Backup saves goes back, and never outside it */
-static int allowed(const char *path)
-{
-	if (strstr(path, ".."))
-		return 0;
-#ifdef SXLINUX
-	if (system_file(path))
-		return 0;
-#endif
-#ifdef SXLINUX
-	if (!strncmp(path, "/home/", 6) || !strcmp(path, "/home"))
-		return 1;
-#endif
-	return !strncmp(path, "/etc/", 5) || !strcmp(path, "/bootopts") ||
-	       !strncmp(path, "/root/", 6) || !strcmp(path, "/root") ||
-	       !strncmp(path, "/data/", 6) || !strcmp(path, "/data") ||
-	       !strcmp(path, "/etc");
-}
-
-static void make_parents(char *path)
-{
-	char *s;
-
-	for (s = path + 1; (s = strchr(s, '/')) != NULL; s++) {
-		*s = '\0';
-		mkdir(path, 0755);
-		*s = '/';
-	}
-}
-
-static void restore(void)
-{
-	char req[128], h[512], path[PATHLEN + 2], buf[512], msg[80];
-	long size;
-	int fd, n, files = 0, bad = 0, mode, plen;
-	struct utimbuf ut;
-	char *pid;
+	char name[PATHLEN + 8], bad[40];
+	const char *pid;
+	int r;
 
 	if (sel >= nbk)
 		return;
+	rlen = rpos = 0;
 	if (to_usb) {
 		if (usb_open() < 0)
 			return;
-		snprintf(path, sizeof(path), "%s/%s.tar", USB_BAK, bks[sel].name);
-		rfd = open(path, O_RDONLY);
+		snprintf(name, sizeof(name), "%s/%s.tar", USB_BAK, bks[sel].name);
+		rfd = open(name, O_RDONLY);
 		if (rfd < 0) {
 			usb_close();
 			set_status("That backup isn't on the USB stick any more");
 			return;
 		}
-		n = 0;
 	} else {
-		rfd = open_server();
+		snprintf(name, sizeof(name), "%s.tar", bks[sel].name);
+		rfd = request("GET", name, "");
 		if (rfd < 0)
 			return;
-		snprintf(req, sizeof(req), "GET /backups/%s.tar HTTP/1.0\r\nHost: %s\r\n\r\n",
-		         bks[sel].name, host);
-		if (write_all(rfd, req, strlen(req)) < 0) {
-			close(rfd);
-			set_status("The server closed the connection");
-			return;
-		}
-		n = read_reply(rfd, rbuf, sizeof(rbuf));
-		if (n < 0) {
+		rlen = read_reply(rfd, rbuf, sizeof(rbuf));
+		if (rlen < 0) {
 			close(rfd);
 			return;
 		}
 	}
-	rlen = n;
-	rpos = 0;
+	moved = rlen;
+	shown.tv_sec = 0;
 	set_status("Restoring...");
-	for (;;) {
-		if (get(h, 512) < 0) {
-			bad = -1;
-			break;
-		}
-		if (!h[0])
-			break;			/* the end */
-		size = (long)unoctal(h + 124, 12);
-		mode = (int)unoctal(h + 100, 8) & 07777;
-		path[0] = '/';
-		plen = 1;
-		if (h[345] && !memcmp(h + 257, "ustar", 5)) {
-			n = fieldlen(h + 345, 155);
-			memcpy(path + 1, h + 345, n);
-			path[1 + n] = '/';
-			plen = n + 2;
-		}
-		n = fieldlen(h, 100);
-		if (plen + n >= PATHLEN) {
-			get(NULL, (size + 511) & ~511L);
-			bad++;
-			continue;
-		}
-		memcpy(path + plen, h, n);
-		path[plen + n] = '\0';
-		n = strlen(path);
-		if (n > 1 && path[n - 1] == '/')
-			path[--n] = '\0';
-		if (!allowed(path)) {
-			get(NULL, (size + 511) & ~511L);
-			bad++;
-			continue;
-		}
-		if (h[156] == '5') {
-			make_parents(path);
-			mkdir(path, mode ? mode : 0755);
-#ifdef SXLINUX
-			if (chown(path, unoctal(h + 108, 8), unoctal(h + 116, 8)) < 0)
-				;	/* FAT: every file is the mount's */
-#endif
-			continue;
-		}
-#ifdef SXLINUX
-		if (h[156] == '2') {	/* a home's link to /data */
-			char to[101];
-
-			memcpy(to, h + 157, 100);
-			to[100] = '\0';
-			make_parents(path);
-			unlink(path);
-			if (symlink(to, path) < 0)
-				bad++;
-			continue;
-		}
-#endif
-		if (h[156] != '0' && h[156] != '\0') {
-			get(NULL, (size + 511) & ~511L);
-			continue;
-		}
-		make_parents(path);
-		fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, mode ? mode : 0644);
-		if (fd < 0)
-			bad++;
-		while (size > 0) {
-			if (get(buf, 512) < 0) {
-				bad = -1;
-				break;
-			}
-			n = size < 512 ? (int)size : 512;
-			if (fd >= 0 && write(fd, buf, n) != n) {
-				close(fd);
-				fd = -1;
-				bad++;
-			}
-			size -= 512;
-		}
-		if (fd >= 0) {
-#ifdef SXLINUX
-			if (fchown(fd, unoctal(h + 108, 8), unoctal(h + 116, 8)) < 0)
-				;	/* FAT: every file is the mount's */
-#endif
-			close(fd);
-			/* keep the date the file had when it was backed up */
-			ut.actime = ut.modtime = (time_t)unoctal(h + 136, 12);
-			utime(path, &ut);
-		}
-		if (bad < 0)
-			break;
-		files++;
-		if ((files & 15) == 0) {
-			snprintf(msg, sizeof(msg), "Restoring... %d files", files);
-			set_status(msg);
-		}
-	}
+	r = bk_restore(parts);
 	close(rfd);
 	if (to_usb)
 		usb_close();
 	sync();
 	/* the desktop reads its settings again */
 	pid = getenv(PID_ENV);
-	if (pid && atoi(pid) > 1)
+	if (pid && atoi(pid) > 1) {
+		as_user(1);
 		kill(atoi(pid), SIGUSR1);
-	if (bad < 0)
+		as_user(0);
+	}
+	bad[0] = '\0';
+	if (bk_nbad)
+		snprintf(bad, sizeof(bad), ", %d couldn't be written", bk_nbad);
+	if (r < 0)
 		snprintf(status, sizeof(status), "The %s broke off after %d files",
-		         to_usb ? "backup file" : "download", files);
+		         to_usb ? "backup file" : "download", bk_nfiles);
 	else
-		snprintf(status, sizeof(status), "Restored %d files%s. Restart to use them.", files,
-		         bad ? " (some couldn't be written)" : "");
+		snprintf(status, sizeof(status), "Restored %d files%s. %s", bk_nfiles, bad,
+		         parts & ~(BK_ME | BK_FILES) ? "Restart to use them." : "");
 	draw_status();
 }
 
-/* ---------- deleting a backup ---------- */
+/* ---------- deleting a backup, taking over the older ones ---------- */
 
 static void delete_backup(void)
 {
 	static char buf[512];		/* the reply's headers must fit */
-	char req[128], msg[80];
+	char msg[80];
 	int fd, ok;
 
 	if (sel >= nbk)
@@ -1070,59 +945,143 @@ static void delete_backup(void)
 		}
 	} else {
 		set_status("Deleting...");
-		fd = open_server();
+		snprintf(buf, sizeof(buf), "%s.tar", bks[sel].name);
+		fd = request("DELETE", buf, "");
 		if (fd < 0)
 			return;
-		snprintf(req, sizeof(req), "DELETE /backups/%s.tar HTTP/1.0\r\nHost: %s\r\n\r\n",
-		         bks[sel].name, host);
-		ok = write_all(fd, req, strlen(req)) == 0 && read_reply(fd, buf, sizeof(buf)) >= 0;
+		ok = read_reply(fd, buf, sizeof(buf)) >= 0;
 		close(fd);
 		if (!ok)
 			return;		/* the status says why */
 	}
 	snprintf(msg, sizeof(msg), "Deleted the backup from %s", bks[sel].date);
 	load_list();
-	set_status(msg);
+	if (!dlg)
+		set_status(msg);
 }
 
-/* ---------- the restore and delete questions ---------- */
+static void adopt(void)
+{
+	char buf[512];
+	int fd, ok;
 
-#define DLG_W		360
-#define DLG_H		124
+	if (!have_key(adopt))
+		return;
+	fd = request("POST", "adopt", "Content-Length: 0\r\n");
+	if (fd < 0)
+		return;
+	ok = read_reply(fd, buf, sizeof(buf)) >= 0;
+	close(fd);
+	if (ok)
+		load_list();
+}
 
-static int dlg_del;			/* the dialog asks about Delete, not Restore */
+/* ---------- the questions ---------- */
+
+#define DLG_W		370
+#define DQ_X		12
+#define DQ_LINE		(font_h + 3)
+#define DQ_TOP		30		/* the first line of text */
+#define DQ_CHK		(DQ_TOP + dq.nline * DQ_LINE + 4)
+#define DQ_FLD(i)	(DQ_CHK + (i) * 26)
+#define DQ_FX		90		/* the text boxes */
+#define DQ_FW		(DLG_W - DQ_FX - 14)
+
+enum { Q_RESTORE, Q_DELETE, Q_ADOPT, Q_CHOOSE, Q_PASSWORD };
+
+static struct {
+	int kind;
+	const char *title, *yes, *no;
+	char lines[4][64];
+	int nline;
+	int have, parts;		/* Q_RESTORE: what there is, and what to restore */
+	int nbox;			/* rows of check boxes */
+	int nf, foc;			/* the text boxes, and the one with the cursor */
+	struct field f[2];
+	char s[2][64];
+	const char *say;		/* what is wrong, or going on */
+	int h;
+	void (*then)(void);
+} dq;
+
+static void dq_line(const char *s)
+{
+	snprintf(dq.lines[dq.nline++], sizeof(dq.lines[0]), "%s", s);
+}
+
+static void dq_say(const char *s)
+{
+	int y = dq.h - 32 - DQ_LINE - 4;
+
+	dq.say = s;
+	fill(dlg, C_FACE, DQ_X, y, DLG_W - 2 * DQ_X, DQ_LINE);
+	if (s)
+		text(dlg, C_MAROON, DQ_X, y, s);
+}
+
+static void dq_field(int i)
+{
+	field_draw(&dq.f[i], dlg, DQ_FX + 2, DQ_FLD(i) + 2, DQ_FW - 4, 16, i == dq.foc);
+}
+
+/* the parts of the backup, one below the other; the y of part i, or -1 */
+static int box_y(int i)
+{
+	int k, y = DQ_CHK;
+
+	if (!dq.nbox || !(dq.have >> i & 1))
+		return -1;
+	for (k = 0; k < i; k++)
+		y += dq.have >> k & 1 ? CHK_H : 0;
+	return y;
+}
+
+static void dlg_buttons(void)
+{
+	button(dlg, DLG_W / 2 - 84, dq.h - 32, 80, dq.yes, dq.kind != Q_RESTORE || dq.parts);
+	button(dlg, DLG_W / 2 + 4, dq.h - 32, 80, dq.no, 1);
+}
 
 static void dlg_draw(void)
 {
-	char buf[64];
-	const char *what = dlg_del ? "Delete" : "Restore";
+	int i;
 
-	fill(dlg, C_FACE, 0, 0, DLG_W, DLG_H);
-	raised(dlg, 0, 0, DLG_W, DLG_H);
+	fill(dlg, C_FACE, 0, 0, DLG_W, dq.h);
+	raised(dlg, 0, 0, DLG_W, dq.h);
 	fill(dlg, C_CAP, 3, 3, DLG_W - 6, 18);
-	text(dlg, C_CAPTEXT, 8, 3 + (18 - font_h) / 2, what);
-	snprintf(buf, sizeof(buf), "%s the backup from %s?", what, sel < nbk ? bks[sel].date : "");
-	text(dlg, C_BLACK, 12, 30, buf);
-	if (dlg_del && to_usb) {
-		text(dlg, C_BLACK, 12, 30 + font_h + 2, "It is removed from the USB stick");
-		text(dlg, C_BLACK, 12, 30 + 2 * (font_h + 2), "and can't be restored after this.");
-	} else if (dlg_del) {
-		text(dlg, C_BLACK, 12, 30 + font_h + 2, "It leaves the list. The server keeps it");
-		text(dlg, C_BLACK, 12, 30 + 2 * (font_h + 2), "in its backups/deleted folder.");
-	} else {
-		text(dlg, C_BLACK, 12, 30 + font_h + 2, "Files with the same names on this laptop");
-		text(dlg, C_BLACK, 12, 30 + 2 * (font_h + 2), "are replaced by the ones in the backup.");
+	text(dlg, C_CAPTEXT, 8, 3 + (18 - font_h) / 2, dq.title);
+	for (i = 0; i < dq.nline; i++)
+		text(dlg, C_BLACK, DQ_X, DQ_TOP + i * DQ_LINE, dq.lines[i]);
+	for (i = 0; i < BK_N; i++)
+		if (box_y(i) >= 0)
+			checkbox(dlg, DQ_X, box_y(i), dq.parts >> i & 1, part_label(i));
+	for (i = 0; i < dq.nf; i++) {
+		text(dlg, C_BLACK, DQ_X, DQ_FLD(i) + (20 - font_h) / 2, i ? "Again:" : "Password:");
+		sunken(dlg, DQ_FX, DQ_FLD(i), DQ_FW, 20);
+		dq_field(i);
 	}
-	button(dlg, DLG_W / 2 - 84, DLG_H - 32, 80, what, 1);
-	button(dlg, DLG_W / 2 + 4, DLG_H - 32, 80, "Cancel", 1);
+	if (dq.say)
+		dq_say(dq.say);
+	dlg_buttons();
 }
 
-static void dlg_open(int del)
+/* a new question: its lines follow, then dlg_show() */
+static void dlg_new(int kind, const char *title, const char *yes)
 {
-	if (sel >= nbk)
-		return;
-	dlg_del = del;
-	dlg = GrNewWindow(win, (WIN_W - DLG_W) / 2, (WIN_H - DLG_H) / 2, DLG_W, DLG_H,
+	if (dlg)
+		GrDestroyWindow(dlg);
+	dlg = 0;
+	memset(&dq, 0, sizeof(dq));
+	dq.kind = kind;
+	dq.title = title;
+	dq.yes = yes;
+	dq.no = "Cancel";
+}
+
+static void dlg_show(void)
+{
+	dq.h = DQ_CHK + dq.nbox * CHK_H + dq.nf * 26 + (dq.nf ? DQ_LINE : 0) + 6 + 32;
+	dlg = GrNewWindow(win, (WIN_W - DLG_W) / 2, (WIN_H - dq.h) / 2, DLG_W, dq.h,
 	                  0, C_FACE, 0);
 	/* BUTTON_UP too, so the click stays with the dialog (Nano-X grab) */
 	GrSelectEvents(dlg, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
@@ -1131,28 +1090,158 @@ static void dlg_open(int del)
 	GrRaiseWindow(dlg);
 }
 
-static void dlg_done(int ok)
+static void dlg_close(void)
 {
+	memset(dq.s, 0, sizeof(dq.s));
 	GrDestroyWindow(dlg);
 	dlg = 0;
-	if (ok) {		/* paint where it was now: a restore takes a while */
-		draw_all();
-		GrFlush();
-	}
-	if (ok && dlg_del)
-		delete_backup();
-	else if (ok)
-		restore();
+	draw_all();		/* where it was, now: the work after it takes a while */
+	GrFlush();
 }
 
-static void dlg_click(int x, int y)
+static void ask_restore(void)
 {
-	if (y < DLG_H - 32 || y >= DLG_H - 32 + BTN_H)
+	char buf[64];
+	int i;
+
+	if (sel >= nbk || !bks[sel].parts || (!to_usb && !have_key(ask_restore)))
 		return;
-	if (x >= DLG_W / 2 - 84 && x < DLG_W / 2 - 4)
-		dlg_done(1);
-	else if (x >= DLG_W / 2 + 4 && x < DLG_W / 2 + 84)
-		dlg_done(0);
+	dlg_new(Q_RESTORE, "Restore", "Restore");
+	snprintf(buf, sizeof(buf), "Restore the backup from %s?", bks[sel].date);
+	dq_line(buf);
+	dq_line("Files with the same names on this laptop");
+	dq_line("are replaced by the ones in the backup.");
+	dq.have = dq.parts = bks[sel].parts;
+	for (i = 0; i < BK_N; i++)
+		dq.nbox += dq.have >> i & 1;
+	if (dq.nbox == 1)		/* nothing to choose */
+		dq.nbox = 0;
+	dlg_show();
+}
+
+static void ask_delete(void)
+{
+	char buf[64];
+
+	if (sel >= nbk || (!to_usb && !have_key(ask_delete)))
+		return;
+	dlg_new(Q_DELETE, "Delete", "Delete");
+	snprintf(buf, sizeof(buf), "Delete the backup from %s?", bks[sel].date);
+	dq_line(buf);
+	if (to_usb) {
+		dq_line("It is removed from the USB stick");
+		dq_line("and can't be restored after this.");
+	} else {
+		dq_line("It leaves the list. The PC keeps it");
+		dq_line("in the deleted folder of your backups.");
+	}
+	dlg_show();
+}
+
+/* the server has backups from when all users shared them */
+static void ask_adopt(void)
+{
+	static int asked;
+	char buf[64];
+
+	if (asked)
+		return;
+	asked = 1;
+	dlg_new(Q_ADOPT, "Older Backups", "Yes");
+	dq.no = "Not Now";
+	snprintf(buf, sizeof(buf), "The server has %d backup%s from before each", nold,
+	         nold == 1 ? "" : "s");
+	dq_line(buf);
+	dq_line("user had their own, without a password.");
+	dq_line(nold == 1 ? "Add it to yours, so that only you can see it?" :
+	        "Add them to yours, so that only you can see them?");
+	dlg_show();
+}
+
+/* choose: a new password for this user's backups, else the one they have */
+static void ask_password(int choose, void (*then)(void))
+{
+	char buf[64];
+	int i;
+
+	dlg_new(choose ? Q_CHOOSE : Q_PASSWORD,
+	        choose ? "Choose a Backup Password" : "Backup Password", "OK");
+	if (choose) {
+		dq_line("It keeps your backups on the server for you alone.");
+		dq_line("The laptop remembers it: you need it again only on");
+		dq_line("a new card. It can be the one you sign in with.");
+	} else {
+		dq_line("Your backups on the server have a password.");
+		snprintf(buf, sizeof(buf), "Type the backup password of %s.", bk_me.name);
+		dq_line(buf);
+	}
+	dq.nf = choose ? 2 : 1;
+	dq.then = then;
+	for (i = 0; i < dq.nf; i++) {
+		dq.f[i].secret = 1;
+		field_init(&dq.f[i], dq.s[i], sizeof(dq.s[0]) - 1, 0);
+	}
+	dlg_show();
+}
+
+static void password_ok(void)
+{
+	char old[sizeof(bkey)];
+	void (*then)(void) = dq.then;
+	int r;
+
+	if (!dq.s[0][0] || (dq.kind == Q_CHOOSE && strcmp(dq.s[0], dq.s[1]))) {
+		dq_say(!dq.s[0][0] ? "Type a password." : "The two passwords are not the same.");
+		dq.foc = dq.s[0][0] != '\0';
+		dq_field(0);
+		if (dq.nf > 1)
+			dq_field(1);
+		return;
+	}
+	dq_say("One moment...");
+	GrFlush();
+	strcpy(old, bkey);
+	make_key(dq.s[0], bkey);
+	if (dq.kind == Q_PASSWORD) {
+		r = fetch_list();
+		if (r == L_PASSWORD) {
+			strcpy(bkey, old);
+			memset(dq.s[0], 0, sizeof(dq.s[0]));
+			field_init(&dq.f[0], dq.s[0], sizeof(dq.s[0]) - 1, 0);
+			dq_field(0);
+			dq_say("That is not the password. Try again.");
+			return;
+		}
+		if (r == L_FAILED) {	/* the status says why */
+			strcpy(bkey, old);
+			dlg_close();
+			return;
+		}
+	}
+	save_key();
+	dlg_close();
+	then();
+}
+
+static void dlg_done(int ok)
+{
+	int kind = dq.kind, parts = dq.parts;
+
+	if (ok && kind == Q_RESTORE && !parts)
+		return;
+	if (ok && (kind == Q_CHOOSE || kind == Q_PASSWORD)) {
+		password_ok();
+		return;
+	}
+	dlg_close();
+	if (!ok)
+		return;
+	if (kind == Q_RESTORE)
+		restore(parts);
+	else if (kind == Q_DELETE)
+		delete_backup();
+	else
+		adopt();
 }
 
 /* ---------- input ---------- */
@@ -1160,6 +1249,38 @@ static void dlg_click(int x, int y)
 static int in_rect(int x, int y, int rx, int ry, int rw, int rh)
 {
 	return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
+
+/* the button went down in a question: its boxes */
+static void dlg_press(int x, int y)
+{
+	int i;
+
+	for (i = 0; i < BK_N; i++)
+		if (box_y(i) >= 0 && in_rect(x, y, DQ_X - 2, box_y(i) - 2, DLG_W - 2 * DQ_X, CHK_H)) {
+			dq.parts ^= 1 << i;
+			checkbox(dlg, DQ_X, box_y(i), dq.parts >> i & 1, part_label(i));
+			dlg_buttons();
+			return;
+		}
+	for (i = 0; i < dq.nf; i++)
+		if (in_rect(x, y, DQ_FX, DQ_FLD(i), DQ_FW, 20)) {
+			dq.foc = i;
+			if (dq.nf > 1)
+				dq_field(!i);
+			field_click(&dq.f[i], x - DQ_FX - 2);
+			dq_field(i);
+			return;
+		}
+}
+
+/* ... and up again: its buttons */
+static void dlg_click(int x, int y)
+{
+	if (in_rect(x, y, DLG_W / 2 - 84, dq.h - 32, 80, BTN_H))
+		dlg_done(1);
+	else if (in_rect(x, y, DLG_W / 2 + 4, dq.h - 32, 80, BTN_H))
+		dlg_done(0);
 }
 
 static void click(GR_EVENT_BUTTON *e)
@@ -1171,26 +1292,20 @@ static void click(GR_EVENT_BUTTON *e)
 		select_row(sel + ((e->changebuttons & GR_BUTTON_SCROLLUP) ? -1 : 1));
 		return;
 	}
-#ifdef SXLINUX
-	if (usb_present() && y < TOP_H && (x < USB_X) == to_usb) {
-#else
-	if (y < TOP_H && (x < USB_X) == to_usb) {
-#endif	/* the other place */
-		to_usb = x >= USB_X;
+	if (bk_me.admin && usb_present() && y < TOP_H && (x < USB_X) == to_usb) {
+		to_usb = x >= USB_X;	/* the other place */
+		nbk = sel = top = 0;
 		draw_top();
 		load_list();
-	} else if (in_rect(x, y, 14, CHK_Y - 2, WIN_W - 28, CHK_H)) {
-		want_set = !want_set;
-		draw_top();
-	} else if (in_rect(x, y, 14, CHK_Y + CHK_H - 2, WIN_W - 28, CHK_H)) {
-		want_data = !want_data;
+	} else if (bk_me.admin && in_rect(x, y, 14, CHK_Y - 2, WIN_W - 28, BK_N * CHK_H)) {
+		want ^= 1 << (y - CHK_Y + 2) / CHK_H;
 		draw_top();
 	} else if (in_rect(x, y, 16, BAK_Y, BTN_W, BTN_H))
 		back_up();
 	else if (in_rect(x, y, 16, RES_Y, BTN_W, BTN_H))
-		dlg_open(0);
+		ask_restore();
 	else if (in_rect(x, y, DEL_X, RES_Y, BTN_W, BTN_H))
-		dlg_open(1);
+		ask_delete();
 	else if (in_rect(x, y, REF_X, RES_Y, BTN_W, BTN_H))
 		load_list();
 	else if (in_rect(x, y, 10, LIST_Y + 2, WIN_W - 20, ROWS * ROW_H)) {
@@ -1204,10 +1319,21 @@ static void click(GR_EVENT_BUTTON *e)
 static void key(int ch)
 {
 	if (dlg) {
-		if (ch == MWKEY_ENTER || ch == '\n' || ch == '\r')
-			dlg_done(1);
-		else if (ch == MWKEY_ESCAPE)
+		if (ch == MWKEY_ENTER || ch == '\n' || ch == '\r') {
+			if (dq.foc < dq.nf - 1) {	/* on to the second box */
+				dq_field(dq.foc++);
+				dq_field(0);
+				dq_field(1);
+			} else
+				dlg_done(1);
+		} else if (ch == MWKEY_ESCAPE)
 			dlg_done(0);
+		else if (dq.nf > 1 && (ch == MWKEY_TAB || ch == MWKEY_UP || ch == MWKEY_DOWN)) {
+			dq.foc = !dq.foc;
+			dq_field(0);
+			dq_field(1);
+		} else if (dq.nf && field_key(&dq.f[dq.foc], ch, NULL))
+			dq_field(dq.foc);
 		return;
 	}
 	switch (ch) {
@@ -1216,10 +1342,10 @@ static void key(int ch)
 	case MWKEY_HOME:     select_row(0); break;
 	case MWKEY_END:      select_row(nbk - 1); break;
 	case MWKEY_ENTER: case '\n':
-		dlg_open(0);
+		ask_restore();
 		break;
 	case MWKEY_DELETE: case 127:
-		dlg_open(1);
+		ask_delete();
 		break;
 	case MWKEY_F5: case 18:	/* Ctrl+R */
 		load_list();
@@ -1232,6 +1358,15 @@ int main(int argc, char **argv)
 	GR_EVENT ev;
 	int fd, n;
 
+	if (bk_whoami() < 0) {
+		fprintf(stderr, "sxbackup: this user has no home folder\n");
+		return 1;
+	}
+	if (!bk_me.admin)
+		want = BK_ME;
+	umask(022);
+	signal(SIGPIPE, SIG_IGN);	/* a server that goes away is an error */
+	load_key();
 	fd = open(CONF_FILE, O_RDONLY);
 	if (fd >= 0) {
 		n = read(fd, server, sizeof(server) - 1);
@@ -1289,6 +1424,8 @@ int main(int argc, char **argv)
 		case GR_EVENT_TYPE_BUTTON_DOWN:
 			if (!dlg)
 				click(&ev.button);
+			else if (ev.button.wid == dlg)
+				dlg_press(ev.button.x, ev.button.y);
 			break;
 		case GR_EVENT_TYPE_BUTTON_UP:
 			if (dlg && ev.button.wid == dlg)

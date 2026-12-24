@@ -606,6 +606,22 @@ static int usb_present(void)
 }
 #endif
 
+#ifdef SXLINUX
+/* may the user change the computer's settings: root and the group wheel */
+static int is_admin(void)
+{
+	gid_t g[64];
+	int i, n = getgroups(64, g);
+
+	if (getuid() == 0)
+		return 1;
+	for (i = 0; i < n; i++)
+		if (g[i] == 10)
+			return 1;
+	return 0;
+}
+#endif
+
 static int installed(char act, const char *arg)
 {
 	switch (act) {
@@ -629,6 +645,12 @@ static int installed(char act, const char *arg)
 		return prog_there("nxselect") && prog_there("nxjpeg");
 #endif
 	case A_SETTINGS:
+#ifdef SXLINUX
+		/* the pages that Settings shows administrators only */
+		if (arg && (!strcmp(arg, "datetime") || !strcmp(arg, "network")) &&
+		    !is_admin())
+			return 0;
+#endif
 		return prog_there("sxset");
 	case A_HELP:
 #ifdef SXLINUX
@@ -837,7 +859,8 @@ static int in_rect(int x, int y, int rx, int ry, int rw, int rh)
 
 /* ---------- settings ---------- */
 
-/* the files are described in sxconf.h; the Settings program writes them */
+/* the files are described in sxconf.h; the Settings program writes them,
+ * and a Restore in Backup */
 static char wall_name[12] = WALL_DEFAULT;
 static int desk_color = -1;		/* 0-15, or -1: the wallpaper's own */
 static GR_COLOR hl_col = C_NAVY;	/* selected menu item, from the theme */
@@ -854,22 +877,35 @@ static void load_settings(void)
 	char word[12];
 
 	strcpy(wall_name, WALL_DEFAULT);
-	load_word(WALL_FILE, wall_name, sizeof(wall_name));
+	load_pref(WALL_PREF, wall_name, sizeof(wall_name));
 	strcpy(word, "auto");
-	load_word(COLOR_FILE, word, sizeof(word));
+	load_pref(COLOR_PREF, word, sizeof(word));
 	desk_color = parse_color(word);
 	{
 		unsigned char col[NTCOLS];
+#ifdef SXLINUX
+		static unsigned char frames_as[NTCOLS + 1];
+		unsigned char now[NTCOLS + 1];
+#endif
 
+#ifdef SXLINUX
+		use_look(col);
+#else
 		load_theme(col);
+		set_theme_colors(col);
+#endif
 		hl_col = ega_cols[col[TC_SEL]];
 		hl_text = ega_cols[col[TC_SELTEXT]];
 		hl_face = (((hl_col >> 16) & 0xFF) >= 192 ||
 			   ((hl_col >> 8) & 0xFF) >= 192 ||
 			   (hl_col & 0xFF) >= 192) ? C_BLACK : hl_col;
-		set_theme_colors(col);
 #ifdef SXLINUX
-		SxTitleFont(load_title_font());
+		/* the frames in a new scheme; none are open at the start */
+		memcpy(now, col, NTCOLS);
+		now[NTCOLS] = load_title_font();
+		if (bar && memcmp(now, frames_as, sizeof(now)))
+			repaint_frames();
+		memcpy(frames_as, now, sizeof(now));
 #endif
 	}
 
@@ -3542,7 +3578,7 @@ static void draw_cal(void)
 		mon_names[tm->tm_mon], tm->tm_mday);
 	text(cal, C_BLACK, (CAL_W - text_width(buf)) / 2, y + 6, buf);
 
-	if (!prog_there("sxset"))	/* no Settings program yet */
+	if (!installed(A_SETTINGS, "datetime"))
 		return;
 	raised(cal, CAL_BTN_X, CAL_BTN_Y, CAL_BTN_W, CAL_BTN_H);
 	text(cal, C_BLACK, CAL_BTN_X + (CAL_BTN_W - text_width("Date & Time...")) / 2,
@@ -3727,7 +3763,7 @@ static void draw_net(int all)
 		raised(cal, 0, 0, SYS_W, NETP_H);
 		hline(cal, C_DKGRAY, 6, SYS_W - 7, 46);
 		hline(cal, C_WHITE, 6, SYS_W - 7, 47);
-		if (prog_there("sxset")) {
+		if (installed(A_SETTINGS, "network")) {
 			raised(cal, NETP_BTN_X, NETP_BTN_Y, NETP_BTN_W, 22);
 			text(cal, C_BLACK, NETP_BTN_X + (NETP_BTN_W -
 				text_width("Network Settings...")) / 2,
@@ -3842,7 +3878,7 @@ static void cal_button(int x, int y)
 	}
 	if (cal_sys == POP_NET) {
 		if (in_rect(x, y, NETP_BTN_X, NETP_BTN_Y, NETP_BTN_W, 22) &&
-		    prog_there("sxset")) {
+		    installed(A_SETTINGS, "network")) {
 			pressed(cal, NETP_BTN_X, NETP_BTN_Y, NETP_BTN_W, 22);
 			close_calendar(0);
 			run("sxset", "network");
@@ -3858,7 +3894,7 @@ static void cal_button(int x, int y)
 		cal_today();			/* the title: back to this month */
 		draw_cal();
 	} else if (in_rect(x, y, CAL_BTN_X, CAL_BTN_Y, CAL_BTN_W, CAL_BTN_H) &&
-		   prog_there("sxset")) {
+		   installed(A_SETTINGS, "datetime")) {
 		pressed(cal, CAL_BTN_X, CAL_BTN_Y, CAL_BTN_W, CAL_BTN_H);
 		close_calendar(0);
 		run("sxset", "datetime");

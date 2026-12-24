@@ -24,12 +24,23 @@ NAME.txt (sxsys.txt for the System Update, from tools/mksysupdate.sh) holds
 "VERSION|change" lines, newest first: the Store shows the ones newer than
 the laptop's version before it updates.
 
-Backups: the Backup program on the laptop (sxbackup) sends a tar file of
-its settings and files with PUT /backup/<name>.tar (chunked); it is kept
-as FOLDER/backups/<name>.tar. GET /backups.txt lists them
-(name|KB|date), and GET /backups/<name>.tar sends one back for a restore.
-DELETE /backups/<name>.tar (the Backup program's Delete...) moves it to
-FOLDER/backups/deleted/, out of the list; empty that folder by hand.
+Backups: the Backup program on the laptop (sxbackup) sends a tar file with
+PUT /backups/<user>/<name>.tar (chunked), kept as
+FOLDER/backups/users/<user>/<name>.tar. GET /backups/<user>/list.txt lists
+that user's (a line "?|1 if there is a password|older backups", then
+name|KB|date for each), GET /backups/<user>/<name>.tar sends one back for a
+restore, and DELETE moves it to the user's deleted/ folder, out of the
+list; empty that folder by hand. Each user's backups have a password, which
+the first backup sets: the laptop sends a key made from it (X-Backup-Key)
+and only a hash of the key is kept here, in the user's folder, as the file
+"password". Forgotten? Delete that file; the next key sent is then the new
+one. The backups themselves are plain tar files: whoever can open FOLDER on
+this PC can read them.
+
+Before there were users on the laptop, backups were FOLDER/backups/<name>.tar
+for everybody, without a password (PUT /backup/<name>.tar, GET /backups.txt,
+GET and DELETE /backups/<name>.tar). Laptops not updated yet still do that.
+POST /backups/<user>/adopt makes the ones that are there that user's.
 
 Printing (only with --print): the laptop's Print window (sxprint) asks
 GET /printers.txt for this PC's printers (name|1 for the default|) and
@@ -61,6 +72,8 @@ The answer is "N pages of M" and a "page|NAME.pgm" line for each page,
 which the laptop fetches with GET /previews/NAME.pgm (kept 15 minutes).
 """
 import argparse
+import hashlib
+import hmac
 import http.server
 import io
 import os
@@ -87,6 +100,8 @@ github_last = [0.0]
 
 SHORT = re.compile(r'^[a-z0-9_-]{1,8}(\.[a-z0-9_-]{1,3})?$')
 BACKUP_NAME = re.compile(r'^[A-Za-z0-9_-]{1,24}$')
+BACKUP_USER = re.compile(r'^[a-z_][a-z0-9_-]{0,30}$')     # as valid_name() in sxacct.h
+BACKUP_KEY = re.compile(r'^[./0-9A-Za-z]{16,64}$')
 PRINT_MAX = 4 * 1024 * 1024     # bytes in one print job
 WINDOWS = os.name == 'nt'
 
@@ -202,9 +217,73 @@ def github_update(folder, url, force=False):
             print(f'GitHub: could not fetch the nightly packages ({e})', file=sys.stderr)
 
 
-def backup_list(folder):
-    """backups.txt: name|KB|date, newest first"""
-    d = os.path.join(folder, 'backups')
+# ---------- backups ----------
+
+backup_lock = threading.Lock()
+
+
+def backup_files(d):
+    """the names of the backups in folder d, without .tar"""
+    return [f[:-4] for f in (os.listdir(d) if os.path.isdir(d) else [])
+            if f.endswith('.tar') and os.path.isfile(os.path.join(d, f))]
+
+
+def free_name(d, name):
+    """NAME.tar in folder d, or NAME-2.tar and so on: never over another backup"""
+    path = os.path.join(d, name + '.tar')
+    n = 1
+    while os.path.exists(path) or os.path.exists(path + '.part'):
+        n += 1
+        path = os.path.join(d, '%s-%d.tar' % (name, n))
+    return path
+
+
+def key_hash(salt, key):
+    return hashlib.sha256((salt + key).encode('ascii')).hexdigest()
+
+
+def key_known(d):
+    """is there a password for the backups in the user's folder d"""
+    return os.path.exists(os.path.join(d, 'password'))
+
+
+def key_fits(d, key):
+    """is key the one for the user's folder d? The first one sent becomes it"""
+    if not BACKUP_KEY.match(key or ''):
+        return False
+    path = os.path.join(d, 'password')
+    with backup_lock:
+        if not os.path.exists(path):
+            os.makedirs(d, mode=0o700, exist_ok=True)
+            salt = os.urandom(8).hex()
+            with open(os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
+                      'w') as f:
+                f.write('sha256 %s %s\n' % (salt, key_hash(salt, key)))
+            os.replace(path + '.new', path)
+            return True
+        with open(path) as f:
+            words = f.read().split()
+    return (len(words) == 3 and words[0] == 'sha256' and
+            hmac.compare_digest(words[2], key_hash(words[1], key)))
+
+
+def is_inside(path, d):
+    """is path in folder d (or d itself), however it is spelled"""
+    path = os.path.abspath(path)
+    while True:
+        try:
+            if os.path.samefile(path, d):
+                return True
+        except OSError:
+            pass
+        up = os.path.dirname(path)
+        if up == path:
+            return False
+        path = up
+
+
+def backup_list(d):
+    """name|KB|date for each backup in folder d, newest first"""
     rows = []
     if os.path.isdir(d):
         for f in os.listdir(d):
@@ -1252,10 +1331,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         """POST /scan?scanner=NAME&o=KEY=VALUE...&pw=W&ph=H: scan, keep the
-        file in FOLDER/scans and answer with its name for a GET"""
+        file in FOLDER/scans and answer with its name for a GET; or a backup's"""
         url = urllib.parse.urlsplit(self.path)
         if url.path != '/scan':
-            self.send_text(404, 'No such thing here\n')
+            self.do_backup('POST')
             return
         if not self.scanning:
             self.send_text(404, 'This server does not scan (start it with --scan)\n')
@@ -1304,29 +1383,82 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                        ('preview|%s\n' % preview if preview else ''))
 
     def do_PUT(self):
-        """a backup from the laptop: PUT /backup/<name>.tar, chunked or with a length"""
+        """a file to print or preview, or a backup"""
         if self.path.startswith('/print/'):
             self.do_print()
             return
         if self.path.startswith('/preview/'):
             self.do_preview()
             return
-        m = re.match(r'^/backup/([^/]+)\.tar$', self.path)
-        if not m or not BACKUP_NAME.match(m.group(1)):
+        self.do_backup('PUT')
+
+    def do_DELETE(self):
+        self.do_backup('DELETE')
+
+    def do_backup(self, what):
+        """the requests for backups (see the top of this file); False if it isn't one"""
+        path = self.path.split('?')[0]
+        top = os.path.join(self.directory, 'backups')
+        m = re.match(r'^/backups/([^/]+)/([^/]+)$', path)
+        if m:
+            user, name = m.groups()
+            if not BACKUP_USER.match(user):
+                self.send_text(400, 'bad user name\n')
+                return True
+            d = os.path.join(top, 'users', user)
+            key = self.headers.get('X-Backup-Key')
+            if what == 'GET' and name == 'list.txt' and not key_known(d):
+                self.send_text(200, '?|0|%d\n' % len(backup_files(top)) + backup_list(d))
+                return True
+            try:
+                fits = key_fits(d, key)
+            except OSError as e:
+                self.send_text(500, 'The server can not use its backups folder (%s)\n' % e.strerror)
+                return True
+            if not fits:
+                if key:
+                    print(f'backups of {user}: wrong password', file=sys.stderr)
+                    time.sleep(1)       # no quick guessing
+                self.send_text(401, 'The backup password is wrong\n' if key else
+                               'These backups need their password\n')
+                return True
+            if what == 'GET' and name == 'list.txt':
+                self.send_text(200, '?|1|%d\n' % len(backup_files(top)) + backup_list(d))
+                return True
+            if what == 'POST' and name == 'adopt':
+                self.adopt_backups(top, d, user)
+                return True
+        else:
+            m = re.match(r'^/(backups?)/([^/]+)$', path)
+            if not m or (m.group(1) == 'backup') != (what == 'PUT'):
+                if what != 'GET':
+                    self.send_text(404, 'No such thing here\n')
+                return False
+            d, name = top, m.group(2)
+        if what == 'POST' or not name.endswith('.tar') or not BACKUP_NAME.match(name[:-4]):
             self.send_text(400, 'bad backup name\n')
-            return
-        d = os.path.join(self.directory, 'backups')
-        os.makedirs(d, exist_ok=True)
-        name = m.group(1)
-        path = os.path.join(d, name + '.tar')
-        n = 1
-        while os.path.exists(path):          # never overwrite a backup
-            n += 1
-            path = os.path.join(d, '%s-%d.tar' % (name, n))
-        tmp = path + '.part'
-        got = 0
+        elif what == 'PUT':
+            self.save_backup(d, name[:-4])
+        elif not os.path.isfile(os.path.join(d, name)):
+            self.send_text(404, 'That backup is not on the server any more\n')
+        elif what == 'DELETE':
+            self.delete_backup(d, name[:-4])
+        else:
+            self.send_backup(os.path.join(d, name))
+        return True
+
+    def save_backup(self, d, name):
         try:
-            with open(tmp, 'wb') as out:
+            os.makedirs(d, exist_ok=True)
+            with backup_lock:               # the name is taken from here on
+                path = free_name(d, name)
+                tmp = path + '.part'
+                out = open(tmp, 'wb')
+        except OSError as e:
+            self.send_text(500, 'The server can not use its backups folder (%s)\n' % e.strerror)
+            return
+        try:
+            with out:
                 got = self.read_body(out)
             if got < 1024:
                 raise IOError('too short to be a backup')
@@ -1340,25 +1472,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         print(f'backup saved: {path} ({got // 1024} KB)')
         self.send_text(200, os.path.basename(path)[:-4] + '\n')
 
-    def do_DELETE(self):
-        """DELETE /backups/<name>.tar: move it to backups/deleted, so a slip can be undone"""
-        m = re.match(r'^/backups/([^/]+)\.tar$', self.path)
-        if not m or not BACKUP_NAME.match(m.group(1)):
-            self.send_text(400, 'bad backup name\n')
-            return
-        d = os.path.join(self.directory, 'backups')
-        path = os.path.join(d, m.group(1) + '.tar')
-        if not os.path.isfile(path):
-            self.send_text(404, 'That backup is not on the server any more\n')
-            return
+    def delete_backup(self, d, name):
+        """move it to the deleted folder, so a slip can be undone"""
+        path = os.path.join(d, name + '.tar')
         gone = os.path.join(d, 'deleted')
-        os.makedirs(gone, exist_ok=True)
-        dest = os.path.join(gone, m.group(1) + '.tar')
-        n = 1
-        while os.path.exists(dest):
-            n += 1
-            dest = os.path.join(gone, '%s-%d.tar' % (m.group(1), n))
         try:
+            os.makedirs(gone, exist_ok=True)
+            dest = free_name(gone, name)
             os.replace(path, dest)
         except OSError as e:
             self.send_text(500, 'The server could not delete it (%s)\n' % e.strerror)
@@ -1366,12 +1486,45 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         print(f'backup deleted: {path} (kept as {dest})')
         self.send_text(200, 'deleted\n')
 
+    def adopt_backups(self, top, d, user):
+        """the backups from before the laptop had users become this user's"""
+        n = 0
+        try:
+            for name in backup_files(top):
+                os.replace(os.path.join(top, name + '.tar'), free_name(d, name))
+                n += 1
+        except OSError as e:
+            self.send_text(500, 'The server could not move them (%s)\n' % e.strerror)
+            return
+        print(f'{n} older backup(s) moved to {d}')
+        self.send_text(200, '%d\n' % n)
+
+    def send_backup(self, path):
+        try:
+            with open(path, 'rb') as f:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/x-tar')
+                self.send_header('Content-Length', str(os.fstat(f.fileno()).st_size))
+                self.end_headers()
+                shutil.copyfileobj(f, self.wfile, 65536)
+        except ConnectionError:
+            print('the laptop went away during a restore', file=sys.stderr)
+
+    def send_head(self):
+        """a plain file of FOLDER, but the backups only go out through do_backup"""
+        if is_inside(self.translate_path(self.path), os.path.join(self.directory, 'backups')):
+            self.send_error(404, 'File not found')
+            return None
+        return super().send_head()
+
     def do_GET(self):
         if self.path.startswith('/previews/'):
             self.send_preview_page()
             return
         if self.path.split('?')[0] == '/backups.txt':
-            self.send_text(200, backup_list(self.directory))
+            self.send_text(200, backup_list(os.path.join(self.directory, 'backups')))
+            return
+        if self.path.startswith('/backups/') and self.do_backup('GET'):
             return
         if self.path.split('?')[0] == '/printers.txt':
             if not self.printing:

@@ -20,8 +20,8 @@
  *
  *   snd_play("error")   start, ding, question, error, stop
  *
- * /etc/sxdesk.sound says "off" to keep the desktop quiet (Settings >
- * Desktop). Without a chip (or in QEMU without -device adlib) programs
+ * The setting sxdesk.sound, each user's own (sxuser.h), says "off" to keep
+ * the desktop quiet (Settings > Desktop). Without a chip (or in QEMU without -device adlib) programs
  * just stay silent: snd_play looks for it first, once.
  *
  * Used by sxdesk, sxfiles, sxset, the sxsound command (src/sxsound) and
@@ -40,9 +40,10 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sound/asound_fm.h>
+#include "sxuser.h"
 
 #define OPL_DEV		"/dev/snd/hwC0D0"
-#define SOUND_FILE	"/etc/sxdesk.sound"
+#define SOUND_PREF	"sxdesk.sound"
 
 static int opl_fd = -1;
 static int opl_kind;		/* 2 = OPL2, 3 = OPL3 */
@@ -204,7 +205,7 @@ static const struct {
 static int snd_on(void)
 {
 	char buf[4];
-	int fd = open(SOUND_FILE, O_RDONLY), n;
+	int fd = open(pref_file(SOUND_PREF), O_RDONLY), n;
 
 	if (fd < 0)
 		return 1;		/* on unless turned off */

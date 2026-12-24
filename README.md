@@ -341,8 +341,12 @@ You can end your own programs. For the system's, an administrator types
 | Network | An address from the router (DHCP), or one you type yourself. |
 | System | Shows the version, the hardware and the free space. For a USB stick it shows the size; System Monitor can count its free space. |
 
-These settings are for everyone who uses the laptop. Your desktop icons and
-your settings in Files and the Text Editor are your own.
+The wallpaper, colours, sounds, Terminal look and window dragging are your
+own: every user can choose them, and Backup saves them with your files. A new
+user starts with the look that root has.
+
+The clock, the network, and which mouse to use are for the whole laptop. Only
+an administrator sees those.
 
 ## Connect it to a PC
 
@@ -372,9 +376,26 @@ the card needs one.
 
 *Start > System > Backup*
 
-**Back Up Now** saves the settings, the home folders and the files on `/data`
-to the PC, or to a USB stick if you choose that. **Restore...** puts a backup
-back. On the PC, backups are in `store/backups/`.
+**Back Up Now** saves your files to the PC, or to a USB stick if you choose
+that. **Restore...** puts a backup back, and **Delete...** takes one off the
+list.
+
+- A **standard user** saves their own home folder, with their settings in it.
+- An **administrator** ticks what to save: their own files, the other users'
+  files, the laptop's settings and accounts, programs from the Store, and
+  shared files such as music. Restore asks which of those to put back.
+- Everybody sees only their own backups on the PC. Your first backup asks you
+  to choose a **backup password**. The laptop remembers it, so you type it
+  again only on a new card.
+- Backups on a USB stick are for administrators and have no password.
+
+On the PC, your backups are in `store/backups/users/NAME/`. They are plain
+`.tar` files, so anybody who can open that folder on the PC can read them.
+Forgot the password? Delete the file `password` in that folder, and Backup
+lets you choose a new one.
+
+Backups from before users had their own are offered to the first administrator
+who opens Backup.
 
 ### Print
 
@@ -410,7 +431,8 @@ the PC (`pip install pillow`, or `sudo apk add py3-pillow` on Alpine).
 
 You don't have to write the card again to get a newer version.
 
-1. Start the [store server](#connect-it-to-a-pc) on the PC with `--github`.
+1. Start the [store server](#connect-it-to-a-pc) on the PC with `--github`. If
+   you got it with `git clone`, run `git pull` first, so that it is new too.
 2. It's a good idea to make a backup first.
 3. On the laptop, open the Store and choose **System Update** > **Update**.
    It lists what is new before it changes anything.
@@ -428,9 +450,10 @@ through Set Up with the same user name, restore the backup, and restart.
 
 *Start > System > User Accounts*
 
-The account you make in Set Up is an **administrator**. It can change
-Settings and use the Store, Backup and USB sticks. A **standard user** can't,
-but has their own password, files and desktop.
+The account you make in Set Up is an **administrator**. It can set the clock
+and the network, use the Store and USB sticks, and back up the whole laptop. A
+**standard user** can't, but has their own password, files, desktop, look and
+backups.
 
 - **Users**: make, change or delete an account, set its password, make it an
   administrator, stop it from signing in, or close its home folder to others.

@@ -26,6 +26,8 @@
  *   closed, moved, raised, renamed or given the focus (the taskbar).
  * - SxTitleFont(1) draws title bars in the large bold SystemBold font
  *   (Settings), SxTitleFont(0) in System, drawn twice (bold).
+ * - SxFullDrag(1) makes a title-bar drag move the whole window,
+ *   SxFullDrag(0) an outline (Settings).
  * - SxClip...(): the clipboard, for text, pictures and files (clip.c).
  * - SxTrackMouse() follows a drag that began in a window, and SxKeyMods()
  *   says whether Shift, Ctrl or Alt was down at the last key or click.
@@ -679,6 +681,7 @@ long		SxWindowSerial(void);
 void		SxMerge(int on);
 void		SxServerStats(long *paint, long *reqs);
 void		SxTitleFont(int large);
+void		SxFullDrag(int on);
 GR_KEYMOD	SxKeyMods(void);
 int		SxTrackMouse(GR_WINDOW_ID wid, GR_COORD *x, GR_COORD *y);
 

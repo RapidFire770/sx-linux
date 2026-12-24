@@ -21,14 +21,10 @@
  */
 #include <stdlib.h>
 #include <string.h>
-#include <fcntl.h>
 #include <unistd.h>
 
 #include "sxwin.h"
 #include "common.h"
-
-/* the Settings file for the drag (sxconf.h has the same name) */
-#define DRAG_FILE	"/etc/sxwin.drag"
 
 #define CXBORDER	3
 #define CYCAPTION	18
@@ -63,24 +59,16 @@ static struct {
  * A title-bar drag moves an XOR outline and the window jumps there when
  * the button comes up, as on SX-ELKS. Moving the whole window at every
  * step looked smeared on the laptop's slow LCD panel. Settings can bring
- * the full-contents drag back: /etc/sxwin.drag says "full" (read at the
- * start of each drag, so a change counts at once). SXWIN_FULLDRAG=1 or 0
- * in the environment wins over the file.
+ * the full-contents drag back: each user's desktop says which it is
+ * (SxFullDrag). SXWIN_FULLDRAG=1 or 0 in the environment wins over that.
  */
+int wm_full_drag;
+
 static int full_drag(void)
 {
 	const char *e = getenv("SXWIN_FULLDRAG");
-	char buf[8];
-	int fd, n;
 
-	if (e && *e)
-		return *e == '1';
-	fd = open(DRAG_FILE, O_RDONLY);
-	if (fd < 0)
-		return 0;
-	n = read(fd, buf, sizeof(buf) - 1);
-	close(fd);
-	return n >= 4 && !memcmp(buf, "full", 4);
+	return e && *e ? *e == '1' : wm_full_drag;
 }
 
 static GR_WINDOW_ID next_id = 2;
