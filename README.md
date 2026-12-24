@@ -289,12 +289,12 @@ and hide them again. F7 hides the line with the formula.
 | Jump to a cell | Write its name, such as `C120`, in the box at the left and press Enter |
 | Change the paper, or how much goes on a page | File > Page Setup... |
 
-F1 lists more keys. A sheet with a few hundred cells opens in a few seconds. One
-with 20,000 cells takes about a minute.
+F1 lists more keys. A sheet with a few hundred cells opens in a few seconds,
+one with 20,000 cells in about a minute.
 
 Pivot tables, macros, pictures, comments and rules that colour cells by
-themselves are left out. When a file has something like that, it says so when you open it, so
-save it under another name to keep the original.
+themselves are left out. When a file has something like that, the Spreadsheet
+says so as it opens. Save it under another name to keep the original.
 
 ### Image Viewer
 
