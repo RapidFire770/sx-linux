@@ -574,7 +574,15 @@ Pitfalls:
 - Terminal: a character in the last column must leave the cursor there
   and wrap only before the next character (VT100 "pending wrap"), or a
   line exactly as wide as the window plus a newline leaves a blank line
-  (`top` showed gaps). The Terminal's pty gets the window size
+  (`top` showed gaps). A maximized Terminal is 103 columns wide, so the
+  numbers in escape sequences have three digits (they were cut to two, and
+  `sl`'s front stood at column 10), and programs send numbers far past the
+  screen on purpose (`ESC[999;999H` to find its size): limit them, don't
+  mask them. To check such a change, run random sequences through the
+  Terminal and through Python's `pyte` (103 x 32) and compare a shot with
+  one of `pyte`'s screen printed plainly. `pyte` 0.8 loses rows in
+  `delete_lines` when a row was never written: read `screen.buffer[y]` for
+  every row first. The Terminal's pty gets the window size
   (`TIOCSWINSZ`) at start and on every resize, so the kernel sends
   `SIGWINCH`; `COLUMNS`/`LINES` are not set, since they would go stale.
   Drawing in pieces: while the Terminal handles a piece of output it only
