@@ -104,11 +104,14 @@ static void draw_item(int i)
 		return;
 	}
 	ui__fill(menu.wid, i == menu.sel && on ? C_SEL : C_FACE, 3, y, menu.w - 6, ITEM_H);
+	k = it->art ? 44 : 20;
 	if (!on)
-		ui__text(menu.wid, C_WHITE, 21, ty + 1, it->label, -1);
-	ui__text(menu.wid, c, 20, ty, it->label, -1);
+		ui__text(menu.wid, C_WHITE, k + 1, ty + 1, it->label, -1);
+	ui__text(menu.wid, c, k, ty, it->label, -1);
 	if (it->key)
 		ui__text(menu.wid, c, menu.w - 12 - ui__tw(0, it->key, -1), ty, it->key, -1);
+	if (it->art)
+		ui__art(menu.wid, 22, y + 1, 16, it->art, !on);
 	if (it->flags & UI_TICK)
 		for (k = 0; k < 7; k++)
 			ui__fill(menu.wid, c, 8 + k, y + (k < 3 ? 8 + k : 12 - k), 1, 2);
@@ -306,7 +309,7 @@ static void open_menu(struct ui_item *items, struct ui *for_, struct ui *bar,
 	for (i = 0, w = 60; items[i].label; i++) {
 		if (is_line(&items[i]))
 			continue;
-		k = ui__tw(0, items[i].label, -1) + 40;
+		k = ui__tw(0, items[i].label, -1) + (items[i].art ? 64 : 40);
 		if (items[i].key)
 			k += ui__tw(0, items[i].key, -1) + 16;
 		if (k > w)
@@ -359,8 +362,21 @@ static void bar_measure(struct ui *w)
 		m->t[i].w = ui__tw(0, m->t[i].name, -1) + 14;
 		x += m->t[i].w;
 	}
+	if (w->first) {			/* ui_corner() */
+		ui__measure(w->first);
+		x += w->first->want[X] + 4;
+	}
 	w->want[X] = w->least[X] = x + 2;
 	w->want[Y] = w->least[Y] = MBAR_H;
+}
+
+static void bar_place(struct ui *w)
+{
+	struct ui *c = w->first;
+
+	if (c)
+		ui__place(c, w->at[X] + w->size[X] - c->want[X] - 2, w->at[Y] + 1,
+			  c->want[X], MBAR_H - 2);
 }
 
 static void bar_draw(struct ui *w)
@@ -379,7 +395,11 @@ static void bar_draw(struct ui *w)
 			 w->at[Y] + (MBAR_H - ui__font_h(0)) / 2, t->name, -1);
 		x = t->x + t->w;
 	}
-	ui__fill(wid, C_FACE, w->at[X] + x, w->at[Y] + 1, w->size[X] - x, MBAR_H - 2);
+	/* the buttons at the end draw themselves */
+	ui__fill(wid, C_FACE, w->at[X] + x, w->at[Y] + 1,
+		 (w->first ? w->first->at[X] - w->at[X] : w->size[X]) - x, MBAR_H - 2);
+	if (w->first)
+		ui__fill(wid, C_FACE, w->at[X] + w->size[X] - 2, w->at[Y] + 1, 2, MBAR_H - 2);
 }
 
 static void open_title(struct ui *bar, int i)
@@ -455,8 +475,8 @@ static void bar_free(struct ui *w)
 
 static const struct ops bar_ops = {
 	.name = "a menu bar",
-	.flags = F_FILL, .measure = bar_measure, .draw = bar_draw,
-	.press = bar_press, .drag = bar_drag, .release = bar_release,
+	.flags = F_BOX | F_FILL, .measure = bar_measure, .place = bar_place,
+	.draw = bar_draw, .press = bar_press, .drag = bar_drag, .release = bar_release,
 	.free = bar_free,
 };
 
@@ -549,18 +569,32 @@ static int bar_key(struct ui *win, int key, int keys)
 	return 0;
 }
 
-void ui_menu(struct ui *win, const char *title, struct ui_item *items)
+static struct window *with_bar(struct ui *win)
 {
-	struct window *v;
-	struct mbar *m;
+	struct window *v = WIN(win->win);
 
-	win = win->win;
-	v = WIN(win);
 	if (!v->bar) {
-		v->bar = ui__part(win, &bar_ops, sizeof(struct mbar), ORD_BAR);
+		v->bar = ui__part(win->win, &bar_ops, sizeof(struct mbar), ORD_BAR);
 		M(v->bar)->open = -1;
 		ui__menu_key = bar_key;
 	}
+	return v;
+}
+
+struct ui *ui_corner(struct ui *win)
+{
+	struct window *v = with_bar(win);
+
+	if (!v->bar->first)
+		ui__new(v->bar, &ui__row_ops, 0)->gap = 1;
+	return v->bar->first;
+}
+
+void ui_menu(struct ui *win, const char *title, struct ui_item *items)
+{
+	struct window *v = with_bar(win);
+	struct mbar *m;
+
 	m = M(v->bar);
 	m->t = realloc(m->t, (m->n + 1) * sizeof(*m->t));
 	if (!m->t)
@@ -602,6 +636,14 @@ void ui_popup(struct ui *w, struct ui_item *items)
 
 	GrGetScreenInfo(&si);
 	open_menu(items, w, NULL, si.xpos, si.ypos, si.ypos);
+}
+
+void ui_drop(struct ui *w, struct ui_item *items)
+{
+	int x, y;
+
+	on_screen(w, &x, &y);
+	open_menu(items, w, NULL, x, y + w->size[Y], y);
 }
 
 static void edit(struct ui *win, int what)

@@ -765,6 +765,10 @@ static void handle(struct client *c, struct sx_hdr *h)
 			w->minh = r->a[1];
 		}
 		break;
+	case SX_FULL:
+		if (w && w->frame)
+			wm_full(w->frame, r->a[0]);
+		break;
 	case SX_SETICON:
 		if (w && len >= sizeof(*r) + SX_ICONSIZE) {
 			if (!w->icon)

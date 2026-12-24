@@ -1444,6 +1444,17 @@ void SxSetMinSize(GR_WINDOW_ID wid, GR_SIZE width, GR_SIZE height)
 	}
 }
 
+/* 0: this server can't */
+int SxFullScreen(GR_WINDOW_ID wid, int on)
+{
+	struct sx_req *r;
+
+	if (version < 2 || !(r = simple(SX_FULL, wid)))
+		return 0;
+	r->a[0] = on;
+	return 1;
+}
+
 void SxSetIcon(GR_WINDOW_ID wid, const char *art)
 {
 	struct sx_req *r = req(SX_SETICON, sizeof(*r) + SX_ICONSIZE);

@@ -341,7 +341,7 @@ static int key(struct ui *w, int k, int keys)
 		up(NULL);
 		return 1;
 	}
-	if (k == ('H' & 31) && keys == UI_CTRL) {
+	if (k == 'h' && keys == UI_CTRL) {
 		int r = ui_value(f.list);
 		char *sel = r >= 0 ? ui__strdup(f.e[r].name) : NULL;
 

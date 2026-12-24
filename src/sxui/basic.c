@@ -13,6 +13,7 @@
 #define BUTTON_W	75
 #define BUTTON_H	23
 #define TOOL_H		21
+#define CORNER_H	18		/* in the menu bar */
 
 /* ---- labels ---- */
 
@@ -127,11 +128,12 @@ struct ui *ui_picture(struct ui *in, int size, const char *art)
 
 /* ---- buttons: the value is 1 while it is held down ---- */
 
+/* in a tool bar: its height there; or in the menu bar */
 static int in_tools(struct ui *w)
 {
 	while (w->up && w->up != w->win)
 		w = w->up;
-	return w->order == ORD_TOOLS;
+	return w->order == ORD_TOOLS ? TOOL_H : w->order == ORD_BAR ? CORNER_H : 0;
 }
 
 static void button_measure(struct ui *w)
@@ -139,7 +141,9 @@ static void button_measure(struct ui *w)
 	int tools = in_tools(w), tw = ui__tw(w->font, w->text, -1);
 
 	w->want[X] = tw + (tools ? 14 : 22) + (w->art ? tw ? 20 : 8 : 0);
-	w->want[Y] = tools ? TOOL_H : BUTTON_H;
+	if (w->art && !tw && tools)
+		w->want[X] = 22;
+	w->want[Y] = tools ? tools : BUTTON_H;
 	if (!tools && !w->art && w->want[X] < BUTTON_W)
 		w->want[X] = BUTTON_W;
 	w->least[X] = w->want[X];
@@ -150,7 +154,7 @@ static void button_draw(struct ui *w)
 {
 	GR_WINDOW_ID wid = WID(w);
 	int x = w->at[X], y = w->at[Y], wd = w->size[X], ht = w->size[Y];
-	int d = w->value != 0, tw, all, n = strlen(w->text), room;
+	int d = (w->value | w->cols) != 0, tw, all, n = strlen(w->text), room;
 
 	if (WIN(w->win)->deflt == w) {
 		ui__box(wid, x, y, wd, ht, C_BLACK, C_BLACK);
@@ -245,6 +249,78 @@ struct ui *ui_button(struct ui *in, const char *text, ui_fn pressed)
 
 	w->text = ui__strdup(text ? text : "");
 	w->fn = pressed;
+	return w;
+}
+
+/* ---- buttons that stay pressed; cols is 1 while the mouse holds one ---- */
+
+static void toggle_hold(struct ui *w, int on)
+{
+	if (w->cols != on) {
+		w->cols = on;
+		ui__dirty(w);
+	}
+}
+
+static void toggle_press(struct ui *w, const struct ui_mouse *m)
+{
+	(void)m;
+	toggle_hold(w, 1);
+}
+
+static void toggle_drag(struct ui *w, int x, int y)
+{
+	toggle_hold(w, inside(w, x, y));
+}
+
+static void toggle_release(struct ui *w, int x, int y)
+{
+	toggle_hold(w, 0);
+	if (!inside(w, x, y))
+		return;
+	w->value = !w->value;
+	ui__dirty(w);
+	ui__change(w);
+}
+
+static int toggle_key(struct ui *w, int key, int keys)
+{
+	if (key != ' ' && key != UI_KEY_ENTER)
+		return button_key(w, key, keys);
+	w->value = !w->value;
+	ui__dirty(w);
+	ui__change(w);
+	return 1;
+}
+
+static void toggle_value(struct ui *w, int on)
+{
+	if (w->value != !!on) {
+		w->value = !!on;
+		ui__dirty(w);
+	}
+}
+
+static const struct ops toggle_ops = {
+	.name = "a button that stays pressed",
+	.flags = F_KEYS, .measure = button_measure, .draw = button_draw,
+	.press = toggle_press, .drag = toggle_drag, .release = toggle_release,
+	.key = toggle_key, .set_value = toggle_value,
+};
+static const struct ops tool_toggle_ops = {
+	.name = "a button that stays pressed",
+	.measure = button_measure, .draw = button_draw,
+	.press = toggle_press, .drag = toggle_drag, .release = toggle_release,
+	.set_value = toggle_value,
+};
+
+struct ui *ui_toggle(struct ui *in, const char *text, int on, ui_fn changed)
+{
+	struct ui *w = ui__new(in, in_tools(in) ? &tool_toggle_ops : &toggle_ops, 0);
+
+	w->text = ui__strdup(text ? text : "");
+	w->value = !!on;
+	w->fn = changed;
 	return w;
 }
 

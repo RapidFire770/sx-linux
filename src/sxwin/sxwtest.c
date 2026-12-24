@@ -321,8 +321,8 @@ static int bench(void)
 
 /*
  * One line of input for each thing that happened: "p X Y BUTTONS" (the mouse),
- * "k KEY MODIFIERS" (a key pressed and let go), "s FILE" (write the screen to
- * FILE, then answer "ok").
+ * "k KEY MODIFIERS [CODE]" (a key pressed and let go; CODE is the keyboard's
+ * number for it), "s FILE" (write the screen to FILE, then answer "ok").
  */
 static int remote(void)
 {
@@ -333,9 +333,9 @@ static int remote(void)
 		if (sscanf(line, "p %d %d %d", &a, &b, &c) == 3) {
 			GrInjectPointerEvent(a, b, c, 1);
 			GrFlush();
-		} else if (sscanf(line, "k %d %d", &a, &b) == 2) {
-			GrInjectKeyboardEvent(0, a, b, 0, 1);
-			GrInjectKeyboardEvent(0, a, b, 0, 0);
+		} else if ((c = 0, sscanf(line, "k %d %d %d", &a, &b, &c)) >= 2) {
+			GrInjectKeyboardEvent(0, a, b, c, 1);
+			GrInjectKeyboardEvent(0, a, b, c, 0);
 			GrFlush();
 		} else if (sscanf(line, "s %259[^\n]", path) == 1) {
 			SxScreenShot(path);

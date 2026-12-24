@@ -72,7 +72,7 @@ static int smallest(struct ui *w, int d)
 	int k = w->ops->flags & F_WIDE ? 60 : 24;
 
 	if (w->ops->flags & F_BOX)
-		return w->ops->draw ? 24 : 0;
+		return !w->ops->draw ? 0 : w->least[d] < 24 ? w->least[d] : 24;
 	return d == Y || w->least[X] < k ? w->least[d] : k;
 }
 
@@ -604,6 +604,12 @@ void ui_gaps(struct ui *in, int edge, int between)
 		in = WIN(in)->body;
 	in->edge[X][0] = in->edge[X][1] = in->edge[Y][1] = edge;
 	in->edge[Y][0] = edge + (in->ops == &group_ops ? TITLE_H : 0);
+	if (in->order == ORD_TOOLS) {		/* its lines: one above, two below */
+		if (in->edge[Y][0] < 1)
+			in->edge[Y][0] = 1;
+		if (in->edge[Y][1] < 2)
+			in->edge[Y][1] = 2;
+	}
 	in->gap = between;
 	ui__layout(in);
 }
