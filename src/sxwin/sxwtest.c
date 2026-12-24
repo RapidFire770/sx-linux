@@ -8,6 +8,8 @@
  *                      menu and repainting the whole screen, and prints it
  *   sxwtest shot FILE  writes the screen to FILE (PPM)
  *   sxwtest click X Y [B]  / key CODE / move X Y   (for tests)
+ *   sxwtest remote     reads what the mouse and the keyboard do from its
+ *                      input, for the preview on a PC (tools/sdk/sxpreview)
  *
  * It uses only nano-X.h calls, as the desktop programs will.
  *
@@ -317,6 +319,33 @@ static int bench(void)
 	return 0;
 }
 
+/*
+ * One line of input for each thing that happened: "p X Y BUTTONS" (the mouse),
+ * "k KEY MODIFIERS" (a key pressed and let go), "s FILE" (write the screen to
+ * FILE, then answer "ok").
+ */
+static int remote(void)
+{
+	char line[300], path[260];
+	int a, b, c;
+
+	while (fgets(line, sizeof(line), stdin)) {
+		if (sscanf(line, "p %d %d %d", &a, &b, &c) == 3) {
+			GrInjectPointerEvent(a, b, c, 1);
+			GrFlush();
+		} else if (sscanf(line, "k %d %d", &a, &b) == 2) {
+			GrInjectKeyboardEvent(0, a, b, 0, 1);
+			GrInjectKeyboardEvent(0, a, b, 0, 0);
+			GrFlush();
+		} else if (sscanf(line, "s %259[^\n]", path) == 1) {
+			SxScreenShot(path);
+			puts("ok");
+			fflush(stdout);
+		}
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	GR_EVENT ev;
@@ -355,6 +384,8 @@ int main(int argc, char **argv)
 		GrSync();
 		return 0;
 	}
+	if (argc > 1 && !strcmp(argv[1], "remote"))
+		return remote();
 	open_window();
 	for (;;) {
 		struct tw *t;

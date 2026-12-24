@@ -32,6 +32,7 @@ What you get:
 - [User accounts](#user-accounts)
 - [Useful commands](#useful-commands)
 - [If something goes wrong](#if-something-goes-wrong)
+- [Write your own programs](#write-your-own-programs)
 - [Build it yourself](#build-it-yourself)
 
 ## Install it on a card
@@ -98,7 +99,8 @@ Time.
 
 **Start menu.** Click Start, or press Ctrl+Esc and use the arrows and Enter.
 Right-click a program in it to open it or to add it to the desktop. Run...
-starts a program by name.
+starts a program by name. You can also add
+[entries of your own](docs/Programming.md#the-start-menu), which only you see.
 
 **Icons.** Double-click an icon to open it and drag it to move it. To select
 several, drag a box over them or Ctrl+click them. Then drag them together, or
@@ -134,6 +136,8 @@ any other, until you cut or copy something else or sign out.
 - The two small computers show the network. A red cross means the router
   doesn't answer. It can take half a minute to notice a pulled cable.
 - The clock opens a calendar.
+- Some programs put an icon of their own there, such as the Timer. Click it to
+  open the program, or right-click it for its menu.
 
 **Leaving.** Start > Shut Down turns the laptop off, restarts it, or signs
 you out. When the screen says "System halted", switch the laptop off.
@@ -292,6 +296,17 @@ Plays MIDI songs (`.mid`) on the FM sound chip. Three samples come with it.
 Put your own songs in `/data/music`. Double-click a song to play it, and drag
 the slider to jump. You can also open a `.mid` file in Files. It needs the
 `/data` partition.
+
+### To-Do List and Timer
+
+*Install them from the Store.*
+
+- **To-Do List** (Start > Office): Add puts something on the list, Done gives
+  it a check mark. Double-click a task to change it, and move it with Ctrl+Up
+  and Ctrl+Down. View > Hide What Is Done leaves only what is still to do.
+- **Timer** (Start > Accessories): set the minutes and seconds and press Start.
+  You can close the window while it counts: the ring beside the clock shows
+  how much time is left, and it rings when the time is up.
 
 ### System Monitor
 
@@ -489,6 +504,7 @@ In the Terminal:
 | `sxprint -l` | Lists the printers. `sxprint -t FILE` prints without the window. |
 | `sxscan -l` | Lists the scanners. `sxscan -t` scans without the window; `-d FOLDER` saves somewhere else once. |
 | `sxmusic -t FILE.mid` | Plays a song without the window. |
+| `sxmsg "Title" "Text"` | Shows a message on the desktop. It can [ask questions](docs/Programming.md#dialogs-from-a-shell-script) too, for your scripts. |
 | `sudo reboot`, `sudo poweroff` | Restarts the laptop, or stops it so you can switch it off. |
 
 ## If something goes wrong
@@ -520,6 +536,15 @@ saves what Linux found on the laptop, with its messages, as `LINUXLOG.TXT` on
 the card's boot partition, which any PC can read. The laptop also sends its messages out of COM1 at 115200 baud. With a
 null-modem cable, `tools/serial-log.sh /dev/ttyUSB0` shows and saves them on a
 Linux PC.
+
+## Write your own programs
+
+A program with a window, buttons and menus takes about 20 lines of C. The kit
+in the [nightly release](https://github.com/RapidFire770/sx-linux/releases/tag/nightly),
+`sx-linux-sdk.tar.gz`, builds it on a Linux PC and shows it in your browser, on
+the laptop's own desktop, before you copy it over.
+[Writing programs for SX-Linux](docs/Programming.md) explains it step by step,
+from a first window to an icon beside the clock and a package for the Store.
 
 ## Build it yourself
 

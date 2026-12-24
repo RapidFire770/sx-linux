@@ -196,8 +196,11 @@ static void draw_heads(struct ui *w)
 		int d = l->down == i, n = ui__fit(0, k->name, strlen(k->name), k->w - 8);
 		int tx = k->right ? k->w - 6 - ui__tw(0, k->name, n) : 5;
 
-		if (k->w < 5)
+		if (k->w < 5) {
+			if (k->w > 0)		/* too narrow for a button */
+				ui__fill(wid, C_FACE, x + k->x, y, k->w, HEAD_H);
 			continue;
+		}
 		ui__raise(wid, x + k->x, y, k->w, HEAD_H, d);
 		ui__fill(wid, C_FACE, x + k->x + 2, y + 2, k->w - 4, HEAD_H - 4);
 		ui__use_font(0);

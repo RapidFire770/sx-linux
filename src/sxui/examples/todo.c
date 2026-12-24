@@ -97,7 +97,7 @@ static const char *path(void)
 static void load(void)
 {
 	FILE *f = fopen(path(), "r");
-	char line[sizeof(tasks[0].text) + 8];
+	char line[sizeof(tasks[0].text) + 4];
 
 	while (f && count < MAX && fgets(line, sizeof(line), f)) {
 		struct task *t = &tasks[count];

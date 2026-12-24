@@ -8,7 +8,8 @@
 #   ./build.sh fetch      fetch the upstream trees only
 #   ./build.sh kernel     rebuild the kernel (after fetch)
 #   ./build.sh userland   rebuild musl, BusyBox, Dropbear and src/
-#   ./build.sh image      rebuild only the card image
+#   ./build.sh image      rebuild only the card image, the Store packages and
+#                         the kit for writing programs
 #
 # Needs: gcc with 32-bit support (gcc-multilib), make, git, flex, bison,
 # bc, autoconf, mtools, dosfstools, e2fsprogs (mke2fs -d), syslinux,
@@ -248,6 +249,8 @@ image() {
 	done
 	log "System Update"
 	"$TOP/tools/mksysupdate.sh" "$STAGE" "$OUT/LINUX" "$sysver" "$OUT" "${pkgs[@]}"
+	log "Kit for writing programs"
+	"$TOP/tools/mksdk.sh" "$SYSROOT" "$STAGE" "$sysver" "$OUT/sx-linux-sdk.tar.gz"
 }
 
 case "${1:-all}" in
@@ -256,5 +259,5 @@ kernel) kernel ;;
 userland) userland ;;
 image) image ;;
 all) fetch; userland; kernel; image ;;
-*) sed -n '2,14p' "$0"; exit 1 ;;
+*) sed -n '2,15p' "$0"; exit 1 ;;
 esac

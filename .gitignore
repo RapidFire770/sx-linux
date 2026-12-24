@@ -39,3 +39,4 @@ __pycache__/
 /src/sxui/examples/hello
 /src/sxui/examples/todo
 /src/sxui/examples/timer
+/src/sxui/*.a

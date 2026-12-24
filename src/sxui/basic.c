@@ -150,7 +150,7 @@ static void button_draw(struct ui *w)
 {
 	GR_WINDOW_ID wid = WID(w);
 	int x = w->at[X], y = w->at[Y], wd = w->size[X], ht = w->size[Y];
-	int d = w->value, tw, all, n = strlen(w->text), room;
+	int d = w->value != 0, tw, all, n = strlen(w->text), room;
 
 	if (WIN(w->win)->deflt == w) {
 		ui__box(wid, x, y, wd, ht, C_BLACK, C_BLACK);

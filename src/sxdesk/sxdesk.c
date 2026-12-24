@@ -3398,9 +3398,11 @@ static void dlg_yes(void)
 #ifdef SXLINUX
 	case 0:		/* init stops every program (sxwin too), then halts */
 	case 1:
-		if (getuid() != 0) {	/* sxlogin does it */
+		/* sxlogin does it; and never the PC of a preview */
+		if (getuid() != 0 || getenv("SXWIN_HEADLESS")) {
 			exit_code = choice ? SXDESK_REBOOT : SXDESK_POWEROFF;
 			sigterm(SIGTERM);
+			break;
 		}
 		run_sh(choice ? "reboot" : "poweroff");
 		break;

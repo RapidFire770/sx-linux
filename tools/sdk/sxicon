@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""sxicon - turns a picture into an icon for a program.
+
+    sxicon picture.png              16 x 16, as C to paste into the program
+    sxicon -s 32 picture.png        32 x 32
+    sxicon -t -s 32 picture.png     as text, for lib/icon32.txt of a package
+
+Icons are letters, one a pixel, in the screen's 16 colours: . nothing,
+k black, b navy, g green, t teal, r maroon, m purple, o olive, l light grey,
+d dark grey, B blue, G lime, C cyan, R red, M magenta, y yellow, w white.
+Draw the picture at the icon's size (Paint can) and it stays as it is; a
+bigger one is made smaller. PNG needs nothing else; for other kinds of files
+install Pillow (python3-pil).
+"""
+import argparse
+import struct
+import sys
+import zlib
+
+LETTERS = "kbgtrmoldBGCRMyw"
+COLOURS = [(0, 0, 0), (0, 0, 128), (0, 128, 0), (0, 128, 128), (128, 0, 0),
+           (128, 0, 128), (128, 128, 0), (192, 192, 192), (128, 128, 128),
+           (0, 0, 255), (0, 255, 0), (0, 255, 255), (255, 0, 0),
+           (255, 0, 255), (255, 255, 0), (255, 255, 255)]
+
+
+def read_png(data):
+    """The rows of a PNG as lists of (r, g, b, a). ValueError if it can't."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG file")
+    at, body, palette, clear = 8, b"", [], b""
+    while at + 8 <= len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        part = data[at + 8:at + 8 + size]
+        at += 12 + size
+        if kind == b"IHDR":
+            w, h, depth, colour, _, _, lace = struct.unpack(">IIBBBBB", part)
+        elif kind == b"PLTE":
+            palette = [tuple(part[i:i + 3]) for i in range(0, size, 3)]
+        elif kind == b"tRNS":
+            clear = part
+        elif kind == b"IDAT":
+            body += part
+    if lace or depth == 16 or w * h > 1 << 24:
+        raise ValueError("a kind of PNG that needs Pillow")
+    n = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colour]
+    raw, line = zlib.decompress(body), (w * n * depth + 7) // 8
+    step, before, rows = max(1, n * depth // 8), bytearray(line), []
+    for y in range(h):
+        kind = raw[y * (line + 1)]
+        row = bytearray(raw[y * (line + 1) + 1:(y + 1) * (line + 1)])
+        for i in range(line):
+            a = row[i - step] if i >= step else 0
+            b = before[i]
+            c = before[i - step] if i >= step else 0
+            if kind == 1:
+                add = a
+            elif kind == 2:
+                add = b
+            elif kind == 3:
+                add = (a + b) // 2
+            elif kind == 4:
+                p = a + b - c
+                add = min((abs(p - a), 0, a), (abs(p - b), 1, b),
+                          (abs(p - c), 2, c))[2]
+            else:
+                add = 0
+            row[i] = (row[i] + add) & 255
+        before = row
+        v = row if depth == 8 else [
+            row[i * depth // 8] >> (8 - depth - i * depth % 8) &
+            (1 << depth) - 1 for i in range(w * n)]
+        if colour == 3:
+            rows.append([palette[p] + (clear[p] if p < len(clear) else 255,)
+                         for p in v[:w]])
+            continue
+        k = 255 // ((1 << depth) - 1)
+        out = []
+        for x in range(w):
+            p = [c * k for c in v[x * n:x * n + n]]
+            grey = n < 3
+            alpha = p[-1] if n in (2, 4) else 255
+            out.append(((p[0],) * 3 if grey else tuple(p[:3])) + (alpha,))
+        rows.append(out)
+    return rows
+
+
+def read_picture(path):
+    try:
+        with open(path, "rb") as f:
+            return read_png(f.read())
+    except OSError as e:
+        sys.exit("sxicon: %s: %s" % (path, e.strerror))
+    except (ValueError, KeyError, IndexError, struct.error, zlib.error) as e:
+        why = e
+    try:
+        from PIL import Image
+    except ImportError:
+        sys.exit("sxicon: %s: %s (install Pillow: python3-pil)" % (path, why))
+    try:
+        im = Image.open(path).convert("RGBA")
+    except OSError:
+        sys.exit("sxicon: %s isn't a picture" % path)
+    p = im.tobytes()
+    p = [tuple(p[i:i + 4]) for i in range(0, len(p), 4)]
+    return [p[y * im.width:(y + 1) * im.width] for y in range(im.height)]
+
+
+def letter(pixels):
+    """The letter for the middle colour of some pixels."""
+    seen = [p for p in pixels if p[3] >= 128]
+    if len(seen) * 2 < len(pixels) or not seen:
+        return "."
+    mid = [sum(p[i] for p in seen) / len(seen) for i in range(3)]
+    return LETTERS[min(range(16), key=lambda i: sum(
+        (a - b) ** 2 for a, b in zip(mid, COLOURS[i])))]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("-s", type=int, default=16, metavar="SIZE",
+                    help="16 (the default) or 32")
+    ap.add_argument("-t", action="store_true", help="as text, not as C")
+    ap.add_argument("picture")
+    o = ap.parse_args()
+    rows = read_picture(o.picture)
+    h, w, n = len(rows), len(rows[0]), o.s
+    side = max(w, h)            # a picture that isn't square: in the middle
+    dx, dy = (side - w) // 2, (side - h) // 2
+    clear = (0, 0, 0, 0)
+
+    def at(x, y):
+        x, y = x - dx, y - dy
+        return rows[y][x] if 0 <= x < w and 0 <= y < h else clear
+
+    out = []
+    for y in range(n):
+        y0 = y * side // n
+        y1 = max(y0 + 1, (y + 1) * side // n)
+        s = ""
+        for x in range(n):
+            x0 = x * side // n
+            x1 = max(x0 + 1, (x + 1) * side // n)
+            s += letter([at(i, j) for j in range(y0, y1)
+                         for i in range(x0, x1)])
+        out.append(s if o.t else '\t"%s"' % s)
+    print("\n".join(out) + ("" if o.t else ";"))
+
+
+if __name__ == "__main__":
+    main()

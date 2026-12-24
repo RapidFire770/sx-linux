@@ -103,4 +103,5 @@ zoom level.
 -- Installable from Software Store --
 - [ ] Office Software Suite (Word Processor, Spread Sheets, Presentations)
 -- Other --
-- [ ] Easy to use API / Libraries for developing software to work with our desktop environment. GUI building, start menu entries and tray icons. 
+- [x] Easy to use API / Libraries for developing software to work with our desktop environment. GUI building, start menu entries and tray icons.
+    - Done 2026-12-24 (PR 65): a C library, `sxui`, for windows with buttons, text boxes, lists, menus, tabs and dialogs that place and draw themselves, icons by the clock with their own menus, entries in the user's own Start menu, settings, sounds and the clipboard. A small program is about 20 lines. A kit in the nightly release (`sx-linux-sdk.tar.gz`) builds programs on a Linux PC and shows them on the desktop in the browser; the guide is `docs/Programming.md`. The Store has two example programs, a To-Do List and a Timer. Checked in the PC preview with random clicks and keys, and in QEMU with two users.
