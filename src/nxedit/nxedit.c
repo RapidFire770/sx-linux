@@ -2890,7 +2890,8 @@ static int fm_which;            /* the open menu */
 static const char *const *fm_label = file_label;
 static const char *const *fm_accel = file_accel;
 static int fm_count = M_COUNT;
-#define FM_W        150
+static int fm_w;                /* its width, and where the keys start */
+static int fm_keys;
 #define FM_ITEM_H   18
 #define FM_SEP_H    8
 static int fm_sel = -1;
@@ -3066,16 +3067,16 @@ static void fm_draw_item(int i)
 
     if (!fm_label[i]) {
         GrSetGCForeground(ugc, C_SHADOW);
-        GrLine(fmenu, ugc, 3, y + 3, FM_W - 4, y + 3);
+        GrLine(fmenu, ugc, 3, y + 3, fm_w - 4, y + 3);
         GrSetGCForeground(ugc, C_WHITE);
-        GrLine(fmenu, ugc, 3, y + 4, FM_W - 4, y + 4);
+        GrLine(fmenu, ugc, 3, y + 4, fm_w - 4, y + 4);
         return;
     }
     ui_fill(fmenu, i == fm_sel && !FM_GREY(i) ? C_SEL : C_FACE, 3, y,
-            FM_W - 6, FM_ITEM_H);
+            fm_w - 6, FM_ITEM_H);
     ui_text(fmenu, fg, 20, y + (FM_ITEM_H - ufont_h) / 2, fm_label[i]);
     if (fm_accel[i])
-        ui_text(fmenu, fg, 88,
+        ui_text(fmenu, fg, fm_keys,
                 y + (FM_ITEM_H - ufont_h) / 2, fm_accel[i]);
 #if SXLINUX
     if (fm_which != MN_FILE && ((i == E_WRAP && wrap_on) || (i == E_PREVIEW && md_on))) {
@@ -3096,10 +3097,25 @@ static void fm_draw(void)
 {
     int i, h = fm_item_top(fm_count) + 3;
 
-    ui_fill(fmenu, C_FACE, 0, 0, FM_W, h);
-    ui_raised(fmenu, 0, 0, FM_W, h);
+    ui_fill(fmenu, C_FACE, 0, 0, fm_w, h);
+    ui_raised(fmenu, 0, 0, fm_w, h);
     for (i = 0; i < fm_count; i++)
         fm_draw_item(i);
+}
+
+/* make the open menu as wide as its longest label and key need */
+static void fm_measure(void)
+{
+    int i, w, label = 0, key = 0;
+
+    for (i = 0; i < fm_count; i++) {
+        if (fm_label[i] && (w = ui_text_w(fm_label[i])) > label)
+            label = w;
+        if (fm_accel[i] && (w = ui_text_w(fm_accel[i])) > key)
+            key = w;
+    }
+    fm_keys = 20 + label + 16;
+    fm_w = fm_keys + key + 12;
 }
 
 /* open a menu: File or Edit under the menu bar, or the right-click menu
@@ -3118,6 +3134,7 @@ static void fm_open_at(int which, int x, int y)
 #if SXLINUX
     fm_look();
 #endif
+    fm_measure();
     h = fm_item_top(fm_count) + 3;
     if (which == MN_FILE) {
         x = 2;
@@ -3126,8 +3143,8 @@ static void fm_open_at(int which, int x, int y)
         x = 38;
         y = MBAR_H - 1;
     } else {
-        if (x + FM_W > WIN_W)
-            x = WIN_W - FM_W;
+        if (x + fm_w > WIN_W)
+            x = WIN_W - fm_w;
         if (y + h > WIN_H + MBAR_H)
             y -= h;
         if (x < 0)
@@ -3135,7 +3152,7 @@ static void fm_open_at(int which, int x, int y)
         if (y < 0)
             y = 0;
     }
-    fmenu = GrNewWindow(frame, x, y, FM_W, h, 0, C_FACE, 0);
+    fmenu = GrNewWindow(frame, x, y, fm_w, h, 0, C_FACE, 0);
     GrSelectEvents(fmenu, GR_EVENT_MASK_EXPOSURE | GR_EVENT_MASK_BUTTON_DOWN |
                    GR_EVENT_MASK_MOUSE_MOTION);
     GrMapWindow(fmenu);

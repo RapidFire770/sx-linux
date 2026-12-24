@@ -68,8 +68,8 @@ fi
 
 # User accounts: only root reads the passwords. sudo, and the programs a
 # user's desktop needs root for (the Store and its installer, Format USB
-# Stick), are setuid root, the latter for the group wheel only. Set at every start, since a System Update or a
-# restore writes them as plain files.
+# Stick), are setuid root, the latter for the group wheel only. Set at every
+# start, since a System Update or a restore writes them as plain files.
 chmod 600 /etc/shadow
 mkdir -p /home /trash /run/sudo /var/tmp
 chmod 1777 /trash /var/tmp
