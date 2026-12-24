@@ -29,7 +29,6 @@
 
 /* ---- how letters look ---- */
 
-#define NO_COLOUR	-1
 
 struct look {
 	u16 font;			/* in fonts[] */
@@ -348,9 +347,6 @@ int row_on(const struct table *t, int r, int page, int *y0, int *y1);
 
 /* ---- files ---- */
 
-/* what a document had that this program can't keep, for a warning */
-extern struct buf lost;
-void lose(const char *what);
 int odt_read(const char *path), odt_write(const char *path);
 int docx_read(const char *path), docx_write(const char *path);
 int txt_read(const char *path), txt_write(const char *path);

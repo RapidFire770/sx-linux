@@ -29,7 +29,7 @@ done
 cd "$tmp/src/sxoffice"
 eval "gcc $flags $dirs -DSXLINUX=1 -I. -I../sxwin -I../sxui -I../sxview \
 	-Wno-unused-function -o '$tmp/edits' '$here/edits.c' layout.c show.c \
-	import.c odt.c docx.c export.c util.c zip.c xml.c font.c pics.c pdfw.c \
+	import.c odt.c docx.c export.c util.c zip.c xml.c rels.c font.c pics.c pdfw.c \
 	../sxpaint/deflate.c ../sxview/tjpgd.c -lm"
 gcc $flags -I../sxwin -o "$tmp/monkey" "$repo/tests/sxui/monkey.c" ../sxwin/libnano-X.a
 cd - > /dev/null

@@ -17,7 +17,7 @@ SXWIN = ../sxwin
 SXUI = ../sxui
 DEFS = -DSXLINUX=1 -I$(SXWIN) -I$(SXUI) -I../sxview
 LIBS = $(SXUI)/libsxui.a $(SXWIN)/libnano-X.a
-SHARED = util.c zip.c xml.c font.c pics.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c
+SHARED = util.c zip.c xml.c rels.c font.c pics.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c
 WRITE = sxwrite.c wedit.c wbars.c wdialog.c view.c doc.c layout.c show.c \
 	import.c odt.c docx.c export.c
 HDRS = office.h doc.h import.h view.h write.h icons.h $(SXUI)/sxui.h $(SXWIN)/nano-X.h \
