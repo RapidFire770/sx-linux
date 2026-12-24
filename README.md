@@ -155,23 +155,26 @@ you out. When the screen says "System halted", switch the laptop off.
 
 *Start > System > Files, or the desktop icon*
 
-- **Getting around**: tabs, two panes side by side (View > Two Panes), and
-  Up and Home buttons. View > Set as Home Folder picks another folder for
+- **Getting around**: tabs, two panes side by side (F3, or View > Two Panes),
+  and Up and Home buttons. View > Set as Home Folder picks another folder for
   the Home button.
+- **Hidden files**, whose names start with a dot, are not in the list. Ctrl+H
+  or View > Hidden Files shows them, and hides them again.
 - **Selecting several files**: click the first and Shift+click the last, hold
   Shift with the arrows, or drag over the rows, starting beside or under the
   names. Ctrl+click adds or takes away one.
 - **Copying and moving**: Cut, Copy and Paste, or drag a file by its name
   onto a folder or into the other pane. Files asks whether to move or copy.
-- **Trash**: deleted files go there, and you can restore them.
+- **Trash**: deleted files go there, and you can restore them. Every user has
+  their own.
 - **Right-click** a file for Print, Rename, Permissions, Properties, and to
   make or extract tar files. A picture also has Edit in Paint.
 
 **USB sticks.** View > USB Stick opens the stick. Use View > Eject USB Stick
-before you pull it out. FAT, FAT32, ext2, ext3 and ext4 sticks work. An ext4
-stick made by a newer Linux can often only be read, and Files says so. View >
-Format USB Stick... erases a stick and makes it new, as FAT32 (Windows, Mac
-and Linux) or ext2 (Linux only).
+before you pull it out. FAT, FAT32, ext2, ext3 and ext4 sticks work, for every
+user. An ext4 stick made by a newer Linux can often only be read, and Files
+says so. An administrator can also erase a stick and make it new, with View >
+Format USB Stick..., as FAT32 (Windows, Mac and Linux) or ext2 (Linux only).
 
 ### Terminal
 
@@ -204,9 +207,10 @@ Files*
   again. It goes back up to 1,000 steps, also past a Save.
 - Select with the mouse, or with Shift and the arrows, Home and End. Ctrl+A
   selects everything.
-- Edit > Word Wrap turns the wrapping of long lines on and off.
-- Edit > Markdown Preview shows a Markdown file laid out, with headings,
-  lists and links. Esc goes back to editing.
+- Page Up and Page Down move a page. The mouse wheel only moves the view.
+- Ctrl+W, or Edit > Word Wrap, turns the wrapping of long lines on and off.
+- Ctrl+E, or Edit > Markdown Preview, shows a Markdown file laid out, with
+  headings, lists and links. Ctrl+E again or Esc goes back to editing.
 - Tabs and Windows line ends are kept, so configuration files stay as they
   should be.
 
@@ -402,7 +406,7 @@ list.
 - Everybody sees only their own backups on the PC. Your first backup asks you
   to choose a **backup password**. The laptop remembers it, so you type it
   again only on a new card.
-- Backups on a USB stick are for administrators and have no password.
+- A backup on a USB stick has no password: whoever has the stick can read it.
 
 On the PC, your backups are in `store/backups/users/NAME/`. They are plain
 `.tar` files, so anybody who can open that folder on the PC can read them.
@@ -466,9 +470,9 @@ through Set Up with the same user name, restore the backup, and restart.
 *Start > System > User Accounts*
 
 The account you make in Set Up is an **administrator**. It can set the clock
-and the network, use the Store and USB sticks, and back up the whole laptop. A
-**standard user** can't, but has their own password, files, desktop, look and
-backups.
+and the network, use the Store, format USB sticks, and back up the whole
+laptop. A **standard user** can't, but has their own password, files, desktop,
+look and backups.
 
 - **Users**: make, change or delete an account, set its password, make it an
   administrator, stop it from signing in, or close its home folder to others.
@@ -480,7 +484,7 @@ The first change asks for your own password.
 **Sharing a folder.** Right-click it in Files > **Permissions...** to choose
 who may read, write or open it. To share one with a few people, make a group,
 give the folder that group, and tick Write for it. FAT USB sticks have no
-permissions.
+permissions: whoever opens the stick may change everything on it.
 
 **Working as root.** In the Terminal, put `sudo` in front of a command, such
 as `sudo poweroff`, and type your own password.

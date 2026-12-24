@@ -28,14 +28,14 @@ WALLPAPERS = earth.sxw mountains.sxw logo.sxw
 all: sxdesk sxmsg sxfiles sxset sxfract sxstore sxbackup sxprint sxformat sxscan \
 	sxlogin sxmount sxusers sxmon
 
-sxdesk: sxdesk.c icons.h sxconf.h sxcpu.h sxcat.h sxopl.h sxfield.h sxuser.h $(LIBS)
+sxdesk: sxdesk.c icons.h sxconf.h sxcpu.h sxcat.h sxopl.h sxfield.h sxuser.h sxtrash.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxdesk.c $(LIBS)
 
 sxmsg: sxmsg.c $(SXUI)/libsxui.a $(SXUI)/sxui.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) -I$(SXUI) $(WARN) -o $@ sxmsg.c \
 		$(SXUI)/libsxui.a $(LIBS)
 
-sxfiles: sxfiles.c fileicons.h sxfield.h sxpaint.h sxopl.h sxusb.h sxuser.h $(LIBS)
+sxfiles: sxfiles.c fileicons.h sxfield.h sxpaint.h sxopl.h sxusb.h sxuser.h sxtrash.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxfiles.c $(LIBS)
 
 sxset: sxset.c sxconf.h sxuser.h sxacct.h sxfield.h sxpaint.h sxopl.h sxradio.h $(LIBS)
@@ -62,7 +62,7 @@ sxformat: sxformat.c sxfield.h sxpaint.h sxradio.h sxusb.h $(LIBS)
 sxlogin: sxlogin.c sxacct.h sxconf.h sxuser.h sxfield.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxlogin.c $(LIBS) $(CRYPT)
 
-sxusers: sxusers.c sxacct.h sxfield.h sxpaint.h sxradio.h sxscroll.h sxchoice.h $(LIBS)
+sxusers: sxusers.c sxacct.h sxtrash.h sxfield.h sxpaint.h sxradio.h sxscroll.h sxchoice.h $(LIBS)
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxusers.c $(LIBS) $(CRYPT)
 
 sxmon: sxmon.c sxpaint.h sxtheme.h sxscroll.h $(LIBS)
@@ -71,8 +71,8 @@ sxmon: sxmon.c sxpaint.h sxtheme.h sxscroll.h $(LIBS)
 sxmount: sxmount.c sxusb.h
 	$(CC) $(LDSTATIC) $(CFLAGS) $(DEFS) $(WARN) -o $@ sxmount.c
 
-# rcS makes sxmount, sxstore and sxformat setuid root for the group wheel
-# (mode 4750), and sxusers, sxbackup and sxset for everybody (4755), at
+# rcS makes sxstore, sxpkg and sxformat setuid root for the group wheel
+# (mode 4750), and sxusers, sxbackup, sxset and sxmount for everybody (4755), at
 # every start: see AGENTS.md, User accounts.
 install: all
 	install -d $(DESTDIR)/usr/bin $(DESTDIR)/usr/share/sxdesk
