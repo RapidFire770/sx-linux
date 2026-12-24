@@ -9,6 +9,7 @@
     - Done 2026-12-21 (PR 46): the player on the card was from before the user accounts, when it still ran as root; as your account it wasn't allowed to use the chip. The Store didn't offer a newer one, because its version number never changed: now it changes with the program, so the Store shows an update (Store > Update All). The kernel now has ALSA's AdLib driver for the chip, and the desktop's sounds and the Music Player play through it instead of writing the chip's ports; every account may use it, and a player that is stopped or killed can't leave a note ringing. Checked in QEMU, and on the laptop by Josh.
 - [ ] Cannot empty trash if a folder has been deleted and is in the trash. Just get error "Can't delete folder trash."
 - [ ] Normal users cannot mount and use a USB stick.
+- [ ] Text editor seems to have an issue displaying all the lines of this To-do list. It stops displaying part way through the user backups item in the Features section but displaying the markdown preview shows the whole document.
 
 ## Performance:
 - [x] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.
