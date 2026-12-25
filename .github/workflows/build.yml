@@ -29,8 +29,17 @@ jobs:
       # GCC 4.9 for the kernel comes from the pinned nixpkgs (binary cache).
       - uses: cachix/install-nix-action@v31
 
+      # what didn't change since the last nightly keeps its version, so the
+      # laptop's Store offers only what did (tools/keepver.sh)
+      - name: last nightly
+        run: |
+          url=https://github.com/${{ github.repository }}/releases/download/nightly/sx-linux-store.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/last.tar.gz" "$url" ||
+            { rm -f "$RUNNER_TEMP/last.tar.gz"
+              echo "::warning::no nightly to compare with: everything gets a new version"; }
+
       - name: build
-        run: ./build.sh
+        run: SX_PREV_STORE=$RUNNER_TEMP/last.tar.gz ./build.sh
 
       - name: compress
         run: gzip -9 -k out/sx-linux.img

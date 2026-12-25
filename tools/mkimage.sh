@@ -29,8 +29,7 @@ TOTAL=524160
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Root file system: what build.sh staged, plus our files.
-cp -a "$TOP/rootfs/." "$STAGE/"
+# Root file system: what build.sh staged (rootfs/ is in it).
 mkdir -p "$STAGE"/{dev,proc,sys,tmp,run,boot,data,mnt,root,var/log,etc/dropbear}
 ln -sfn /run "$STAGE/var/run"
 ln -sfn /proc/mounts "$STAGE/etc/mtab"

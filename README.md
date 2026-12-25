@@ -520,7 +520,8 @@ only do this once, and it counts for all four programs.
 *Start > System > Store*
 
 Installs, updates and removes programs. They go on the `/data` partition, so
-the card needs one.
+the card needs one. It offers an update only for what has changed: a new Office, for
+example, leaves the system and the other programs as they are.
 
 ### Backup
 

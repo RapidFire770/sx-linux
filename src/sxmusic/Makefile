@@ -9,9 +9,8 @@ CC ?= cc
 CFLAGS ?= -Os
 LDSTATIC ?= -static
 PKGDIR ?= pkg
-# build.sh sets PKGVERSION to the time of the last change to the sources
-# (yymmdd.HHMM), so the Store offers an update whenever the program, or
-# what it is linked with, changed.
+# build.sh writes the version into app.txt (tools/keepver.sh): a new one
+# whenever a file of the package changed.
 PKGVERSION ?= 0
 
 SXWIN = ../sxwin
