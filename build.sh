@@ -16,6 +16,10 @@
 # fdisk (sfdisk), fakeroot unless run as root. The kernel needs GCC 4.9:
 # set KERNEL_CC to one, or have nix, which builds it from the pinned
 # nixpkgs (see versions.env).
+#
+# SX_PREV_STORE is the last nightly's sx-linux-store.tar.gz (by default the
+# one in out/, from the build before): what didn't change since then keeps
+# its version, so the Store doesn't offer it as an update.
 set -euo pipefail
 
 TOP=$(cd "$(dirname "$0")" && pwd)
@@ -62,19 +66,6 @@ input_time() {
 	local t
 	t=$(cd "$TOP" && git log -1 --format=%ct -- "$@" 2>/dev/null || true)
 	echo "${t:-0}"
-}
-
-# A Store package's version: the time of the last commit that changed its
-# sources, the library it is linked with or the shared headers. The Store
-# offers an update when it differs from the installed one, so it must
-# change with the program: a fixed "1.2" left a player on the card that
-# couldn't reach the sound chip any more, with no update to click.
-pkg_version() {
-	local more=
-	# the Office programs read pictures and pack files with these
-	[ "$1" != sxoffice ] || more="src/sxview src/sxpaint/deflate.c"
-	# shellcheck disable=SC2086
-	TZ=UTC date -d "@$(input_time "src/$1" src/sxwin src/sxui 'src/sxdesk/*.h' $more)" +%y%m%d.%H%M
 }
 
 fetch() {
@@ -204,8 +195,7 @@ userland() {
 		# clean first: objects left by a host test build are 64-bit
 		make -C "$TOP/src/$p" -s clean
 		make -C "$TOP/src/$p" -s CC="$SYSROOT/bin/musl-gcc" CFLAGS="$I386_CFLAGS" \
-			SYSROOT="$SYSROOT" DESTDIR="$STAGE" PKGDIR="$W/pkg" \
-			PKGVERSION="$(pkg_version "$p")" install
+			SYSROOT="$SYSROOT" DESTDIR="$STAGE" PKGDIR="$W/pkg" install
 	done
 }
 
@@ -230,31 +220,54 @@ kernel() {
 }
 
 image() {
-	log "Card image"
-	# The System Update's version: the commit time (UTC). The card keeps
-	# its own in /etc/sxsys.ver, which the Store compares.
-	sysver=$(TZ=UTC git -C "$TOP" log -1 --format=%cd --date=format-local:%y%m%d.%H%M 2>/dev/null ||
+	local prev=${SX_PREV_STORE:-$OUT/sx-linux-store.tar.gz} ver sysver d id
+	log "Versions"
+	# The Store offers an update when a version isn't the one on the card.
+	# What changed gets the commit time (UTC), what is the same as in the
+	# last nightly keeps its version (tools/keepver.sh).
+	rm -rf "$W/prev" "$W/sxsys"
+	mkdir -p "$W/prev"
+	if [ -f "$prev" ]; then
+		tar -xzf "$prev" -C "$W/prev"
+	else
+		echo "  no earlier build to compare with ($prev)"
+	fi
+	ver=$(TZ=UTC git -C "$TOP" log -1 --format=%cd --date=format-local:%y%m%d.%H%M 2>/dev/null ||
 		date -u +%y%m%d.%H%M)
+	for d in "$W"/pkg/*/; do
+		[ -f "$d/app.txt" ] || continue
+		id=$(basename "$d")
+		sed -i "s/^version=.*/version=$("$TOP/tools/keepver.sh" "$d" "$W/prev/$id.tar" "$ver")/" "$d/app.txt"
+		echo "  $id $(sed -n 's/^version=//p' "$d/app.txt")"
+	done
+	# our files for the root, over what userland put there
+	cp -a "$TOP/rootfs/." "$STAGE/"
 	# The System Update brings plain files only, so a card it updates
 	# would miss commands (BusyBox links) added since it was written: rcS
 	# makes the links in this list that are missing.
 	mkdir -p "$STAGE/usr/share/sxsys"
-	(cd "$STAGE" && find . -path ./etc -prune -o -type l -printf '%P %l\n' |
+	(cd "$STAGE" && find . \( -path ./etc -o -path ./var/run \) -prune -o -type l -printf '%P %l\n' |
 		LC_ALL=C sort) > "$STAGE/usr/share/sxsys/links.txt"
+	"$TOP/tools/mksysupdate.sh" files "$STAGE" "$OUT/LINUX" "$W/sxsys"
+	# the card keeps this one in /etc/sxsys.ver
+	sysver=$("$TOP/tools/keepver.sh" "$W/sxsys" "$W/prev/sxsys.tar" "$ver")
+	sed -i "s/^version=.*/version=$sysver/" "$W/sxsys/app.txt"
+	echo "  system $sysver"
+	log "Card image"
 	SX_SYSVER=$sysver \
 	SX_VERSION=$(git -C "$TOP" describe --always --dirty 2>/dev/null || echo unknown) \
 		"$TOP/tools/mkimage.sh" "$STAGE" "$OUT/LINUX" "$OUT/sx-linux.img"
 	log "Store packages"
-	local pkgs=() d
+	local pkgs=()
 	for d in "$W"/pkg/*/; do
 		[ -f "$d/app.txt" ] || continue
 		"$TOP/tools/mkpkg.sh" "$d" "$OUT/$(basename "$d").tar"
 		pkgs+=("$OUT/$(basename "$d").tar")
 	done
 	log "System Update"
-	"$TOP/tools/mksysupdate.sh" "$STAGE" "$OUT/LINUX" "$sysver" "$OUT" "${pkgs[@]}"
+	"$TOP/tools/mksysupdate.sh" pack "$W/sxsys" "$OUT" "${pkgs[@]}"
 	log "Kit for writing programs"
-	"$TOP/tools/mksdk.sh" "$SYSROOT" "$STAGE" "$sysver" "$OUT/sx-linux-sdk.tar.gz"
+	"$TOP/tools/mksdk.sh" "$SYSROOT" "$STAGE" "$ver" "$OUT/sx-linux-sdk.tar.gz"
 }
 
 case "${1:-all}" in
