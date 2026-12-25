@@ -382,22 +382,24 @@ void ink_start(struct ink *k, int w, int h)
 	k->w = w;
 	k->h = h;
 	k->words = (w + 15) >> 4;
-	n = k->words * h + 1;
+	k->soft = smooth_text;
+	n = 2 * k->words * h + 1;
 	if (n > k->cap) {
 		k->cap = n;
 		k->bits = xrealloc(k->bits, n * sizeof(*k->bits));
 	}
-	memset(k->bits, 0, n * sizeof(*k->bits));
+	k->more = k->bits + k->words * h;
+	memset(k->bits, 0, (k->soft ? n : n / 2) * sizeof(*k->bits));
 }
 
 /* a letter's picture; what lies outside is cut off */
-static void ink_glyph(struct ink *k, const struct glyph *g, int x, int y)
+static void stamp(struct ink *k, const struct glyph *g, const uchar *s, u16 *d, int x, int y)
 {
 	int wide = (g->w + 7) >> 3, a = y < 0 ? -y : 0, b = y + g->h > k->h ? k->h - y : g->h;
-	const uchar *s = g->bits + a * wide;
-	u16 *d = k->bits + (y + a) * k->words;
 	int r, j;
 
+	s += a * wide;
+	d += (y + a) * k->words;
 	if (a >= b || x >= k->w || x + g->w <= 0)
 		return;
 	if (x >= 0 && wide <= 2 && x + 32 <= k->words * 16) {	/* mostly */
@@ -426,6 +428,13 @@ static void ink_glyph(struct ink *k, const struct glyph *g, int x, int y)
 		}
 }
 
+/* the letters of the grid, size in half points */
+struct pixfont *grid_font(int family, int style, int size, int dpi)
+{
+	return smooth_text ? pix_smooth(family, style, (size * dpi + 4) / 9) :
+		pix_get(family, style, (size * dpi + 72) / 144);
+}
+
 int ink_text(struct ink *k, struct pixfont *f, const u16 *s, int n, int x, int foot)
 {
 	struct glyph g;
@@ -435,8 +444,12 @@ int ink_text(struct ink *k, struct pixfont *f, const u16 *s, int n, int x, int f
 		int c = u16_get(s, n, &i);
 
 		pix_glyph(f, c, &g);
-		if (c != ' ' && x < k->w && x + g.left + g.w > 0)
-			ink_glyph(k, &g, x + g.left, foot - g.top);
+		if (c != ' ' && x < k->w && x + g.left + g.w > 0) {
+			stamp(k, &g, g.bits, k->bits, x + g.left, foot - g.top);
+			if (k->soft)
+				stamp(k, &g, g.more ? g.more : g.bits, k->more,
+				      x + g.left, foot - g.top);
+		}
 		x += g.adv;
 	}
 	return x;
@@ -469,34 +482,32 @@ void ink_box(struct ink *k, int x, int y, int w, int h, int flip)
 				d[j] ^= m;
 			else
 				d[j] |= m;
+			if (k->soft && flip)
+				d[k->more - k->bits + j] ^= m;
+			else if (k->soft)
+				d[k->more - k->bits + j] |= m;
 		}
 	}
 }
 
-static GR_COLOR rgb(int c)
+/* one of the 16 for ui_fill()'s colours */
+static int plain_colour(int c)
 {
-	int v;
+	GR_COLOR v;
 
-	if (c == UI_SELECT)
-		return GrGetSysColor(GR_COLOR_ACTIVECAPTION);
-	if (c == UI_SELECT_TEXT)
-		return GrGetSysColor(GR_COLOR_ACTIVECAPTIONTEXT);
-	v = rgb_of[c & 15];
-	return GR_RGB(v >> 16, v >> 8 & 255, v & 255);
+	if (c != UI_SELECT && c != UI_SELECT_TEXT)
+		return c & 15;
+	v = GrGetSysColor(c == UI_SELECT ? GR_COLOR_ACTIVECAPTION : GR_COLOR_ACTIVECAPTIONTEXT);
+	return colour_of((v & 255) << 16 | (v & 0xFF00) | (v >> 16 & 255));
 }
 
+/* back: the ground's colour, or -1: the letters only, on white */
 void ink_show(struct ink *k, int x, int y, int colour, int back)
 {
-	GR_GC_ID gc = ui_gc();
-
-	if (k->w <= 0 || k->h <= 0)
-		return;
-	GrSetGCForeground(gc, rgb(colour));
-	GrSetGCUseBackground(gc, back >= 0);
-	if (back >= 0)
-		GrSetGCBackground(gc, rgb(back));
-	GrBitmap(ui_window_id(grid), gc, x, y, k->w, k->h, k->bits);
-	GrSetGCUseBackground(gc, GR_FALSE);	/* the library's GC */
+	if (k->w > 0 && k->h > 0)
+		letters_show(ui_window_id(grid), x, y, k->w, k->h, k->bits,
+			     k->soft ? k->more : NULL, plain_colour(colour),
+			     back < 0 ? 15 : plain_colour(back), back >= 0);
 }
 
 void grid_fill(int c, int x, int y, int w, int h)
@@ -513,11 +524,6 @@ static int adv(int c)
 
 	pix_glyph(measured, c, &g);
 	return g.adv;
-}
-
-static int ppem_of(const struct xf *x)
-{
-	return (x->size * vw.dpi + 72) / 144;
 }
 
 static int pad(void)
@@ -576,7 +582,7 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 			(ct.align == H_RIGHT ? -1 : 1) * grid_px(ct.x->indent * CT_INDENT);
 	if (button && right > sx + sw - 16)
 		right = sx + sw - 16;
-	measured = pix_get(ct.family, ct.style, ppem_of(ct.x));
+	measured = grid_font(ct.family, ct.style, ct.x->size, vw.dpi);
 	f = face_get(ct.family, ct.style, ct.x->size);
 	/* a number may use what is left free beside it, before it is all # */
 	tight = squeezed(f, right - left + 2 * pad() - 2);
@@ -663,7 +669,7 @@ static int reach(int row, int col, uchar *align)
 
 	if (ct_get(SH, row, col) != CT_TEXT || ct.x->wrap || ct.breaks)
 		return 0;
-	measured = pix_get(ct.family, ct.style, ppem_of(ct.x));
+	measured = grid_font(ct.family, ct.style, ct.x->size, vw.dpi);
 	for (i = 0; i < ct.n && w < 4000; )
 		w += adv(u16_get(ct.s, ct.n, &i));
 	*align = ct.align;
@@ -1213,6 +1219,11 @@ static void c_box(int x, int y, int w, int h, int c)
 	grid_fill(colour_of(c), cv.x + x0, cv.y + y0, x1 > x0 ? x1 - x0 : 1, y1 > y0 ? y1 - y0 : 1);
 }
 
+static GR_COLOR rgb_here(int c)
+{
+	return GR_RGB(rgb_of[c] >> 16, rgb_of[c] >> 8 & 255, rgb_of[c] & 255);
+}
+
 static void c_line(int x0, int y0, int x1, int y1, int wide, int c)
 {
 	GR_GC_ID gc = ui_gc();
@@ -1223,7 +1234,7 @@ static void c_line(int x0, int y0, int x1, int y1, int wide, int c)
 	y0 = cv.y + cpx(y0);
 	y1 = cv.y + cpx(y1);
 	up = abs(y1 - y0) > abs(x1 - x0);
-	GrSetGCForeground(gc, rgb(colour_of(c)));
+	GrSetGCForeground(gc, rgb_here(colour_of(c)));
 	for (k = 0; k < (wide > 20 ? 2 : 1); k++)
 		GrLine(ui_window_id(grid), gc, x0 + (up ? k : 0), y0 + (up ? 0 : k),
 		       x1 + (up ? k : 0), y1 + (up ? 0 : k));
@@ -1239,15 +1250,15 @@ static void c_shape(const int *x, const int *y, int n, int c)
 		p[i].x = cv.x + cpx(x[i]);
 		p[i].y = cv.y + cpx(y[i]);
 	}
-	GrSetGCForeground(gc, rgb(colour_of(c)));
+	GrSetGCForeground(gc, rgb_here(colour_of(c)));
 	GrFillPoly(ui_window_id(grid), gc, i, p);
 }
 
 static struct pixfont *c_font(int size, int bold)
 {
-	int p = (size * cv.dpi + 72) / 144;
-
-	return pix_get(F_SANS, bold, p < 6 ? 6 : p);
+	/* 6 pixels at least */
+	return grid_font(F_SANS, bold, size * cv.dpi < 6 * 144 ? 6 * 144 / cv.dpi + 1 : size,
+			 cv.dpi);
 }
 
 static int c_wide(const u16 *s, int n, int size, int bold)

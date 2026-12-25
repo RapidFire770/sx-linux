@@ -46,7 +46,7 @@ static struct pixfont *cell_font(void)
 {
 	const struct xf *x = &xfs[style_at(by_id[e_sheet], e_row, e_col)];
 
-	return pix_get(xf_family(x), 0, x->size * 96 * grid_zoom() / 14400);
+	return grid_font(xf_family(x), 0, x->size, 96 * grid_zoom() / 100);
 }
 
 static struct pixfont *line_font(void)

@@ -792,8 +792,8 @@ across them.
   in the menu bar (`ui_corner`). Keep that in the other Office programs.
 - Lengths are 1/1280 point (`PT`), on paper. Lines and pages break by the
   TrueType widths at that size, so they break at the same place on the
-  screen, at any zoom, and in the PDF. `view.c` then puts each word at the
-  nearest pixel and its letters by the pictures' widths.
+  screen, at any zoom, and in the PDF. `place.c` then gives the letters their
+  places on the screen (see "Letters on the screen").
 - A document changes only through `doc.c`: `put_row()` replaces paragraphs,
   `own()` gives a copy that may be written to. Whatever changes a paragraph in
   another way breaks Undo, and the layout, which looks only at the paragraphs
@@ -814,13 +814,41 @@ across them.
   opens the Print window, which gets a PDF.
 - On a PC build it with `-DREAD_DIR` and `-DOFFICE_DIR` (see the Makefile),
   since the fonts aren't in `/data/lib/office` there.
-- Cost, i386 instructions in callgrind (2026-12-24): a small `.docx` opens in
-  29 million, a 99-page `.odt` in 200 million; a typed letter is 210,000 and
-  49,000 more in the server, an arrow key 40,000, Page Down 2.7 million.
+- Cost, i386 instructions in callgrind (2026-12-25): a small `.docx` opens in
+  29 million, a 99-page `.odt` in 200 million; a typed letter is 130,000 to
+  200,000 and 85,000 to 120,000 more in the server, an arrow key 50,000, Page
+  Down 2.4 and 1.1 million.
 - After a change: `tests/sxoffice/run.sh`, with a few real documents (the test
   files in the python-docx, odfpy, pandoc and Apache POI sources). Then
   damaged copies of them through a sanitizer build: a reader may refuse a
   file, never crash.
+
+## Letters on the screen
+
+For all three Office programs, `font.c`, `place.c` and `letters_show()` in
+`parts.c`. Josh (2026-12-25) missed a normal desktop's smooth letters; View >
+Smooth Letters (`smooth_text`, setting `smooth`) turns them off.
+
+- Smooth: four steps, white, light grey, grey and black on white, as two bits a
+  pixel (`bits` and `more` in `struct glyph`). They are drawn from the outlines
+  when first needed, at each quarter of a pixel, and stand exactly where they
+  do on paper. The line they stand on and the tops of x and H are moved to whole
+  pixels (`height()`), or all of it looks blurred. In the Spreadsheet they are
+  whole pixels apart, so that digits stand below each other.
+- Crisp: ready pictures, whole pixels wide. `pix_fit()` takes them a pixel
+  smaller where most letters are wider than on paper, and `spread()` gives what
+  is left to the spaces, evenly between two tabs. Without the first, words ran
+  into each other ("Testinthe").
+- On another colour than white the steps are the nearest of the 16 colours
+  (`step_of`).
+- Black on white goes to the server as two bitmaps, the second one with
+  `GR_MODE_XOR` and colour 8, which changes only one plane: `xor_rows` in
+  `src/sxwin/pic.c` is there for it. Only with the ground (`solid`), since a
+  second time over the same letters would turn them back.
+- Cost against the crisp ones (callgrind, both programs together): a typed
+  letter 10 to 20 % more, Page Down 20 %, a sheet up to 30 %, a slide 8 %, and
+  about 30,000 instructions once for each new letter of a font and size.
+- The random tests give every other window the crisp ones.
 
 ## The Spreadsheet
 

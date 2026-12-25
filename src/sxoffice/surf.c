@@ -584,17 +584,52 @@ static void bars(const struct piece *q)
 		}
 }
 
+/* a smooth letter: its edges go by what is under each pixel */
+static void soft(const struct glyph *g, int x, int y, int c)
+{
+	int wide = (g->w + 7) >> 3, r, i, b;
+
+	for (r = 0; r < g->h; r++) {
+		const uchar *s = g->bits + r * wide, *t = g->more + r * wide;
+		uchar *p;
+
+		if (y + r < S->y0 || y + r >= S->y1)
+			continue;
+		p = S->p + (long)(y + r) * S->w + x;
+		for (i = 0; i < wide; i++, p += 8) {
+			int hi = s[i], lo = t[i];
+
+			for (b = 0; hi | lo; hi = hi << 1 & 255, lo = lo << 1 & 255, b++) {
+				int k = (hi >> 6 & 2) | lo >> 7, at = x + 8 * i + b;
+
+				if (!k || at < S->x0 || at >= S->x1)
+					continue;
+				if (k == 3)
+					p[b] = c;
+				else if (p[b] != THROUGH)
+					p[b] = step_of(c, p[b], k);
+				else if (k == 2)
+					p[b] = c;
+			}
+		}
+	}
+}
+
 static void letter(const struct ink *k)
 {
 	struct glyph g;
 	int x, y, r, wide, c = k->colour;
 	const uchar *s;
 
-	pix_glyph(k->f, k->c | k->hi << 16, &g);
+	ink_glyph(k, &g);
 	x = k->x + g.left;
 	y = k->foot - g.top;
 	wide = (g.w + 7) >> 3;
 	s = g.bits;
+	if (g.more) {
+		soft(&g, x, y, c);
+		return;
+	}
 	if (x < S->x0 || x + g.w > S->x1) {	/* cut off at a side */
 		for (r = 0; r < g.h; r++, s += wide) {
 			int i;

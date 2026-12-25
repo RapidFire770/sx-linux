@@ -264,6 +264,14 @@ static void c_grid(struct ui *w)
 	changed();
 }
 
+static void c_smooth(struct ui *w)
+{
+	(void)w;
+	smooth_text = !smooth_text;
+	ui_set_setting_int("smooth", smooth_text);
+	grid_new();
+}
+
 DO(c_bigger, set_zoom(1))
 DO(c_smaller, set_zoom(-1))
 DO(c_normal, set_zoom(0))
@@ -478,7 +486,7 @@ static struct ui_item m_edit[] = {
 	{ "Go To...", "F5", c_goto, 0, 0 },
 	UI_END
 };
-enum { MV_TOOLS, MV_LINE, MV_PANEL, MV_FULL, MV_TOP = 5, MV_FIRST, MV_THAW = 8, MV_GRID = 10 };
+enum { MV_TOOLS, MV_LINE, MV_PANEL, MV_FULL, MV_TOP = 5, MV_FIRST, MV_THAW = 8, MV_GRID = 10, MV_SMOOTH };
 static struct ui_item m_view[] = {
 	{ "Tool Bar", "F6", press_tools, 0, 0 },
 	{ "Formula Line", "F7", c_line, 0, 0 },
@@ -491,6 +499,7 @@ static struct ui_item m_view[] = {
 	{ "Unfreeze", 0, c_thaw, 0, 0 },
 	UI_LINE,
 	{ "Grid Lines", 0, c_grid, 0, 0 },
+	{ "Smooth Letters", 0, c_smooth, 0, 0 },
 	UI_LINE,
 	{ "Bigger", "Ctrl++", c_bigger, 0, 0 },
 	{ "Smaller", "Ctrl+-", c_smaller, 0, 0 },
@@ -665,6 +674,7 @@ void menus(struct ui *w)
 	flag(&m_colhead[MH_FREEZE], SH->fc == menu_col + 1, UI_OFF);
 	flag(&m_colhead[MH_THAW], !SH->fc, UI_OFF);
 	flag(&m_view[MV_GRID], !SH->nogrid, UI_TICK);
+	flag(&m_view[MV_SMOOTH], smooth_text, UI_TICK);
 	flag(&m_format[MO_BOLD], x->bold, UI_TICK);
 	flag(&m_format[MO_ITALIC], x->italic, UI_TICK);
 	flag(&m_format[MO_UNDER], x->under, UI_TICK);
@@ -1403,6 +1413,7 @@ int main(int argc, char **argv)
 	if (app_start(&sheet, argc, argv, &status))
 		return status;
 	metric = ui_setting_int("metric", 0);
+	smooth_text = ui_setting_int("smooth", 1);
 	app_window(620, 400);
 	ui_menu(win, "File", m_file);
 	ui_menu(win, "Edit", m_edit);

@@ -267,6 +267,9 @@ Sans and Roboto. Most are shown with a free font that looks much the same.
 A document keeps the names of its fonts, so on another computer it looks as it
 did there, and a font that isn't in the list is shown with the nearest one.
 
+The letters have smooth edges, drawn with the screen's greys. If you like them
+plain black, turn off View > Smooth Letters. That is also a little quicker.
+
 ### Spreadsheet
 
 *Install Office from the Store. Then Start > Office > Spreadsheet, or

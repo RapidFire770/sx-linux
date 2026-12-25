@@ -1,8 +1,7 @@
 /*
  * place.c - where the letters of a line stand on the screen (place.h). The
- * layout is made for paper; on the screen a word starts at the pixel nearest
- * to its place, and its letters keep the widths that their pictures were
- * made for, or the text would look uneven.
+ * layout is made for paper. Smooth letters stand where they do there; crisp
+ * ones are whole pixels wide, and spread() evens out the difference.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -19,128 +18,271 @@ static int at_x(int x)
 	return px(ln.x0 + x) + text_x;
 }
 
-/*
- * A piece's letters: their places, and what has to be drawn. The layout says
- * where the piece begins and ends, in very small units; the letters are whole
- * pixels wide, so what is over or missing goes to the spaces, evenly, and to
- * the letters themselves only when the spaces would get too narrow to be seen.
- *
- * Small bold letters are up to a fifth wider in whole pixels than on paper.
- * Where the line ends before the column does it may get longer instead
- * (ln.spare), or its words would run into each other.
- */
-static void letters(const struct piece *q)
+/* a piece's place in quarters of a pixel */
+static int at_x4(int x)
 {
-	struct pixfont *f = pix_get(q->f->family, q->f->style, ppem_of(q->size));
-	int own = q->from >= 0 && q->s == q->p->s + q->from;
-	int colour = q->look->colour == NO_COLOUR ? 0 : colour_of(q->look->colour);
-	int foot = ln.foot - px(q->rise), k, i, n = 0, x = at_x(q->x[0]);
-	int room = at_x(q->x[q->n]) - x, wide = 0, spaces = 0, rest, least, off = 0, soff = 0, d;
-	short adv[MAXLINE];
-	struct glyph g;
+	return (int)(((long long)(ln.x0 + x) * px_mul + (1 << 25)) >> 26) + 4 * text_x;
+}
 
-	pix_glyph(f, ' ', &g);
-	least = g.adv > 5 ? g.adv - 2 : g.adv > 3 ? g.adv - 1 : g.adv;
-	for (k = 0; k < q->n; k = i, n++) {
-		i = k;
-		pix_glyph(f, u16_get(q->s, q->n, &i), &g);
-		if (q->s[k] == ' ' || q->s[k] == 0xA0) {
-			spaces++;
-			adv[n] = 0;
-		} else {
-			adv[n] = g.adv;
-			wide += g.adv;
-		}
+/* the letters' height on the screen in 16ths of a pixel */
+static int em16_of(int size)
+{
+	return (int)(((long long)size * (PT / 2) * px_mul + (1 << 23)) >> 24);
+}
+
+/* the ready pictures for a piece */
+static struct pixfont *crisp(const struct piece *q)
+{
+	static struct { int family, style, em16, ppem; } had[8];
+	int em16 = em16_of(q->size), k = (q->size ^ q->f->family * 3 ^ q->f->style) & 7;
+
+	if (had[k].family != q->f->family || had[k].style != q->f->style ||
+	    had[k].em16 != em16) {
+		had[k].ppem = pix_fit(q->f->family, q->f->style, em16);
+		had[k].family = q->f->family;
+		had[k].style = q->f->style;
+		had[k].em16 = em16;
 	}
-	d = wide + spaces * least - room;
-	if (ln.asks) {
-		if (d > 0 && q->from >= 0)
-			ln.more += d;
-		return;
-	}
-	x += ln.more;
-	if (d > ln.spare - ln.more)
-		d = ln.spare - ln.more;
-	if (d > 0 && q->from >= 0) {
-		ln.more += d;
-		room += d;
-	}
-	rest = room - wide;			/* for the spaces */
-	if (spaces && rest < spaces * least) {
-		off = rest - spaces * least;	/* the letters stand closer */
-		if (off < -(n - spaces) / 2)
-			off = -(n - spaces) / 2;
-		rest -= off;
-	} else if (!spaces && (rest < -1 || rest > 2)) {
-		off = rest;
-	}
-	for (k = n = wide = 0; k < q->n; k = i, n++) {
-		int c, here = x + wide + soff;
+	return pix_get(q->f->family, q->f->style, had[k].ppem);
+}
+
+static int back_of(const struct piece *q)
+{
+	return q->look->back == NO_COLOUR ? NO_BACK : colour_of(q->look->back);
+}
+
+static int colour_at(const struct piece *q, int k, int own)
+{
+	int l = q->from < 0 ? -1 : q->from + (own ? k : 0);
+
+	return l >= ln.sel0 && l < ln.sel1 ? SELECTED :
+		q->look->colour == NO_COLOUR ? 0 : colour_of(q->look->colour);
+}
+
+/*
+ * Smooth letters stand where they do on paper, to a quarter of a pixel. No
+ * rounding adds up, so there is nothing to even out.
+ */
+static void smooth(const struct piece *q)
+{
+	struct pixfont *f = pix_smooth(q->f->family, q->f->style, em16_of(q->size));
+	int own = q->from >= 0 && q->s == q->p->s + q->from;
+	int foot = ln.foot - px(q->rise), k, i, back = back_of(q);
+
+	for (k = 0; k < q->n; k = i) {
+		int c, x = at_x4(q->x[k]);
 
 		i = k;
 		c = u16_get(q->s, q->n, &i);
-		if (off)
-			here += off * n / q->n;
 		if (own) {
-			ln.place[q->from + k - ln.from] = here;
+			ln.place[q->from + k - ln.from] = (x + 2) >> 2;
 			if (i > k + 1)
-				ln.place[q->from + k + 1 - ln.from] = here;
+				ln.place[q->from + k + 1 - ln.from] = (x + 2) >> 2;
 		}
-		if (!adv[n] && (c == ' ' || c == 0xA0)) {
-			soff += rest / spaces;
-			rest -= rest / spaces;
-			spaces--;
+		if (c == ' ' || c == 0xA0)
 			continue;
-		}
-		wide += adv[n];
 		if (ln.draw && ninks < MAXINK) {
 			struct ink *o = &ink[ninks++];
-			int l = q->from < 0 ? -1 : q->from + (own ? k : 0);
 
-			o->x = here;
+			o->x = x >> 2;
+			o->quarter = x & 3;
 			o->foot = foot;
 			o->f = f;
 			o->c = c;
 			o->hi = c >> 16;
-			o->colour = l >= ln.sel0 && l < ln.sel1 ? SELECTED : colour;
+			o->colour = colour_at(q, k, own);
+			o->back = back;
 		}
+	}
+}
+
+/*
+ * Crisp letters are whole pixels wide, so a text on the screen is never as
+ * long as on paper. The layout says where it begins and ends, and what is over
+ * or missing goes to the spaces, evenly, for everything between two tabs at
+ * once, whatever fonts are in it. Only when the spaces would get too narrow to
+ * be seen do the letters stand closer.
+ *
+ * So the letters are collected here first (box[]), and spread() gives them
+ * their places.
+ */
+static struct box {
+	struct pixfont *f;
+	int c;
+	short adv;			/* a space: the least it can do with */
+	short full;			/* and what it has by itself */
+	short foot;
+	short at;			/* its place in ln.place, or -1 */
+	uchar space, two, colour, back;
+} box[MAXINK];
+static int nbox, box_x0, box_x1;	/* on paper, PT */
+static int box_ends;			/* the spaces after them don't count */
+static int box_free;			/* a space may be as wide as this, or 0 */
+
+static void collect(const struct piece *q)
+{
+	struct pixfont *f = crisp(q);
+	int own = q->from >= 0 && q->s == q->p->s + q->from;
+	int foot = ln.foot - px(q->rise), k, i, back = back_of(q);
+	struct glyph g;
+
+	if (!nbox)
+		box_x0 = box_x1 = q->x[0];
+	for (k = 0; k < q->n && nbox < MAXINK; k = i) {
+		struct box *o = &box[nbox++];
+
+		i = k;
+		o->c = u16_get(q->s, q->n, &i);
+		o->f = f;
+		o->foot = foot;
+		o->at = own || (!k && q->from >= 0) ? q->from + k - ln.from : -1;
+		o->two = i > k + 1;
+		o->space = o->c == ' ' || o->c == 0xA0;
+		o->colour = colour_at(q, k, own);
+		o->back = back;
+		pix_glyph(f, o->c, &g);
+		o->adv = o->full = g.adv;
+		if (o->space) {
+			o->adv = g.adv > 5 ? g.adv - 2 : g.adv > 3 ? g.adv - 1 : g.adv;
+			if (box_free < g.adv + g.adv / 2 + 1)
+				box_free = g.adv + g.adv / 2 + 1;
+		} else {
+			box_ends = nbox;
+			box_x1 = q->x[i];
+		}
+	}
+}
+
+/*
+ * What has been collected gets its places. fixed: it has to end where it does
+ * on paper, as in a line that fills its column; spare: it may get so many
+ * pixels longer; move: of what it is longer or shorter, so many halves go to
+ * its left (0 it begins where it should, 1 it is in the middle, 2 it ends).
+ */
+static void spread(int fixed, int spare, int move)
+{
+	int x = at_x(box_x0), room = at_x(box_x1) - x, wide = 0, gap = 0, k;
+	int spaces = 0, off = 0, each = 0, rest, letters;
+
+	if (!nbox)
+		return;
+	for (k = 0; k < box_ends; k++)
+		if (box[k].space) {
+			gap += box[k].adv;
+			spaces++;
+		} else {
+			wide += box[k].adv;
+		}
+	letters = box_ends - spaces;
+	rest = room - wide - gap;		/* more for the spaces */
+	if (rest < 0) {
+		int d = -rest < spare ? -rest : spare;
+
+		rest += d;
+		x -= d * move / 2;
+		if (rest < 0) {			/* the letters stand closer */
+			off = -rest < letters / 2 ? rest : -(letters / 2);
+			rest = 0;
+		}
+	} else if (!spaces) {
+		x += rest * move / 2;
+		rest = 0;
+	} else if (!fixed && rest > spaces * box_free - gap) {
+		int d = rest - (spaces * box_free - gap);
+
+		if (spaces * box_free < gap)
+			d = rest;
+		x += d * move / 2;
+		rest -= d;
+	}
+	for (k = 0; k < nbox; k++) {
+		struct box *q = &box[k];
+		int here = x + (off ? off * (k < box_ends ? k : box_ends) / box_ends : 0);
+
+		if (q->at >= 0) {
+			ln.place[q->at] = here;
+			if (q->two)
+				ln.place[q->at + 1] = here;
+		}
+		if (k >= box_ends) {
+			x += q->full;
+			continue;
+		}
+		x += q->adv;
+		if (q->space) {
+			each = rest / spaces--;
+			rest -= each;
+			x += each;
+			continue;
+		}
+		if (ln.draw && ninks < MAXINK) {
+			struct ink *o = &ink[ninks++];
+
+			o->x = here;
+			o->quarter = 0;
+			o->foot = q->foot;
+			o->f = q->f;
+			o->c = q->c;
+			o->hi = q->c >> 16;
+			o->colour = q->colour;
+			o->back = q->back;
+		}
+	}
+	ln.end = x + off;
+	nbox = box_ends = box_free = 0;
+}
+
+static int after;			/* what stands before the next letters */
+enum { AT_START, AT_LABEL, AT_TAB, AT_LEAD };
+
+static void dots(const struct piece *q, int x)
+{
+	int sm = smooth_text, w, k, end = at_x(q->x[1]);
+	struct pixfont *f = sm ? pix_smooth(q->f->family, q->f->style, em16_of(q->size)) :
+		crisp(q);
+	struct glyph g;
+
+	if (sm) {
+		w = px(face_width(q->f, '.')) * 3 / 2 + 1;
+	} else {
+		pix_glyph(f, '.', &g);
+		w = g.adv * 3 / 2 + 1;
+	}
+	for (k = (x / w + 1) * w; k + w <= end && ninks < MAXINK; k += w) {
+		struct ink *o = &ink[ninks++];
+
+		o->x = k;
+		o->quarter = 0;
+		o->foot = ln.foot;
+		o->f = f;
+		o->c = '.';
+		o->hi = 0;
+		o->colour = 0;
+		o->back = NO_BACK;
 	}
 }
 
 static void piece(const struct piece *q)
 {
-	int x = at_x(q->x[0]) + ln.more;
-
-	if (ln.asks) {
-		if (q->kind == PC_TEXT)
-			letters(q);
-		return;
-	}
 	if (q->kind == PC_TEXT) {
 		if (q->from >= 0)
-			ln.place[q->from - ln.from] = x;
-		letters(q);
+			ln.place[q->from - ln.from] = at_x(q->x[0]);
+		if (smooth_text) {
+			smooth(q);
+			return;
+		}
+		collect(q);
+		if (q->from < 0)		/* a bullet or a number */
+			spread(0, 0, 0);
 		return;
 	}
-	ln.place[q->from - ln.from] = x;
-	if (q->kind == PC_TAB && q->lead && ln.draw) {
-		struct pixfont *f = pix_get(q->f->family, q->f->style,
-					    ppem_of(q->size));
-		struct glyph g;
-		int w, k, end = at_x(q->x[1]);
-
-		pix_glyph(f, '.', &g);
-		w = g.adv * 3 / 2 + 1;
-		for (k = (x / w + 1) * w; k + w <= end && ninks < MAXINK; k += w) {
-			struct ink *o = &ink[ninks++];
-
-			o->x = k;
-			o->foot = ln.foot;
-			o->f = f;
-			o->c = '.';
-			o->hi = 0;
-			o->colour = 0;
-		}
+	if (nbox)
+		spread(q->kind != PC_TAB || ln.fixed, 0, after == AT_LEAD ? 2 : 0);
+	ln.place[q->from - ln.from] = at_x(q->x[0]);
+	if (q->kind == PC_TAB) {
+		after = q->lead ? AT_LEAD : AT_TAB;
+		if (q->lead && ln.draw)
+			dots(q, at_x(q->x[0]));
 	}
 }
 
@@ -183,29 +325,27 @@ void place_line(struct story *s, int i, int l, int x, int top, int draw,
 	/* a line's break has no piece of its own */
 	for (k = 0; k < n; k++)
 		ln.place[k] = at_x(o[k]);
-	/* a line that is as long as its column, or has places to keep to, stays */
-	ln.more = ln.spare = ln.asks = 0;
-	for (k = 0; k < n && p->s[q->from + k] != '\t'; k++)
-		;
-	if (k == n && !q->gaps) {
-		const struct par *w = &pars[p->par];
-		int spare = px(p->colw - w->right * TWIP - q->w) - (w->align == A_CENTRE ||
-			w->align == A_RIGHT ? px(w->left * TWIP) : px(q->x)), left = 0;
-
-		if (spare > 0 && (w->align == A_CENTRE || w->align == A_RIGHT)) {
-			ln.asks = 1;
-			line_pieces(p, l, piece);
-			ln.asks = 0;
-			if (ln.more > spare)
-				ln.more = spare;
-			spare = ln.more;
-			left = w->align == A_CENTRE ? spare / 2 : spare;
-		}
-		ln.more = -left;
-		ln.spare = spare > 0 ? spare - left : 0;
-	}
+	ln.end = at_x(o[n]);
+	ln.fixed = q->gaps != 0;
+	after = AT_START;
 	line_pieces(p, l, piece);
-	ln.place[ln.n] = at_x(o[n]) + ln.more;
+	if (nbox) {
+		const struct par *w = &pars[p->par];
+		int move = 0, spare = 0;
+
+		if (after == AT_LEAD) {
+			move = 2;
+		} else if (after == AT_START && !ln.fixed) {
+			/* a line that ends before its column does may get longer */
+			move = w->align == A_CENTRE ? 1 : w->align == A_RIGHT ? 2 : 0;
+			spare = px(p->colw - w->right * TWIP - q->w) -
+				px(move ? w->left * TWIP : q->x);
+			if (spare < 0)
+				spare = 0;
+		}
+		spread(ln.fixed, spare, move);
+	}
+	ln.place[ln.n] = ln.end;
 	/* the sign at a paragraph's end, only seen when it is selected */
 	ln.place[ln.n + 1] = ln.place[ln.n] + 5;
 }
