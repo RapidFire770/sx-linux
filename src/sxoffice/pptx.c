@@ -1412,8 +1412,8 @@ static void put_place(struct shape *s, const struct props *p)
 	q.fliph = q.flipv = 0;
 	memcpy(m, now.m, sizeof(m));
 	times_box(m, &q);
-	wide = p->w * hypot(m[0], m[1]);
-	high = p->h * hypot(m[2], m[3]);
+	wide = fabs(p->w) * hypot(m[0], m[1]);
+	high = fabs(p->h) * hypot(m[2], m[3]);
 	mx = m[0] * cx + m[2] * cy + m[4];
 	my = m[1] * cx + m[3] * cy + m[5];
 	s->fliph = p->fliph;

@@ -1337,8 +1337,9 @@ static void write_para(const struct para *p)
 	else
 		xwf("<text:p text:style-name=\"P%d_%d\">", p->par, base);
 	for (k = 0; k < p->nr; k++) {
-		const struct look *l = &looks[p->r[k].look];
-		struct look q = plain_look(p->r[k].look);
+		/* a copy: look_id() may move them */
+		struct look own = looks[p->r[k].look], q = plain_look(p->r[k].look);
+		const struct look *l = &own;
 		int id = look_id(&q), n = p->r[k].n;
 
 		if (!n)

@@ -225,9 +225,13 @@ static void span_solid(int y, int x0, int x1)
 	} else if (ground.kind == FL_BLEND && ground.rx) {
 		int dy = (y - ground.cy) * 4096 / ground.ry;
 
+		if (dy > 30000 || dy < -30000)		/* far outside of a narrow one */
+			dy = 30000;
 		for (x = x0; x < x1; x++) {
 			int dx = (x - ground.cx) * 4096 / ground.rx, t;
 
+			if (dx > 30000 || dx < -30000)
+				dx = 30000;
 			t = root((unsigned)(dx * dx + dy * dy)) * STEPS >> 12;
 			p[x] = mixes[t >= STEPS ? STEPS - 1 : t][(y & 3) * 4 + (x & 3)];
 		}

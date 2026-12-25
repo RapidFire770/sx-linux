@@ -576,7 +576,8 @@ static void put_where(const struct where *w, struct shape *s)
 {
 	const double *m = w->m;
 	double cx = w->x + w->w / 2, cy = w->y + w->h / 2;
-	double wide = w->w * hypot(m[0], m[1]), high = w->h * hypot(m[2], m[3]);
+	/* some files have heights just below 0 */
+	double wide = fabs(w->w) * hypot(m[0], m[1]), high = fabs(w->h) * hypot(m[2], m[3]);
 	double mx = m[0] * cx + m[2] * cy + m[4], my = m[1] * cx + m[3] * cy + m[5];
 	int deg = whole(atan2(m[1], m[0]) * 180 / M_PI);
 

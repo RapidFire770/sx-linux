@@ -1,6 +1,6 @@
 /*
- * deckpdf.c - slides as a PDF, a page for each; and, for handing out, several
- * on a page or each with its notes.
+ * deckpdf.c - slides as a PDF, a page for each. Several on a sheet of paper are
+ * the Print window's business.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */

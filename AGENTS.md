@@ -49,7 +49,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `src/sxread/` | The PDF Reader (`sxread [FILE [PAGE]]`), our own, since no PDF library fits a 386 with 16 MB. `sxread.c` is the window, `pdf.h` says what the other files do: `pdf.c` objects, pages and counted memory, `crypt.c` documents locked without a password (RC4, AES), `stream.c` Flate, LZW, fax and the like, `font.c` TrueType, CFF and Type 1, `raster.c` shapes and the 16 colours, `page.c` the drawing commands. The file is `mmap`ed and never parsed into a tree: a value is a pointer to its text (`struct ob`), so size on the card doesn't matter, only what the page needs. All memory goes through `mget`/`mtry`, which refuse more than `mem_max`, set from what the laptop has free (`KEEP_FREE` is left alone): then `fail()` jumps to the nearest `trap` and the window says that the document, or the page, is too large. A `trap` must look its page up again after `doc_trim()`. During long work `tick()` calls the program's `host_tick()`, which shows what is new and handles events; events only change what is wanted, and `host_tick()` stops a drawing that is no longer it. Pictures: JPEG through `../sxview/tjpgd.c` at 1/2, 1/4 or 1/8, shown while it is read (`place_part`), progressive and CMYK ones through `stb_image.h` (its `stbi__sx_cmyk` is ours: CMYK comes out as RGB); a picture that doesn't fit is read with less detail. Not done: JBIG2, JPEG 2000 (a grey box, and the tool bar says so), mesh shadings, documents that need a password, links, search. `names.h` and `fonts/` (the standard fonts a PDF may leave out, `/usr/share/sxread`) come from `tools/mkpdfdata.py`. At the laptop's speed (QEMU `-icount shift=8`) a text page takes 1 to 3.5 s, a letter page scanned at 300 dpi in grey about 18 s, one at 200 dpi in colour about 28 s; the next page is drawn ahead. `sxread -T FILE [PAGE [DPI [OUT.ppm]]]` draws without a window and prints the times; run it under callgrind on an `-m32 -march=i386` build. Check a change against `pdftoppm -r DPI -png` on many documents (the test files in the PyMuPDF, pypdf and pikepdf source packages on PyPI, TeX's documentation, and PDFs from Chrome, Ghostscript, our own `sxpdf` and Scan), and run damaged copies through a `-fsanitize=address,undefined` build. The window: random clicks and keys with a pause in `host_tick()`, then a shot must equal one after the whole window is drawn again. |
 | `src/sxpaint/` | Paint (`sxpaint [FILE]`), our own, after Windows 95's. `sxpaint.c` is the window, `paint.h` says what the other files do: `canvas.c` the picture, undo, shapes, fill, the floating piece and resizing; `files.c` reading (through `../sxview/tjpgd.c` and `stb_image.h`) and writing PNG, JPEG and BMP; `deflate.c` packs PNGs; `text.c` letters from the PDF Reader's fonts (`/usr/share/sxread`); `tools.h` the tools' pictures. The picture `P` is one block, 3 bytes a pixel, or 1 when it is all grey (a scan: a third of the memory). Undo keeps 32 x 32 tiles, saved by `touch()` before a tool changes them; a command that makes a new picture keeps the old one whole. The oldest steps go when memory runs low, and a change that can't be kept says so. What a tool draws goes through `step_begin()` ... `step_end()`; only the tiles it touched are shown (`show_dirty`). The selected piece, a paste and a text float above the picture (`F`) and go into it when they are put down (`put_down()`, which every command calls first). Paste takes a picture from the clipboard, or else the one picture file that was copied, or else text, which starts the text tool. The view (`fb`) is made by `zoom_row`, 7 to 80 instructions a pixel, and a view is 170,000 pixels: `look_at` answers from a table for 4096 colours, and the screen's own colours and the greys, which must stay exact, take the slower `look_of`. A place in the view must come out the same whichever part of it is drawn, or a partial redraw leaves specks. At the laptop's speed (QEMU `-icount shift=8`) a 1024 x 683 photo opens in 15 s and shows in 1.5 s zoomed out or 2 s at full size; `sxpaint -T FILE` prints such times without a window. After a change to `files.c` or `deflate.c` read what it writes with Pillow: PNG and BMP must be exact, and a JPEG's error no greater than Pillow's at quality 90. After a change to the window: random clicks, drags and keys on a `-fsanitize=address,undefined` build under a headless sxwin, then a shot must equal one after everything is redrawn, undoing everything must give the first picture back, and redoing it the last. sxwin's button numbers for that are 1 left, 2 right, 0x10 middle. |
 | `src/sxui/` | `libsxui.a` + `sxui.h`: the library for new programs, in one C call for each thing (`docs/Programming.md` is its guide). Built right after `sxwin` (`build.sh`) and put in the musl sysroot. The parts are `core.c` (windows, events, focus, painting), `layout.c`, `draw.c`, `basic.c` (labels, buttons, choices), `field.c`, `textbox.c`, `list.c`, `scroll.c`, `canvas.c`, `popup.c` (menus, drop-down lists, tips), `dialog.c`, `file.c` (Open, Save), `desk.c` (tray, Start menu, settings), `sound.c`; `ui.h` is what they share. See "The library for programs". `examples/`: `hello`, and `todo` and `timer`, which are Store packages only (`PKGDIR`, `PKGVERSION`, as the Music Player); their small icon is the one in the C file. `sxmsg` uses the library; the other programs of the desktop are older and draw for themselves. |
-| `src/sxoffice/` | The Office programs, a Store package (`office`) only: `sxwrite` is the Word Processor for `.odt` and `.docx` (see "The Word Processor"), `sxsheet` the Spreadsheet for `.ods`, `.xlsx` and `.csv` (see "The Spreadsheet"). `office.h` says what the parts are that all of them use (zip, XML, letters, pictures, PDF), `app.h` what their windows share (the file, Save As, printing, the three buttons), `parts.c` a few things of the side panels, `doc.h` the Word Processor's parts, `sheet.h` and `grid.h` the Spreadsheet's. `icons.h` is written by `mkicons.py`, `fonts/` by `tools/mkofficefonts.py`; both outputs are kept in git. The Makefile's `install` makes the package, with a line `entry=NAME\|PROGRAM\|ICON` in `app.txt` for each program: `add_entries` in `sxdesk.c` makes a Start menu entry of each. |
+| `src/sxoffice/` | The Office programs, a Store package (`office`) only: `sxwrite` is the Word Processor for `.odt` and `.docx` (see "The Word Processor"), `sxsheet` the Spreadsheet for `.ods`, `.xlsx` and `.csv` (see "The Spreadsheet"), `sxshow` the Presentations for `.odp` and `.pptx` (see "The Presentations"). `office.h` says what the parts are that all of them use (zip, XML, letters, pictures, PDF), `app.h` what their windows share (the file, Save As, printing, the three buttons), `parts.c` a few things of the side panels, `doc.h` the Word Processor's parts, `sheet.h` and `grid.h` the Spreadsheet's, `deck.h` and `slide.h` the Presentations'. The Presentations' text is the Word Processor's: both have `layout.c`, `place.c` (letters on the screen), `odf.c` (text in LibreOffice's files), `wedit.c`, `finder.c`, `wdialog.c`. `icons.h` is written by `mkicons.py`, `fonts/` by `tools/mkofficefonts.py`; both outputs are kept in git. The Makefile's `install` makes the package, with a line `entry=NAME\|PROGRAM\|ICON` in `app.txt` for each program: `add_entries` in `sxdesk.c` makes a Start menu entry of each. |
 | `src/sxsound/` | `sxsound` (from SX-ELKS): says what FM chip the kernel found, plays three chords or a desktop sound, `sxsound off` keys every note off (`rcK` runs it). |
 | `src/sxpdf/` | `sxpdf`, makes a PDF of a text file (Courier, not embedded; UTF-8 or Latin-1 to code page 1252) or a picture, run by the Print window's "PDF file" entry and from the Terminal. JPEGs go in whole (`DCTDecode`) and PNGs without interlace or see-through parts as their own `IDAT` data (`FlateDecode` with `Predictor 15`), so nothing is decoded; the rest through `../sxview/stb_image.h` and a small deflate that only tries runs and the row above (`z_picture`). One line of output: `Saved NAME (N pages)` or the reason. Check a change by comparing `pdfimages -png` output with the original, and with `pdftotext -layout`. |
 | `src/sxfetch/` | `sxfetch`, the System page's facts beside a picture of the laptop, like neofetch; `-n` (or output that is not a terminal) plain. The facts are `../sxdesk/sxinfo.h`'s. |
@@ -72,7 +72,7 @@ The repo is meant to be public. Our files are GPL v2.
 | `tests/backup-server.py` | Checks the backup part of `store-server.py` on a free port, as a laptop and as a stranger. Run it after a change there. |
 | `tests/fake-escl.py` | A pretend eSCL scanner (Pillow): a glass and, with `--feeder N`, a document feeder with N pages; `--busy` answers 503. For `store-server.py --scan http://127.0.0.1:8399/eSCL`. |
 | `tests/sxui/` | Random clicks and keys for the library sxui on a PC: `run.sh [ROUNDS] [SEED]`, about a minute (see "The library for programs"). |
-| `tests/sxoffice/` | Random changes, clicks and keys for the Office programs on a PC: `run.sh [ROUNDS] [SEED] [DOCUMENT...]`, about two and a half minutes. `edits.c` changes documents and `sheets.c` spreadsheets without a window. |
+| `tests/sxoffice/` | Random changes, clicks and keys for the Office programs on a PC: `run.sh [ROUNDS] [SEED] [DOCUMENT...]`, about four minutes. `edits.c` changes documents, `sheets.c` spreadsheets and `slides.c` presentations without a window. |
 | `tests/ch375/` | A CH375B model for QEMU (`ch375.c`, an ISA device backed by a raw stick image) and `build-qemu.sh`, which builds a QEMU with it and with `tests/m6117/` (the M6117 chipset's watchdog). Both from SX-ELKS. Stock QEMU has no CH375, so this is how the USB driver is tested. |
 | `docs/` | `Todo-List.md`, `Programming.md` (the guide for writing programs; it is in the kit too: a change to `sxui.h` belongs there as well), and `images/` with the guide's picture and the README's screenshot: the nightly in QEMU, taken with the monitor's `screendump` (640x480, a PNG of 16 colours), with a made-up user. Take a new one when the desktop's look changes. |
 | `.github/workflows/build.yml` | CI: builds the image on every push that changes something besides documentation (`paths-ignore`: `**.md` and `docs/**`, so README, AGENTS.md and `docs/Todo-List.md` edits don't use Actions minutes; Actions > build > Run workflow builds by hand) and keeps `sx-linux.img.gz` and `sx-linux-store.tar.gz` as the run's artifacts (a branch's Store packages can be tried with `store-server.py --github file://...`); on `main` publishes `sx-linux.img.gz`, `LINUX` and `sx-linux-store.tar.gz` (the System Update) to the `nightly` release. |
@@ -856,6 +856,51 @@ of the window. What goes across them:
   in the ezodf, pandas, pylightxl and xlrd sources), then damaged copies
   through a sanitizer build. A loop that takes too long shows up there as
   "drawn wrong" with half of the picture missing.
+
+## The Presentations
+
+`src/sxoffice` too: `deck.h` lists the parts of the presentation, `slide.h`
+those of the window. What goes across them:
+
+- Lengths are twips, from the slide's top left corner; the letters' are `PT`
+  (64 a twip). A slide is 14,400 or 19,200 x 10,800.
+- A step of Undo is a copy of the row of slides, and everything is shared and
+  counted. So first `deck_step()`, then `own_slide()`, `own_shape()`,
+  `own_grid()`, and only what these return may be changed.
+- The text that the caret is in is the Word Processor's `story[BODY]` for that
+  time, with its Undo. While it is open nothing may happen to the slides:
+  `text_close()` first, or `text_pause()` and `text_resume()`.
+- `scene.c` says what is drawn for a slide, a `struct brush` draws it: `surf.c`
+  pixels (window, show, list), `deckpdf.c` a PDF. New things are drawn there
+  once, for all of them.
+- The window puts a slide together in memory (`pic`) and sends the screen the
+  tiles that differ from what it has (`shown`). So nobody has to say what
+  changed; but whatever draws on the window past `slidev.c` stays there.
+- `ui_full()` works before a window is on the screen, too: the show opens so.
+- What can't be kept is told once, `lose()`, as in the Word Processor. Charts
+  of a file become shapes (`plot.c`), PowerPoint's outlines are the formulas of
+  `preset.c`, LibreOffice's those in the file (`geopath.c`).
+- A file named as a template (`is_template()`) opens as a new one without a
+  name.
+- `sxshow -c FILE NEW.odp|.pptx|.pdf` works without a window. To check a change
+  to the files: FILE to a PDF, and FILE to the other kind and that to a PDF;
+  then compare the pages' pictures.
+- Pictures (`pics.c`, all three programs): PNGs are read a row at a time
+  (`png.c`; those stored interlaced by `stb_image.h`, whole), JPEGs smaller by
+  `tjpgd.c`. A big one is then kept as large as the screen can show it, 2
+  bytes a pixel (`make_base`), and every size is made of that. Check a change
+  against the version before: both in one folder of pictures, all kinds of
+  PNGs, damaged ones on a sanitizer build.
+- `colour_of()` picks the nearest of the 16 colours for letters and lines, but
+  rather one of the same kind: orange is red, pink isn't grey.
+- Cost, i386 instructions in callgrind, program and server together
+  (2026-12-25), on slides with a full HD photo behind them: a typed letter
+  610,000, the caret 260,000, a step of a drag 390,000, putting it down 1.7
+  million, the next slide in the show 7 million, F5 73 million. A full HD PNG
+  takes 50 to 70 million to read and 20 to scale.
+- After a change: `tests/sxoffice/run.sh`, with real files (the test files in
+  the python-pptx, odfpy, odfdo and Apache POI sources, LibreOffice's
+  templates), then damaged copies through a sanitizer build.
 
 ## The clipboard
 
