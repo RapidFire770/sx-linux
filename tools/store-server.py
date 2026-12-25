@@ -44,7 +44,8 @@ POST /backups/<user>/adopt makes the ones that are there that user's.
 
 Printing (only with --print): the laptop's Print window (sxprint) asks
 GET /printers.txt for this PC's printers (name|1 for the default|) and
-sends a file with PUT /print/<file name>?printer=P&copies=N&layout=landscape,
+sends a file with PUT /print/<file name>?printer=P&copies=N&layout=landscape
+(or portrait, for a PDF that is wide; neither: as the file is),
 plus pages=1-3,5 and o=KEY=VALUE for each choice from GET
 /options.txt?printer=P (KEY|Label|default|value=Label|...: what CUPS or,
 for a printer CUPS only found on the network, the printer itself says it
@@ -626,8 +627,173 @@ def lp_options(printer, wanted, pages):
     return args
 
 
-def print_file(path, text, printer, copies, landscape, extra=()):
+# ---------- the way the pages lie (--print) ----------
+#
+# CUPS's own `-o landscape` doesn't do what the word says for a finished
+# PDF: cups-filters 1.x turns the portrait page round twice, so it comes
+# out upside down on an upright sheet, and 2.x shrinks it and lays it on
+# its side. But a PDF whose pages are wide is printed right by both, along
+# the paper's long side. So a file that shall lie the other way becomes
+# such a PDF here first (lay_out), and `-o landscape` isn't used.
+
+def media_of(printer, extra):
+    """the paper chosen on the laptop, or else the printer's usual one"""
+    for i in range(0, len(extra) - 1, 2):
+        if extra[i] == '-o' and extra[i + 1].startswith('media='):
+            return extra[i + 1][6:]
+    return next((d for k, _, d, _ in printer_options(printer) if k == 'media'), '')
+
+
+def pdf_pages(path):
+    """[1 if the page is wider than high, else 0, ...]; [] if it is no PDF"""
+    with open(path, 'rb') as f:
+        if b'%PDF-' not in f.read(1024):
+            return []
+    if not shutil.which('pdfinfo'):
+        return []
+    code, out = run(['pdfinfo', '-f', '1', '-l', '100000', path])
+    size = dict(re.findall(r'^Page\s+(\d+) size:\s+(.*)$', out, re.M))
+    rot = dict(re.findall(r'^Page\s+(\d+) rot:\s+(\d+)$', out, re.M))
+    wide = []
+    for n in sorted(size, key=int):
+        m = re.match(r'([\d.]+) x ([\d.]+)', size[n])
+        w, h = (float(m.group(1)), float(m.group(2))) if m else (1, 1)
+        if int(rot.get(n, 0)) % 180:
+            w, h = h, w
+        wide.append(1 if w > h else 0)
+    return wide
+
+
+def cups_filter(path, out, ppd, opts):
+    """run CUPS's own filters on a file, for a PDF as a printer gets it"""
+    with open(out, 'wb') as f:
+        r = subprocess.run(['cupsfilter', '-p', ppd, '-m', 'application/vnd.cups-pdf']
+                           + opts + [path], stdout=f, stderr=subprocess.PIPE, timeout=120)
+    if r.returncode == 0 and os.path.getsize(out) >= 100:
+        return True
+    err = [ln for ln in r.stderr.decode(errors='replace').splitlines()
+           if ln.startswith('ERROR')]
+    print('cupsfilter failed: ' + ('; '.join(err[-2:]) or 'no PDF'), file=sys.stderr)
+    return False
+
+
+def other_sheet(path, out, wide, w, h):
+    """a PDF's pages upright on sheets of w x h points, smaller if need be"""
+    with tempfile.TemporaryDirectory(prefix='sxprint-') as d:
+        parts, a = [], 0
+        while a < len(wide):
+            b = a                       # a run of pages that lie the same way
+            while b < len(wide) and wide[b] == wide[a]:
+                b += 1
+            parts.append(os.path.join(d, '%d.pdf' % a) if a or b < len(wide) else out)
+            # pdftocairo swaps the paper's sides for a page that is wide
+            pw, ph = (h, w) if wide[a] else (w, h)
+            code, msg = run(['pdftocairo', '-pdf', '-paperw', str(pw), '-paperh', str(ph),
+                             '-f', str(a + 1), '-l', str(b), path, parts[-1]])
+            if code != 0:
+                print('pdftocairo: ' + msg[-200:], file=sys.stderr)
+                return False
+            a = b
+        if len(parts) > 1 and run(['pdfunite'] + parts + [out])[0] != 0:
+            return False
+    return os.path.getsize(out) > 0
+
+
+def lay_out(path, printer, layout, extra):
+    """the file as a PDF whose pages lie as `layout` says ('landscape' or
+    'portrait'), in a new file; None when it does already or can't be made
+    so here. A PDF's pages are put on the other sheet, smaller where they
+    must be; a text gets longer lines, a picture the whole wide sheet."""
+    wide = pdf_pages(path)
+    want = 1 if layout == 'landscape' else 0
+    if WINDOWS or not layout or (wide and wide[0] == want) or not (wide or want):
+        return None
+    w, h = media_points(media_of(printer, extra))
+    if want:
+        w, h = max(w, h), min(w, h)
+    fd, out = tempfile.mkstemp(prefix='sxprint-', suffix='.pdf')
+    os.close(fd)
+    ok = False
+    try:
+        if wide:
+            ok = other_sheet(path, out, wide, w, h)
+        elif shutil.which('cupsfilter'):
+            fd, ppd = tempfile.mkstemp(prefix='sxprint-', suffix='.ppd')
+            try:
+                with os.fdopen(fd, 'w') as f:
+                    f.write(preview_ppd(w, h))
+                # 3: a picture stays as it is, whichever way fits better
+                opts = ['-o', 'orientation-requested=3']
+                for o in extra[1::2]:
+                    if o.startswith('print-scaling='):
+                        opts += ['-o', o]
+                ok = cups_filter(path, out, ppd, opts)
+            finally:
+                os.unlink(ppd)
+    except (OSError, subprocess.SubprocessError) as e:
+        print('lay_out: %s' % e, file=sys.stderr)
+    if ok:
+        return out
+    os.unlink(out)
+    print("print: can't lay the pages out in %s here.\n%s" % (layout, PREVIEW_HELP),
+          file=sys.stderr)
+    return None
+
+
+def turns(wide, extra):
+    """how the printed sheets must be turned to be read: a function from a
+    sheet's number (from 0) to quarter turns clockwise. CUPS always gives
+    the sheets upright and turns what is on them: a wide page, or two or
+    six pages on a sheet, a quarter each."""
+    up, pages = 1, None
+    for i in range(0, len(extra) - 1, 2):
+        if extra[i] == '-o' and extra[i + 1].startswith('number-up='):
+            up = int(extra[i + 1][10:])
+        elif extra[i] == '-P':
+            pages = extra[i + 1]
+    if pages:
+        on = set()
+        for r in pages.split(','):
+            a, dash, b = r.partition('-')
+            last = int(b) if b else len(wide) if dash else int(a)
+            on.update(range(int(a), min(last, len(wide)) + 1))
+        wide = [wide[n - 1] for n in sorted(on) if n > 0]
+    if not wide:
+        return lambda sheet: 0
+    if up == 1:
+        return lambda sheet: wide[min(sheet, len(wide) - 1)]
+    return lambda sheet: wide[0] + (up in (2, 6))
+
+
+def in_order(wide, extra):
+    """lp's choices, with the pages of a sheet in the order they are read:
+    CUPS counts along the upright sheet, across the lines of wide pages"""
+    if wide[:1] == [1] and any(re.match(r'number-up=(?!1$|2$)', o) for o in extra[1::2]):
+        return list(extra) + ['-o', 'number-up-layout=btlr']
+    return list(extra)
+
+
+def turn_pgm(path, quarters):
+    """turn a grey picture clockwise"""
+    with open(path, 'rb') as f:
+        data = f.read()
+    m = re.match(rb'P5\s+(\d+)\s+(\d+)\s+255\s', data)
+    if not m or not quarters:
+        return
+    w, h = int(m.group(1)), int(m.group(2))
+    px = data[m.end():m.end() + w * h]
+    if quarters == 2:
+        px = px[::-1]
+    else:
+        px = b''.join(px[w * (h - 1) + x::-w] for x in range(w))
+        w, h = h, w
+    with open(path, 'wb') as f:
+        f.write(b'P5\n%d %d\n255\n' % (w, h) + px)
+
+
+def print_file(path, text, printer, copies, layout, extra=()):
     """print one file; (ok, a short message for the laptop)"""
+    landscape = layout == 'landscape'
     if WINDOWS:
         q = printer.replace("'", "''")
         f = path.replace("'", "''")
@@ -644,10 +810,17 @@ def print_file(path, text, printer, copies, landscape, extra=()):
     st = queue_stopped(printer)
     if st:
         return False, stopped_reply(printer, *st)
-    cmd = ['lp', '-d', printer, '-n', str(copies)] + list(extra)
-    if landscape:
-        cmd += ['-o', 'landscape']
-    code, out = run(cmd + [path])
+    cmd = ['lp', '-d', printer, '-n', str(copies)]
+    laid = lay_out(path, printer, layout, extra)
+    try:
+        wide = pdf_pages(laid or path)
+        cmd += in_order(wide, extra)
+        if landscape and not laid and wide[:1] != [1]:
+            cmd += ['-o', 'landscape']      # the best there is without the tools
+        code, out = run(cmd + [laid or path])
+    finally:
+        if laid:
+            os.unlink(laid)
     if code != 0:
         problems = cups_problems()
         if problems:
@@ -727,9 +900,8 @@ def media_points(media):
     return round(float(m.group(1)) * k), round(float(m.group(2)) * k)
 
 
-def preview_ppd(media):
+def preview_ppd(w, h):
     """a small PPD for cupsfilter: one paper size, 12-point margins"""
-    w, h = media_points(media)
     size = '<</PageSize[%d %d]/ImagingBBox null>>setpagedevice' % (w, h)
     return '\n'.join([
         '*PPD-Adobe: "4.3"', '*FormatVersion: "4.3"', '*FileVersion: "1.0"',
@@ -752,7 +924,7 @@ def preview_ppd(media):
         '*PaperDimension Chosen/Chosen: "%d %d"' % (w, h), ''])
 
 
-def make_preview(path, printer, landscape, extra, pw, ph):
+def make_preview(path, printer, layout, extra, pw, ph):
     """the pages of a print as PGM files of at most pw x ph pixels in
     preview_dir(); (pages drawn, pages in all, their names) or a short
     reason for the laptop"""
@@ -761,69 +933,57 @@ def make_preview(path, printer, landscape, extra, pw, ph):
     if not shutil.which('cupsfilter') or not shutil.which('pdftoppm'):
         print('preview: cupsfilter or pdftoppm is missing.\n' + PREVIEW_HELP, file=sys.stderr)
         return "The PC can't make previews: see the server's window"
-    opts = ['-o', 'landscape'] if landscape else []
-    media = ''
-    i = 0
-    while i < len(extra):           # lp's arguments: -o KEY=VALUE, -P PAGES
-        if extra[i] == '-o':
-            if extra[i + 1].startswith('media='):
-                media = extra[i + 1][6:]
-            opts += ['-o', extra[i + 1]]
-        elif extra[i] == '-P':
-            opts += ['-o', 'page-ranges=' + extra[i + 1]]
-        i += 2
-    if not media:
-        media = next((d for k, _, d, _ in printer_options(printer) if k == 'media'), '')
+    media = media_of(printer, extra)
     d = preview_dir()
     stamp = '%x%04x' % (int(time.time()), os.getpid() & 0xffff) + os.urandom(2).hex()
     pdf = os.path.join(d, stamp + '.pdf')
     ppd = '/etc/cups/ppd/%s.ppd' % printer
-    tmp_ppd = None
-    if media or not os.access(ppd, os.R_OK):
-        # the chosen paper is easiest in a PPD of our own
-        tmp_ppd = os.path.join(d, stamp + '.ppd')
-        with open(tmp_ppd, 'w') as f:
-            f.write(preview_ppd(media))
-        ppd = tmp_ppd
+    tmp_ppd = laid = None
     try:
-        with open(pdf, 'wb') as out:
-            r = subprocess.run(['cupsfilter', '-p', ppd, '-m', 'application/vnd.cups-pdf']
-                               + opts + [path], stdout=out, stderr=subprocess.PIPE,
-                               timeout=120)
-        if r.returncode != 0 or os.path.getsize(pdf) < 100:
-            err = [ln for ln in r.stderr.decode(errors='replace').splitlines()
-                   if ln.startswith('ERROR')]
-            print('preview: cupsfilter failed: ' + ('; '.join(err[-2:]) or 'no PDF'),
-                  file=sys.stderr)
+        if media or not os.access(ppd, os.R_OK):
+            # the chosen paper is easiest in a PPD of our own
+            tmp_ppd = os.path.join(d, stamp + '.ppd')
+            with open(tmp_ppd, 'w') as f:
+                f.write(preview_ppd(*media_points(media)))
+            ppd = tmp_ppd
+        laid = lay_out(path, printer, layout, extra)
+        wide = pdf_pages(laid or path) or [0]
+        if layout == 'landscape' and not laid and wide[:1] != [1]:
+            return "The PC can't print this in landscape: see the server's window"
+        opts = []
+        args = in_order(wide, extra)        # lp's arguments: -o KEY=VALUE, -P PAGES
+        for i in range(0, len(args) - 1, 2):
+            opts += ['-o', args[i + 1] if args[i] == '-o' else 'page-ranges=' + args[i + 1]]
+        if not cups_filter(laid or path, pdf, ppd, opts):
             return "The PC's filters couldn't lay out the file"
         code, out = run(['pdfinfo', pdf]) if shutil.which('pdfinfo') else (1, '')
         m = re.search(r'^Pages:\s+(\d+)', out, re.M)
         total = int(m.group(1)) if m else 0
-        code, out = run(['pdftoppm', '-gray', '-scale-to-x', str(pw), '-scale-to-y', '-1',
-                         '-f', '1', '-l', str(PREVIEW_PAGES), pdf,
-                         os.path.join(d, stamp)])
-        names = sorted((n for n in os.listdir(d) if n.startswith(stamp + '-')
-                        and n.endswith('.pgm')),
-                       key=lambda n: int(n[len(stamp) + 1:-4]))
-        # a page taller than the box: draw them all again, by height
-        if names and pgm_size(os.path.join(d, names[0]))[1] > ph:
+        turn = turns(wide, extra)
+        names = []
+        for size in ((pw, -1), (-1, ph)):
             for n in names:
                 os.unlink(os.path.join(d, n))
-            code, out = run(['pdftoppm', '-gray', '-scale-to-x', '-1', '-scale-to-y',
-                             str(ph), '-f', '1', '-l', str(PREVIEW_PAGES), pdf,
-                             os.path.join(d, stamp)])
+            code, out = run(['pdftoppm', '-gray', '-scale-to-x', str(size[0]),
+                             '-scale-to-y', str(size[1]), '-f', '1', '-l',
+                             str(PREVIEW_PAGES), pdf, os.path.join(d, stamp)])
             names = sorted((n for n in os.listdir(d) if n.startswith(stamp + '-')
                             and n.endswith('.pgm')),
                            key=lambda n: int(n[len(stamp) + 1:-4]))
+            # a page taller than the box: draw them all again, by height
+            if not names or pgm_size(os.path.join(d, names[0]))[1] <= ph:
+                break
         if not names:
             print('preview: pdftoppm failed: ' + out[-200:], file=sys.stderr)
             return "The PC couldn't draw the pages"
+        for i, n in enumerate(names):
+            turn_pgm(os.path.join(d, n), turn(i))
         return len(names), max(total, len(names)), names
     except (OSError, subprocess.SubprocessError) as e:
         print('preview: %s' % e, file=sys.stderr)
         return "The PC couldn't make the preview"
     finally:
-        for f in (pdf, tmp_ppd):
+        for f in (pdf, tmp_ppd, laid):
             if f and os.path.exists(f):
                 os.unlink(f)
 
@@ -1245,7 +1405,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             copies = max(1, min(99, int(q.get('copies', ['1'])[0])))
         except ValueError:
             copies = 1
-        landscape = q.get('layout', [''])[0] == 'landscape'
+        layout = q.get('layout', [''])[0]
         names = dict(printers())
         if not printer:
             printer = next((n for n, d in names.items() if d), '')
@@ -1260,7 +1420,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             with open(path, 'rb') as f:
                 text = is_text(f.read(4096))
             extra = lp_options(printer, q.get('o', []), q.get('pages', [''])[0])
-            ok, msg = print_file(path, text, printer, copies, landscape, extra)
+            ok, msg = print_file(path, text, printer, copies, layout, extra)
         except (IOError, ValueError) as e:
             ok, msg = False, 'The file did not arrive whole (%s)' % e
             got, extra = 0, []
@@ -1282,7 +1442,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         q = urllib.parse.parse_qs(url.query)
         name = os.path.basename(urllib.parse.unquote(url.path[len('/preview/'):])) or 'file'
         printer = q.get('printer', [''])[0]
-        landscape = q.get('layout', [''])[0] == 'landscape'
+        layout = q.get('layout', [''])[0]
         try:
             pw = max(40, min(640, int(q.get('pw', ['360'])[0])))
             ph = max(40, min(480, int(q.get('ph', ['360'])[0])))
@@ -1299,7 +1459,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             with os.fdopen(fd, 'wb') as out:
                 got = self.read_body(out, PRINT_MAX)
             extra = lp_options(printer, q.get('o', []), q.get('pages', [''])[0])
-            r = make_preview(path, printer, landscape, extra, pw, ph)
+            r = make_preview(path, printer, layout, extra, pw, ph)
         except (IOError, ValueError) as e:
             r, got = 'The file did not arrive whole (%s)' % e, 0
         finally:

@@ -369,8 +369,15 @@ static void list_press(struct ui *w, const struct ui_mouse *m)
 		return;
 	}
 	r = row_at(w, m->y);
-	if (r < l->n)
+	if (r < l->n) {
+		/* the program hears of a click on the selected row, too: it is
+		 * highlighted at first without anybody having chosen it */
+		int again = r >= 0 && r == w->value && m->clicks < 2;
+
 		select_row(w, r);
+		if (again)
+			ui__change(w);
+	}
 	if (m->clicks == 2 && m->button == 1 && r == w->value && r < l->n)
 		ui__call(w->fn_open, w);
 }

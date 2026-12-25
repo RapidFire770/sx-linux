@@ -17,6 +17,7 @@ const struct app *app;
 struct ui *win;
 char file[1024];
 int full;
+int lie = -1;
 static struct ui *place, *b_tools, *b_panel, *b_full;
 
 #define NRECENT	4
@@ -379,14 +380,30 @@ void c_pdf(struct ui *w)
 		say("The PDF is saved");
 }
 
+/* s in quotes for the shell; the end of it, or NULL when there is no room */
+static char *quoted(char *o, const char *end, const char *s)
+{
+	*o++ = '\'';
+	for (; *s && o < end - 8; s++)
+		if (*s == '\'')
+			o += sprintf(o, "'\\''");
+		else
+			*o++ = *s;
+	strcpy(o, "'");
+	return *s ? NULL : o + 1;
+}
+
 /*
  * The Print window gets a PDF in a folder of its own, and the shell takes it
- * away afterwards: make() writes it.
+ * away afterwards: make() writes it. When the user picks the other layout
+ * there, sxprint has this program lay the document out again (-cl, -cu),
+ * from the file, or from a copy of what is only in the window yet. An older
+ * sxprint doesn't know -r and ends with status 2.
  */
 static void print(int (*make)(const char *path))
 {
-	char dir[60], path[400], cmd[1000], *o;
-	const char *s;
+	char dir[60], path[400], copy[90], cmd[5000], *o, *end = cmd + sizeof(cmd) - 100;
+	const char *from = file;
 
 	snprintf(dir, sizeof(dir), "/var/tmp/print%d", (int)getpid());
 	mkdir(dir, 0700);
@@ -395,14 +412,30 @@ static void print(int (*make)(const char *path))
 		rmdir(dir);
 		return;
 	}
-	o = cmd + sprintf(cmd, "sxprint '");
-	for (s = path; *s && o < cmd + sizeof(cmd) - 100; s++)
-		if (*s == '\'')
-			o += sprintf(o, "'\\''");
+	if (app->turns && (*app->changed || !file[0] || access(file, R_OK) < 0)) {
+		snprintf(copy, sizeof(copy), "%s/copy.%.*s", dir,
+			 (int)strcspn(app->kinds, " "), app->kinds);
+		from = app->write(copy) ? copy : "";
+	}
+	o = cmd;
+	if (app->turns && from[0]) {
+		o += sprintf(o, "sxprint -r %s ", app->id);
+		o = quoted(o, end, from);
+		if (o) {
+			*o++ = ' ';
+			o = quoted(o, end, path);
+		}
+		if (o)
+			o += sprintf(o, "; [ $? = 2 ] && ");
 		else
-			*o++ = *s;
-	sprintf(o, "'; rm -r %s", dir);
-	ui_start(cmd);
+			o = cmd;	/* names full of quotes: do without */
+	}
+	o += sprintf(o, "sxprint ");
+	o = quoted(o, end + 90, path);
+	if (o)
+		sprintf(o, "; rm -r %s", dir);
+	if (o)
+		ui_start(cmd);
 }
 
 void c_print(struct ui *w)
@@ -518,8 +551,9 @@ void app_buttons(int wide)
 /* ---------- the start ---------- */
 
 /*
- * Without a window: -c DOCUMENT NEW makes a file of another kind of it, -p
- * DOCUMENT opens the Print window for it (Files does).
+ * Without a window: -c DOCUMENT NEW makes a file of another kind of it, -cl
+ * and -cu with its pages sideways or upright, -p DOCUMENT opens the Print
+ * window for it (Files does).
  */
 int app_start(const struct app *a, int argc, char **argv, int *status)
 {
@@ -537,10 +571,13 @@ int app_start(const struct app *a, int argc, char **argv, int *status)
 		fprintf(stderr, "usage: %s [FILE]\n"
 			"       %s -c FILE NEW\n"
 			"       %s -p FILE\n"
-			"-c makes a file of another kind: %s pdf\n-p prints it\n",
+			"-c makes a file of another kind: %s pdf\n"
+			"  (-cl with its pages sideways, -cu upright)\n-p prints it\n",
 			app->id, app->id, app->id, app->kinds);
 		return 1;
 	}
+	if (out && argv[1][2])
+		lie = argv[1][2] == 'l';
 	why = access(argv[2], R_OK) < 0 ? strerror(errno) : app->read(argv[2]);
 	if (why) {
 		fprintf(stderr, "%s: %s\n", argv[2], why);

@@ -141,6 +141,16 @@ static void path_copy(const char *dir)
 		snprintf(f.dir, sizeof(f.dir), "%s", dir);
 }
 
+/* Open: the name field has the name of the highlighted file, so that the
+ * button opens what the list shows. Save As keeps the name that is there. */
+static void take_name(void)
+{
+	int r = ui_value(f.list), file = r >= 0 && !f.e[r].dir;
+
+	if (f.name && (file || f.what == OPEN))
+		ui_set_text(f.name, file ? f.e[r].name : "");
+}
+
 /* show folder dir, with the row of the name sel selected; 0: it can't be read */
 static int go(const char *dir, const char *sel)
 {
@@ -194,6 +204,8 @@ static int go(const char *dir, const char *sel)
 	ui_rows(f.list, f.n, cell);
 	ui_set_value(f.list, row >= 0 ? row : f.what == OPEN && f.n ? 0 : -1);
 	ui_set_text(f.where, f.dir);
+	if (f.what == OPEN)
+		take_name();
 	return 1;
 }
 
@@ -250,10 +262,8 @@ static void new_folder(struct ui *b)
 
 static void selected(struct ui *l)
 {
-	int r = ui_value(l);
-
-	if (f.name && r >= 0 && !f.e[r].dir)
-		ui_set_text(f.name, f.e[r].name);
+	(void)l;
+	take_name();
 }
 
 /* OK, or Enter: what is in the name field, or the list's row */
@@ -275,8 +285,11 @@ static void ok(struct ui *b)
 		if (r >= 0 && f.e[r].dir) {
 			path_of(f.e[r].name, path, sizeof(path));
 			go(path, NULL);
+			return;
 		}
-		return;
+		if (r < 0 || f.what == SAVE)
+			return;
+		name = f.e[r].name;
 	}
 	if (name[0] == '/')
 		snprintf(path, sizeof(path), "%s", name);
@@ -285,7 +298,7 @@ static void ok(struct ui *b)
 	else
 		path_of(name, path, sizeof(path));
 	if (is_folder(path)) {
-		if (go(path, NULL))
+		if (go(path, NULL) && f.what == SAVE)
 			ui_set_text(f.name, "");
 		return;
 	}
@@ -419,8 +432,6 @@ static int run(struct ui *win, int what, char *path, int size, const char *kinds
 	s = ui__strdup(sel ? sel : "");
 	if (!go(dir, s))
 		go("/", NULL);
-	if (what == OPEN && ui_value(f.list) >= 0)
-		selected(f.list);
 	free(s);
 	ui_focus(what == SAVE ? f.name : f.list);
 	done = ui_answer(f.d) == 1;

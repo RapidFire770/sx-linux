@@ -149,8 +149,11 @@ static const char *read_sheet(const char *path)
 	if (!strcasecmp(e, "xls"))
 		return "This is an older kind of file. Save it as .xlsx or .ods on a PC.";
 	if (book_read(path)) {
-		for (i = 0; i < nsheets; i++)
+		for (i = 0; i < nsheets; i++) {
 			fit_new(sheets[i]);
+			if (lie >= 0)
+				sheets[i]->landscape = lie;
+		}
 		step_forget();
 		book_changed = 0;
 		return NULL;
@@ -1388,7 +1391,7 @@ static const struct app sheet = {
 	.kinds = "ods xlsx csv", .art = art_sheet, .tools_key = "F6", .any = any,
 	.changed = &book_changed, .fresh = book_new, .read = read_sheet, .write = write_sheet,
 	.before = before, .after = after, .saved = book_saved, .where = where, .loses = loses,
-	.tools = show_tools, .panel = show_panel, .focus = to_grid,
+	.tools = show_tools, .panel = show_panel, .focus = to_grid, .turns = 1,
 };
 
 int main(int argc, char **argv)

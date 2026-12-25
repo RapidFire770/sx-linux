@@ -18,6 +18,10 @@
     - 2026-12-24: Josh on the laptop: works.
 - [x] The buttons in the Word Processor's dialogs (OK in Page Setup) look as if they are being clicked, and other dialogs have buttons that look different.
     - Done 2026-12-25 (PR 70): all dialogs of the Office programs, and of other programs made with our library, drew their answering buttons as held down. Now they stand out until you click them. The buttons in Settings, the Shut Down and Run boxes, the calendar and the taskbar have the same edges as everywhere else, and in Files only the button that Enter presses has the black frame. Checked in the PC preview and in QEMU.
+- [x] In File > Open, a file that is already highlighted when you enter the folder doesn't fill in the "File name" box, and clicking it doesn't either, so the Open button does nothing.
+    - Done 2026-12-25 (PR 71): the name of the highlighted file is always in the box, and a click on it brings the name back. The same went for lists in the side panels: a click on the entry that was highlighted already did nothing. Checked on a PC with random clicks and keys, and in QEMU.
+- [x] Print: Layout > Landscape doesn't print in landscape. The page is upside down in portrait, at least in the preview.
+    - Done 2026-12-25 (PR 71): landscape is landscape now, for documents, sheets, texts, pictures and PDFs, and the preview shows the pages the way you read them. The Word Processor and the Spreadsheet lay the text out again for the wide page. A document that is in landscape already starts with Landscape chosen. Several wide pages on a sheet come in the right order. The store server on the PC must be updated too (`git pull`, then start it again). Checked with an old and a new version of the PC's printing filters, and in QEMU; Josh still has to try it with a real printer.
 
 ## Performance:
 - [x] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.

@@ -123,9 +123,16 @@ static const char *read_doc(const char *path)
 {
 	const char *why = read_file(path);
 
-	if (!why)
-		lay(win ? lay_part : NULL);
-	return why;
+	if (why)
+		return why;
+	if (lie >= 0 && lie != (page.w > page.h)) {
+		int w = page.w;
+
+		page.w = page.h;
+		page.h = w;
+	}
+	lay(win ? lay_part : NULL);
+	return NULL;
 }
 
 static const char *loses(const char *e)
@@ -950,7 +957,7 @@ static const struct app writer = {
 	.kinds = "odt docx txt", .art = art_write, .any = any, .changed = &doc_changed,
 	.fresh = new_doc, .read = read_doc, .write = write_file, .before = clip_forget,
 	.after = new_view, .saved = doc_saved, .where = show_page, .loses = loses,
-	.tools = show_tools, .panel = show_panel, .focus = to_text,
+	.tools = show_tools, .panel = show_panel, .focus = to_text, .turns = 1,
 };
 
 int main(int argc, char **argv)
