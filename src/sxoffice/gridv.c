@@ -438,12 +438,17 @@ struct pixfont *grid_font(int family, int style, int size, int dpi)
 int ink_text(struct ink *k, struct pixfont *f, const u16 *s, int n, int x, int foot)
 {
 	struct glyph g;
-	int i = 0;
+	int i = 0, was = ' ';
 
 	while (i < n) {
 		int c = u16_get(s, n, &i);
 
 		pix_glyph(f, c, &g);
+		if (c == ' ')
+			g.adv = pix_space(f);
+		else
+			x += !pix_gap(f, was, c);
+		was = c;
 		if (c != ' ' && x < k->w && x + g.left + g.w > 0) {
 			stamp(k, &g, g.bits, k->bits, x + g.left, foot - g.top);
 			if (k->soft)
@@ -526,6 +531,21 @@ static int adv(int c)
 	return g.adv;
 }
 
+#define WIDEST	(1 << 28)
+/* how wide a text is, as ink_text() draws it; past most it isn't looked at */
+static int text_wide(const u16 *s, int n, int most)
+{
+	int i = 0, w = 0, was = ' ';
+
+	while (i < n && w < most) {
+		int c = u16_get(s, n, &i);
+
+		w += c == ' ' ? pix_space(measured) : adv(c) + !pix_gap(measured, was, c);
+		was = c;
+	}
+	return w;
+}
+
 static int pad(void)
 {
 	return grid_px(CT_PAD) + 1;
@@ -550,13 +570,8 @@ static int paper_px(struct face *f, int n)
  */
 static int squeezed(struct face *f, int room)
 {
-	int i, w = 0;
-
-	if (ct.kind != CT_NUMBER)
-		return 0;
-	for (i = 0; i < ct.n; )
-		w += adv(u16_get(ct.s, ct.n, &i));
-	return w > room && paper_px(f, ct.n) <= room;
+	return ct.kind == CT_NUMBER && text_wide(ct.s, ct.n, WIDEST) > room &&
+		paper_px(f, ct.n) <= room;
 }
 
 /*
@@ -609,15 +624,12 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 	if (end > ct.lines)
 		end = ct.lines;
 	for (l = first; l < end; l++) {
-		int n = ct.line[l].n, tw = 0;
+		int n = ct.line[l].n, tw;
 
 		/* a space at a line's end takes no room */
 		while (l + 1 < ct.lines && n > 0 && ct.s[ct.line[l].from + n - 1] == ' ')
 			n--;
-		for (i = 0; i < n; )
-			tw += adv(u16_get(ct.s + ct.line[l].from, n, &i));
-		if (tight)
-			tw = paper_px(f, n);
+		tw = tight ? paper_px(f, n) : text_wide(ct.s + ct.line[l].from, n, WIDEST);
 		pw[l] = tw;
 		px[l] = ct.align == H_LEFT ? left : ct.align == H_RIGHT ? right - tw + 1 :
 			left + (right - left + 1 - tw) / 2;
@@ -665,13 +677,12 @@ static void paint_text(int srow, int scol, int sx, int sy, int sw, int sh,
 /* how wide its text is, if it may reach over the next cells; or 0 */
 static int reach(int row, int col, uchar *align)
 {
-	int i, w = 0;
+	int w;
 
 	if (ct_get(SH, row, col) != CT_TEXT || ct.x->wrap || ct.breaks)
 		return 0;
 	measured = grid_font(ct.family, ct.style, ct.x->size, vw.dpi);
-	for (i = 0; i < ct.n && w < 4000; )
-		w += adv(u16_get(ct.s, ct.n, &i));
+	w = text_wide(ct.s, ct.n, 4000);
 	*align = ct.align;
 	return w + 2 * pad() + 1 + (ct.x->indent ? grid_px(ct.x->indent * CT_INDENT) : 0);
 }
@@ -1263,12 +1274,8 @@ static struct pixfont *c_font(int size, int bold)
 
 static int c_wide(const u16 *s, int n, int size, int bold)
 {
-	int i, w = 0;
-
 	measured = c_font(size, bold);
-	for (i = 0; i < n; )
-		w += adv(u16_get(s, n, &i));
-	return w * 1440 / cv.dpi;
+	return text_wide(s, n, WIDEST) * 1440 / cv.dpi;
 }
 
 static void c_text(const u16 *s, int n, int x, int y, int size, int bold, int c)

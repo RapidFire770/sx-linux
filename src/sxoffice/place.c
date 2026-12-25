@@ -105,8 +105,9 @@ static void smooth(const struct piece *q, struct pixfont *f)
  * Crisp letters, and small smooth ones, are whole pixels wide, so a text on
  * the screen is never as long as on paper. The layout says where it begins and
  * ends, and what is over or missing goes to the spaces, evenly, for everything between two tabs at
- * once, whatever fonts are in it. Only when the spaces would get too narrow to
- * be seen do the letters stand closer.
+ * once, whatever fonts are in it. Letters that would touch get a dot between
+ * them, which the spaces have to do without, too. Only when these would get too
+ * narrow to be seen do the letters stand closer, those with room first.
  *
  * So the letters are collected here first (box[]), and spread() gives them
  * their places.
@@ -119,6 +120,7 @@ static struct box {
 	short foot;
 	short at;			/* its place in ln.place, or -1 */
 	uchar space, two, colour, back;
+	uchar loose;			/* white enough behind it for one dot less */
 } box[MAXINK];
 static int nbox, box_x0, box_x1;	/* on paper, PT */
 static int box_ends;			/* the spaces after them don't count */
@@ -130,6 +132,7 @@ static void collect(const struct piece *q)
 	int own = q->from >= 0 && q->s == q->p->s + q->from;
 	int foot = ln.foot - px(q->rise), k, i, back = back_of(q);
 	int space = q->from < 0 ? 0 : look_space(q->look);
+	int seen = pix_space(f);
 	struct glyph g;
 
 	if (!nbox)
@@ -153,9 +156,20 @@ static void collect(const struct piece *q)
 			if (g.adv < 1)
 				g.adv = 1;
 		}
+		o->loose = 0;
+		if (nbox > 1 && !px(space) && o[-1].f == f) {
+			/* letters that stand beside each other don't touch */
+			int gap = pix_gap(f, o[-1].c, o->c);
+
+			if (!gap)
+				o[-1].full = ++o[-1].adv;
+			o[-1].loose = gap > 1;
+		}
 		o->adv = o->full = g.adv;
 		if (o->space) {
 			o->adv = g.adv > 5 ? g.adv - 2 : g.adv > 3 ? g.adv - 1 : g.adv;
+			if (o->full < seen)
+				o->full = seen;
 			if (box_free < g.adv + g.adv / 2 + 1)
 				box_free = g.adv + g.adv / 2 + 1;
 		} else {
@@ -165,34 +179,54 @@ static void collect(const struct piece *q)
 	}
 }
 
+/* Takes so many dots from between letters that have some to spare, evenly;
+ * returns how many it found. */
+static int closer(int want)
+{
+	int k, all = 0, sum = 0;
+
+	for (k = 0; k < box_ends - 1; k++)
+		all += box[k].loose;
+	if (want > all)
+		want = all;
+	for (k = 0; k < box_ends - 1 && want; k++)
+		if (box[k].loose && (sum += want) >= all) {
+			sum -= all;
+			box[k].adv--;
+		}
+	return want;
+}
+
 /*
  * What has been collected gets its places. fixed: it has to end where it does
  * on paper, as in a line that fills its column; spare: it may get so many
- * pixels longer; move: of what it is longer or shorter, so many halves go to
+ * pixels longer, before its spaces get narrow; move: of what it is longer or shorter, so many halves go to
  * its left (0 it begins where it should, 1 it is in the middle, 2 it ends).
  */
 static void spread(int fixed, int spare, int move)
 {
 	int x = at_x(box_x0), room = at_x(box_x1) - x, wide = 0, gap = 0, k;
-	int spaces = 0, off = 0, each = 0, rest, letters;
+	int spaces = 0, off = 0, each = 0, narrow = 0, rest, letters;
 
 	if (!nbox)
 		return;
 	for (k = 0; k < box_ends; k++)
 		if (box[k].space) {
 			gap += box[k].adv;
+			narrow += box[k].full - box[k].adv;
 			spaces++;
 		} else {
 			wide += box[k].adv;
 		}
 	letters = box_ends - spaces;
 	rest = room - wide - gap;		/* more for the spaces */
-	if (rest < 0) {
-		int d = -rest < spare ? -rest : spare;
+	if (rest < (spare ? narrow : 0)) {
+		int d = narrow - rest < spare ? narrow - rest : spare;
 
 		rest += d;
 		x -= d * move / 2;
 		if (rest < 0) {			/* the letters stand closer */
+			rest += closer(-rest);
 			off = -rest < letters / 2 ? rest : -(letters / 2);
 			rest = 0;
 		}

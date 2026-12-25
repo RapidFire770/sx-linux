@@ -197,6 +197,11 @@ extern int smooth_text;			/* that is what the user wants */
 struct pixfont *pix_smooth(int family, int style, int em16);
 void pix_glyph_at(struct pixfont *f, int c, int quarter, struct glyph *g);
 int pix_whole(const struct pixfont *f);	/* its letters are whole pixels wide */
+/* the white dots between two letters beside each other, at most GAP_WIDE; 0:
+ * they touch, and need one more */
+int pix_gap(struct pixfont *f, int a, int b);
+#define GAP_WIDE	3
+int pix_space(struct pixfont *f);	/* how wide a space should be at least */
 void pix_trim(void);		/* between two drawings: not too much kept */
 
 /* for PDF: the font file, and the letters in it. A letter that a family

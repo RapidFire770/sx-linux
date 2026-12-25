@@ -30,6 +30,8 @@
 - [x] An option in the Office programs to choose the spacing between letters.
     - Done 2026-12-25 (PR 74): Format > Letter Spacing in the Word Processor and the Presentations, for all of the text or for what is selected: Very tight, Tight, Normal, Loose, Very loose, or your own number of points. It is also in the Font window. It is kept in .odt, .docx, .odp and .pptx files, and in PDFs and prints. Compared with LibreOffice on a PC: the lines break at the same places.
     - 2026-12-25: Josh on the laptop: helpful, because some of the fonts need a bit of extra spacing to look right.
+- [ ] In the Office programs some letters look like they run into each other, in Arial, Times New Roman, Cambria and Calibri, unless they get 0.2 to 0.4 points of extra spacing.
+    - In progress 2026-12-25 (PR 76): letters that would touch on the screen get a dot of white between them by themselves, in all the fonts and in all three programs, and short lines keep wider spaces between words. Cambria was the worst: at some sizes a third of its letters touched the next one. Lines still break at the same places, and PDFs and prints are the same as before (318 documents compared). Counted on a PC, typing takes about 5 % more work and a new page about 10 %. To be judged on the laptop.
 
 ## Performance:
 - [x] Look for any more ways to optimization screen drawing and scrolling feel more smooth and seamless. It still feels a bit slow at times compared to something like windows 3.1 on this laptop.

@@ -872,7 +872,17 @@ Smooth Letters (`smooth_text`, setting `smooth`) turns them off.
 - Crisp: ready pictures, whole pixels wide. `pix_fit()` takes them a pixel
   smaller where most letters are wider than on paper, and `spread()` gives what
   is left to the spaces, evenly between two tabs. Without the first, words ran
-  into each other ("Testinthe").
+  into each other ("Testinthe"). `pix_space()` is the least a space gets
+  while the line has room.
+- Letters that touch on whole pixels, though they don't on paper (`tt`, `rm`,
+  Cambria's serifs), get a dot between them: `pix_gap()`, which keeps what it
+  found for each pair. The spaces pay for it (`spread()`), and `fit_width()`
+  counts it, so a font may come out narrower. Only on the screen: lines and
+  prints stay as they are. Typewriter fonts, digits beside each other and the
+  script font are left alone. Whatever measures a text on the screen has to
+  count these dots, as `text_wide()` in `gridv.c` does. After a change count
+  over a long English text, for all fonts at 11 to 20 pixels, how many pairs
+  touch and what is left for the spaces: some looked fine only at one size.
 - On another colour than white the steps are the nearest of the 16 colours
   (`step_of`).
 - Black on white goes to the server as two bitmaps, the second one with
