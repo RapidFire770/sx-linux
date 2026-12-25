@@ -124,7 +124,7 @@ struct sort_key {
 	int at, down;			/* a column (or row) of the sheet */
 };
 void sort_area(const struct area *a, const struct sort_key *k, int n, int by_cols, int big);
-void do_freeze(void);
+void do_freeze(int rows, int cols);	/* -1: as it is */
 void sheet_double(void);
 void do_filter(void);			/* on or off */
 void filter_apply(struct sheet *s);

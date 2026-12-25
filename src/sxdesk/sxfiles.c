@@ -1497,8 +1497,12 @@ static void dlg_draw(void)
 		const char *s = lbl[dlg_kind == D_DROP ? 3 : dlg_kind == D_REPLACE ? 2 :
 				    dlg_kind == D_ASK][k];
 
-		box3d(dlg, x - 1, dlg_h - 34, DLG_BTN_W + 2, DLG_BTN_H + 2, C_BLACK, C_BLACK);
-		raised(dlg, x, dlg_h - 33, DLG_BTN_W, DLG_BTN_H);
+		if (!k) {	/* what Enter does: a black frame */
+			box3d(dlg, x - 1, dlg_h - 34, DLG_BTN_W + 2, DLG_BTN_H + 2,
+			      C_BLACK, C_BLACK);
+			raised(dlg, x, dlg_h - 33, DLG_BTN_W, DLG_BTN_H);
+		} else
+			raised(dlg, x - 1, dlg_h - 34, DLG_BTN_W + 2, DLG_BTN_H + 2);
 		text(dlg, C_BLACK, x + (DLG_BTN_W - text_width(s)) / 2,
 		     dlg_h - 33 + (DLG_BTN_H - font_h) / 2, s);
 	}

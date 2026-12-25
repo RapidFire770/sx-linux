@@ -94,7 +94,7 @@ struct master *master_usual(const char *name)
 {
 	struct master *m = master_new(name);
 
-	letters(m, font_id(family_name[F_CARL]), 0, 0, 0x000080);
+	letters(m, font_id("Calibri"), 0, 0, 0x000080);
 	accents(m, 0x008080, 0x800000, 0x808000, 0x008000, 0x800080);
 	place(&m->title, 70, 50, 860, 170, 1);
 	place(&m->body, 70, 260, 860, 640, 0);
@@ -113,7 +113,7 @@ const int ndesigns = sizeof(design_names) / sizeof(design_names[0]);
 struct master *design_make(int i)
 {
 	struct master *m;
-	int w = deck.w, h = deck.h, sans = font_id(family_name[F_SANS]);
+	int w = deck.w, h = deck.h, sans = font_id(SANS);
 
 	m = master_usual(design_names[i]);
 	switch (i) {

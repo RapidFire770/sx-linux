@@ -84,7 +84,7 @@ int ui_answer(struct ui *d)
 
 static void answer(struct ui *b)
 {
-	ui_done(b, b->cols);
+	ui_done(b, b->answer);
 }
 
 /* a row of them, "Yes|No": the answers are 1, 2, ...; the first is the
@@ -101,7 +101,7 @@ struct ui *ui__buttons(struct ui *d, const char *names)
 		if (e)
 			*e++ = 0;
 		b = ui_button(row, p, answer);
-		b->cols = ++n;
+		b->answer = ++n;
 		if (n == 1)
 			ui_default(b);
 		p = e;
@@ -116,7 +116,7 @@ void ui_ok_cancel(struct ui *d)
 
 	while (c->next)
 		c = c->next;
-	c->cols = 0;		/* Cancel is 0, as Esc is */
+	c->answer = 0;		/* Cancel is 0, as Esc is */
 }
 
 /* ---- messages ---- */

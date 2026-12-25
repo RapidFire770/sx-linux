@@ -259,6 +259,14 @@ comments and text in several columns are left out or made simpler. When you
 open such a document it says what would be lost, so save it under another name
 to keep the original.
 
+The Office programs know the common fonts of Windows and Office: Arial, Arial
+Narrow, Book Antiqua, Calibri, Cambria, Century Gothic, Comic Sans, Consolas,
+Courier New, Garamond, Georgia, Impact, Monotype Corsiva, Palatino, Segoe UI,
+Tahoma, Times New Roman, Trebuchet and Verdana, and also Lato, Montserrat, Open
+Sans and Roboto. Most are shown with a free font that looks much the same.
+A document keeps the names of its fonts, so on another computer it looks as it
+did there, and a font that isn't in the list is shown with the nearest one.
+
 ### Spreadsheet
 
 *Install Office from the Store. Then Start > Office > Spreadsheet, or
@@ -285,7 +293,7 @@ and hide them again. F7 hides the line with the formula.
 | Sort, or show only some rows | The Data menu |
 | Draw a chart | Select the numbers, then Insert > Chart... |
 | Make a column as wide as its text | Double-click the line at the right of its letter |
-| Keep the headings in sight | View > Keep Rows and Columns in Sight |
+| Keep the headings in sight | Right-click a row's number or a column's letter, then Freeze. All rows up to that one stay at the top as you scroll. View > Freeze Top Row does it for the first row. Unfreeze is in the same menus |
 | Jump to a cell | Write its name, such as `C120`, in the box at the left and press Enter |
 | Change the paper, or how much goes on a page | File > Page Setup... |
 
@@ -696,5 +704,5 @@ that came before it.
 
 GPL v2, like Linux and BusyBox. See [LICENSE](LICENSE). The PDF Reader's fonts
 are Liberation and DejaVu, under
-[their own licences](src/sxread/fonts/LICENSE). Office adds Carlito and Caladea,
+[their own licences](src/sxread/fonts/LICENSE). Office adds more free fonts,
 under [theirs](src/sxoffice/fonts/LICENSE).

@@ -62,11 +62,11 @@ static const uchar dbits[30] = {
 
 static void byte(int c)
 {
-	z->out[z->no++] = c;
-	if (z->no == sizeof(z->out)) {
+	if (z->no == sizeof(z->out)) {	/* two_bytes() leaves it full */
 		z->put(z->out, z->no);
 		z->no = 0;
 	}
+	z->out[z->no++] = c;
 }
 
 /* the lower half of acc */

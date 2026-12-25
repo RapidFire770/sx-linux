@@ -154,8 +154,8 @@ void bars_make(struct ui *w)
 	c_font = ui_choice(bar, "", -1, pick_font);
 	ui_width(c_font, 106);
 	ui_tip(c_font, "Font");
-	for (i = 0; i < NFAMILY; i++)
-		ui_add(c_font, family_name[i]);
+	for (i = 0; font_list[i]; i++)
+		ui_add(c_font, font_list[i]);
 	c_size = ui_choice(bar, sizes, -1, pick_size);
 	ui_width(c_size, 46);
 	ui_tip(c_size, "Size in points");

@@ -85,6 +85,19 @@ static int before(struct story *s, int st, int i, int pg, int y)
 	return l->page < pg || (l->page == pg && l->y + l->h + space_below(s, i) < y);
 }
 
+/*
+ * How far the letters of a line may reach past it, up and down: lines that are
+ * closer than their letters are high. So a line may be in sight only by that.
+ */
+#define FAR	(100 * PT)		/* no line reaches farther */
+
+static int reach(const struct para *p, const struct line *l)
+{
+	int sp = pars[p->par].line;
+
+	return sp < 0 || sp < 100 ? l->h / 3 + 2 * PT : 0;
+}
+
 void show(int st, int pg, int y0, int y1, const struct pencil *d)
 {
 	struct story *s = &story[st];
@@ -93,7 +106,7 @@ void show(int st, int pg, int y0, int y1, const struct pencil *d)
 	while (a < b) {
 		int m = (a + b) / 2;
 
-		if (before(s, st, m, pg, y0))
+		if (before(s, st, m, pg, y0 - FAR))
 			a = m + 1;
 		else
 			b = m;
@@ -113,12 +126,12 @@ void show(int st, int pg, int y0, int y1, const struct pencil *d)
 				const struct table *t = tables[p->tbl];
 
 				if (t->page[p->row] > pg ||
-				    (t->page[p->row] == pg && t->y[p->row] > y1))
+				    (t->page[p->row] == pg && t->y[p->row] > y1 + FAR))
 					break;
 				if (!pass && p->tbl != table)
 					show_table(t, pg, y0, y1, d);
 				table = p->tbl;
-			} else if (p->l[0].page > pg || (p->l[0].page == pg && p->l[0].y > y1)) {
+			} else if (p->l[0].page > pg || (p->l[0].page == pg && p->l[0].y > y1 + FAR)) {
 				break;
 			}
 			if (!pass && w->back != NO_COLOUR) {
@@ -142,8 +155,9 @@ void show(int st, int pg, int y0, int y1, const struct pencil *d)
 				continue;
 			for (k = 0; k < p->nl; k++) {
 				struct line *l = &p->l[k];
+				int o = reach(p, l);
 
-				if (l->page == pg && l->y <= y1 && l->y + l->h >= y0)
+				if (l->page == pg && l->y - o <= y1 && l->y + l->h + o >= y0)
 					d->line(s, i, k, p->colx, l->y);
 			}
 			if (rule_under(s, i) && p->l[p->nl - 1].page == pg) {

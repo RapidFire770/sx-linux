@@ -378,7 +378,7 @@ struct plot *odf_plot(const char *folder)
 				p->rgb[i] = usual[i % 12];
 		p->text = look && look->text != NO_COLOUR ? look->text : 0;
 		p->size = look ? look->size : 0;
-		p->font = font_id(look && look->font ? look->font : family_name[F_SANS]);
+		p->font = font_id(look && look->font ? look->font : SANS);
 	} else {
 		plot_free(p);
 		p = NULL;

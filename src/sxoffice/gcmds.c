@@ -1619,38 +1619,43 @@ void do_filter(void)
 	changed();
 }
 
-void do_freeze(void)
+/* the first fr rows and fc columns stay in sight; -1: as many as now */
+void do_freeze(int fr, int fc)
 {
 	struct sheet *s = SH;
-	int fr = 0, fc = 0, i, h = 0, w = 0;
+	int i, h = 0, w = 0, off = 0;
 
-	if (!edit_done())
+	if (!edit_done() || s != SH)
 		return;
-	if (!s->fr && !s->fc) {
-		fr = s->row;
-		fc = s->col0;
-		if (!fr && !fc)			/* the names above the table */
-			fr = 1;
-		for (i = 0; i < fr && h < 10000; i++)
-			h += grid_px(row_high(s, i));
-		for (i = 0; i < fc && w < 10000; i++)
-			w += grid_px(col_width(s, i));
-		if (h > ui_height_of(grid) * 2 / 3 || w > ui_width_of(grid) * 2 / 3) {
-			ui_message(win, "Keep in Sight", "Everything above and left of the active cell "
-				   "stays in sight. That would leave no room for the rest: choose a "
-				   "cell nearer to the top left corner.");
-			return;
-		}
+	if (fr < 0)
+		fr = s->fr, off = 1;
+	if (fc < 0)
+		fc = s->fc, off |= 2;
+	if (fr == s->fr && fc == s->fc)
+		return;
+	for (i = 0; i < fr && h < 10000; i++)
+		h += grid_px(row_high(s, i));
+	for (i = 0; i < fc && w < 10000; i++)
+		w += grid_px(col_width(s, i));
+	if ((!(off & 1) && h > ui_height_of(grid) * 2 / 3) ||
+	    (!(off & 2) && w > ui_width_of(grid) * 2 / 3)) {
+		ui_message(win, "Freeze", "All rows from the first one on, or all columns, stay in "
+			   "sight. These are so many that there would be no room left for the "
+			   "rest. Choose fewer.");
+		return;
 	}
-	step_begin("Keep in Sight");
+	step_begin(fr || fc ? "Freeze" : "Unfreeze");
 	keep_sheet(s);
+	/* who hadn't scrolled sees the start of the sheet again */
+	if (s->top <= s->fr)
+		s->top = fr;
+	if (s->left <= s->fc)
+		s->left = fc;
 	s->fr = fr;
 	s->fc = fc;
 	step_end();
-	if (!fr && !fc)
-		s->top = s->left = 0;
 	changed();
-	moved(1);
+	moved(0);
 }
 
 /* ---------- finding ---------- */

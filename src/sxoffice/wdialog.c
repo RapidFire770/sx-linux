@@ -31,17 +31,17 @@ void dlg_font(void)
 	ui_label(col, "Font");
 	f_list = ui_list(col, NULL, 9, NULL);
 	ui_width(f_list, 180);
-	for (i = 0; i < NFAMILY; i++) {
-		ui_add(f_list, family_name[i]);
-		if (!strcmp(family_name[i], fonts[now.font].name))
+	for (i = 0; font_list[i]; i++) {
+		ui_add(f_list, font_list[i]);
+		if (!strcmp(font_list[i], fonts[now.font].name))
 			at = i;
 	}
 	for (i = 0; i < nfonts; i++) {		/* and what the document names */
 		int k;
 
-		for (k = 0; k < NFAMILY && strcmp(family_name[k], fonts[i].name); k++)
+		for (k = 0; font_list[k] && strcmp(font_list[k], fonts[i].name); k++)
 			;
-		if (k < NFAMILY)
+		if (font_list[k])
 			continue;
 		k = ui_add(f_list, fonts[i].name);
 		if (i == now.font)
