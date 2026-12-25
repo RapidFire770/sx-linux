@@ -5198,6 +5198,8 @@ static int stbi__parse_png_file(stbi__png *z, int scan, int req_comp)
 
    for (;;) {
       stbi__pngchunk c = stbi__get_chunk_header(s);
+      // SX-Linux: a file that ends after its last IDAT is shown all the same
+      if (!c.type && z->idata && stbi__at_eof(s)) c.type = STBI__PNG_TYPE('I','E','N','D');
       switch (c.type) {
          case STBI__PNG_TYPE('C','g','B','I'):
             z->is_iphone = 1;

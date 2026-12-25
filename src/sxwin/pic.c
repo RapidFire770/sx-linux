@@ -205,6 +205,31 @@ static void copy_rows(struct pic *dst, int dx, int dy, const struct pic *src,
 	}
 }
 
+/* n bits of a row, from bit sb to bit db (both less than 8) of an empty one */
+static void move_row(u8 *d, int db, const u8 *s, int sb, int n)
+{
+	int left = sb - db, k = (db + n + 7) >> 3;
+	u8 *first = d, *last = d + k - 1;
+	unsigned v;
+
+	if (!left) {
+		memcpy(d, s, k);
+	} else {
+		if (left < 0) {
+			v = 0;
+			left += 8;
+		} else {
+			v = *s++;
+		}
+		for (; k; k--) {
+			v = v << 8 | *s++;
+			*d++ = v >> (8 - left);
+		}
+	}
+	*first &= 0xFF >> db;
+	*last &= 0xFF << (7 - ((db + n - 1) & 7));
+}
+
 /*
  * Give the picture a new place and size on the screen (a window moved or
  * was resized). keep: keep the pixels, which stay where they were in the
@@ -214,7 +239,6 @@ int pic_rebase(struct pic *p, int sx, int sy, int w, int h, int keep)
 {
 	struct pic n;
 	int oldw, r, pl;
-	u8 *tmp;
 
 	if (w < 1)
 		w = 1;
@@ -232,15 +256,10 @@ int pic_rebase(struct pic *p, int sx, int sy, int w, int h, int keep)
 		oldw = p->bpr * 8 - p->px0;
 		if (oldw > w)
 			oldw = w;
-		tmp = malloc((oldw + 7) / 8 + 4);
-		if (tmp) {
-			for (pl = 0; pl < 4; pl++)
-				for (r = 0; r < h && r < p->h; r++) {
-					bits_get(tmp, p->pl[pl] + r * p->bpr, p->px0, oldw);
-					bits_put(n.pl[pl] + r * n.bpr, n.px0, tmp, oldw);
-				}
-			free(tmp);
-		}
+		for (pl = 0; pl < 4; pl++)
+			for (r = 0; r < h && r < p->h; r++)
+				move_row(n.pl[pl] + r * n.bpr, n.px0,
+					 p->pl[pl] + r * p->bpr, p->px0, oldw);
 	}
 	pic_free(p);
 	*p = n;

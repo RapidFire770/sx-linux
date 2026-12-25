@@ -12,7 +12,7 @@
 
 /* A style as it is in the file: only what it says itself. */
 struct rough {
-	struct rough *next;
+	struct rough *next, *same;	/* same: in import.c's drawer */
 	char *name, *shown, *parent;
 	char *list;			/* an .odt's list style */
 	char *follow;			/* the style of the next paragraph */
@@ -29,6 +29,7 @@ struct rough {
 	int width, left, back, border, valign;
 	int padx, pady;			/* + 1; 0: says nothing */
 	int done;			/* its number in styles[] + 1 */
+	void *more;			/* how a shape is drawn: odp.c's */
 };
 extern struct rough *roughs;
 struct rough *rough_new(int kind, const char *name);

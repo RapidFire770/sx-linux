@@ -181,3 +181,21 @@ static const char ic_sheet16[] =
 	"..kwwwwwwwwwwk.."
 	"..kkkkkkkkkkkk..";
 
+static const char ic_slides16[] =
+	"..kkkkkkkkk....."
+	"..kwwwwwwklkw..."
+	"..kwwwwwwklkk..."
+	"..kwwwwwwklwkk.."
+	"..kwrrrrrrkkkk.."
+	"..kwrrrrrrwwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kwdddddddwwk.."
+	"..kwwwwwggwwwk.."
+	"..kwwwwwggwwwk.."
+	"..kwwbbwggwwwk.."
+	"..kwwbbwggwwwk.."
+	"..kwwbbwggwwwk.."
+	"..kwwbbwggwwwk.."
+	"..kwwwwwwwwwwk.."
+	"..kkkkkkkkkkkk..";
+

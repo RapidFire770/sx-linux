@@ -42,3 +42,4 @@ __pycache__/
 /src/sxui/*.a
 /src/sxoffice/sxwrite
 /src/sxoffice/sxsheet
+/src/sxoffice/sxshow

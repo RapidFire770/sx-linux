@@ -440,6 +440,7 @@ void wm_full(struct win *f, int on)
 		insets(c->props, &xo, &yo, &ew, &eh);
 		set_frame(f, -xo, -yo, SW + ew, SH + eh);
 		raise_win(f);
+		pointer_rest();
 	} else {
 		f->props &= ~SX_WM_PROPS_FULL;
 		c->props &= ~SX_WM_PROPS_FULL;

@@ -14,8 +14,8 @@ What you get:
 - **Everyday programs**: Files, Terminal, Text Editor, Image Viewer, Paint,
   PDF Reader, System Monitor, Calculator, Settings, Minesweeper, Tetris,
   and a Music Player for the laptop's FM sound chip.
-- **A Word Processor and a Spreadsheet** that open and save LibreOffice,
-  Word and Excel files.
+- **A Word Processor, a Spreadsheet and Presentations** that open and save
+  LibreOffice, Word, Excel and PowerPoint files.
 - **Your network**: ssh, telnet and FTP into the laptop, and printing,
   scanning and backups through a PC.
 - **USB sticks**, user accounts with passwords, and updates from the
@@ -296,6 +296,48 @@ Pivot tables, macros, pictures, comments and rules that colour cells by
 themselves are left out. When a file has something like that, the Spreadsheet
 says so as it opens. Save it under another name to keep the original.
 
+### Presentations
+
+*Install Office from the Store. Then Start > Office > Presentations, or
+double-click a presentation in Files*
+
+Makes slides with text, lists, pictures, shapes, tables and charts, and shows
+them on the whole screen. It opens and saves LibreOffice (`.odp`) and
+PowerPoint (`.pptx`) presentations, and makes PDFs.
+
+At first you see the menus, a small list of the slides, and the slide. The
+three buttons at the right end of the menu bar bring the tool bar (F2), the
+side panel (F4) and the full screen (F11), and hide them again. F6 hides the
+list of slides, which gives the slide more room.
+
+| To do this | Use |
+| --- | --- |
+| Write something | Click a text on the slide and type. Esc when you are done |
+| Add a slide | Ctrl+M, or a right-click in the list of slides |
+| Pick another layout or design | Slide > Layout and Design |
+| Move a slide | Drag it in the list |
+| Add a text box, a picture, a shape, a table or a chart | The Insert menu |
+| Move or resize something | Drag it, or its corners. The arrow keys move it a little |
+| Turn it | Drag the round handle above it |
+| Change its colours, lines and place | The side panel |
+| Line things up, or put one behind another | The Arrange menu |
+| Write notes for yourself | View > Speaker's Notes |
+| Start the show | F5. Shift+F5 starts at this slide |
+| In the show | Space, Enter or a click goes on, Backspace goes back, Esc ends it |
+| Make a PDF, or print | File > Save as PDF..., or Ctrl+P |
+
+F1 lists more keys. During the show the mouse pointer is hidden until you move
+the mouse.
+
+Most presentations open in 5 to 15 seconds, and the next slide comes up in a
+second or two. Large photos take much longer the first time: a presentation
+full of them can need one to three minutes to open. Smaller pictures help.
+
+Animations, the ways slides come and go, films and sounds are left out, and
+charts from other programs become drawings, whose numbers can't be changed any
+more. When you open such a presentation it says so. Save it under another name
+to keep the original.
+
 ### Image Viewer
 
 *Start > Graphics > Image Viewer, the desktop icon, or double-click a picture
@@ -497,7 +539,7 @@ who opens Backup.
 ### Print
 
 *Right-click a file in Files > Print..., or File > Print... in the Text
-Editor or the Word Processor*
+Editor or the Office programs*
 
 Choose the printer, the copies and the pages (such as `1-3,5`). The window
 also offers what your printer can do, such as colour, two sides, paper size

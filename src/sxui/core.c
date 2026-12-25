@@ -405,8 +405,6 @@ static void open_window(struct ui *win)
 	if (app_icon)
 		SxSetIcon(v->wid, app_icon);
 	select_events(v);
-	if (v->full)
-		SxFullScreen(v->wid, 1);
 }
 
 /* sizes and places, when something that matters to them has changed */
@@ -483,6 +481,8 @@ static void show_windows(void)
 			if (v->focus && v->focus->ops->flags & F_BOX)
 				ui__next_focus(w, 0);
 			GrMapWindow(v->wid);
+			if (v->full)		/* only now it has a frame */
+				SxFullScreen(v->wid, 1);
 			if (v->front)
 				to_front(v);
 		} else if (v->wanted && v->front) {
@@ -928,6 +928,13 @@ void ui_focus(struct ui *w)
 	set_focus(w->win, w);
 }
 
+struct ui *ui_focused(struct ui *win)
+{
+	struct window *v = win_of(win);
+
+	return v ? v->focus : NULL;
+}
+
 /* Ctrl+H, Ctrl+I and Ctrl+M make the same characters as Backspace, Tab and
  * Enter: here they are the letters, with UI_CTRL, so that a program can tell */
 static int which_key(const GR_EVENT *ev)
@@ -1184,7 +1191,7 @@ static void extra_event(struct ui *w, GR_EVENT *ev)
 	switch (ev->type) {
 	case GR_EVENT_TYPE_EXPOSURE:
 		if (w->ops->expose && after_copy(ev->exposure.wid))
-			w->ops->expose(w, 0, 0, SCR_W, SCR_H);
+			w->ops->expose(w, 0, 0, 4096, 4096);	/* a full screen has more than SCR_H */
 		else if (w->ops->expose)
 			w->ops->expose(w, ev->exposure.x, ev->exposure.y,
 				       ev->exposure.width, ev->exposure.height);

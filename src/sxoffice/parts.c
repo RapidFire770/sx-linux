@@ -97,6 +97,14 @@ struct ui *colour_choice(struct ui *in, const char *none, int rgb)
 	return ui_choice(in, s, rgb == NO_COLOUR ? 0 : colour_of(rgb) + 1, NULL);
 }
 
+struct ui *colour_box(struct ui *in, const char *none, ui_fn taken)
+{
+	char s[200];
+
+	snprintf(s, sizeof(s), "%s|%s", none, colours16);
+	return ui_choice(in, s, 0, taken);
+}
+
 int colour_answer(struct ui *c, int was)
 {
 	int v = ui_value(c);

@@ -163,7 +163,8 @@ with it, and fields get wider. `ui_grow(w, 1)` makes something else grow,
 
 `ui_full(win, 1)` gives the window the whole screen, without its title and
 the taskbar, and `ui_full(win, 0)` takes it back. Leave the user a way out,
-such as Esc.
+such as Esc. The mouse pointer goes away there with the next key, and is back
+when the mouse moves.
 
 A program can have several windows. `ui_on_close(win, fn)` asks `fn` before
 the user closes one: return 0 to keep it open ("Save the changes first?").
@@ -193,9 +194,10 @@ the user closes one: return 0 to keep it open ("Save the changes first?").
 `fn`), `ui_textf` works like `printf`.
 
 For all of them: `ui_enable(w, 0)` greys one out, `ui_show(w, 0)` takes it
-out of the window, `ui_focus(w)` sends the keyboard there, `ui_tip(w,
-"text")` explains it when the pointer rests on it, and `ui_set_data(w, p)`
-keeps a pointer of yours, which `ui_data(w)` gives back.
+out of the window, `ui_focus(w)` sends the keyboard there
+(`ui_focused(win)` says where it goes now), `ui_tip(w, "text")` explains it
+when the pointer rests on it, and `ui_set_data(w, p)` keeps a pointer of
+yours, which `ui_data(w)` gives back.
 
 Tab, the cursor keys, Space, cut, copy and paste work by themselves.
 

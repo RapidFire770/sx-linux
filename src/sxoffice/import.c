@@ -12,6 +12,19 @@
 /* ---------- styles ---------- */
 
 struct rough *roughs;
+
+/* the same ones by name: a document may have thousands */
+static struct rough *drawers[64];
+
+static struct rough **drawer(const char *name)
+{
+	unsigned h = 0;
+
+	while (*name)
+		h = h * 5 + *name++;
+	return &drawers[h % 64];
+}
+
 struct rough defaults;
 
 struct rough *rough_new(int kind, const char *name)
@@ -24,6 +37,8 @@ struct rough *rough_new(int kind, const char *name)
 	r->back = NO_COLOUR;
 	r->border = -1;
 	r->next = roughs;
+	r->same = *drawer(r->name);
+	*drawer(r->name) = r;
 	return roughs = r;
 }
 
@@ -33,7 +48,7 @@ struct rough *rough_find(int kind, const char *name, int own)
 
 	if (!name)
 		return NULL;
-	for (r = roughs; r; r = r->next)
+	for (r = *drawer(name); r; r = r->same)
 		if (r->kind == kind && (own == 2 || r->own == own) && !strcmp(r->name, name))
 			return r;
 	return NULL;
@@ -44,6 +59,7 @@ void roughs_free(void)
 	struct rough *r;
 	struct levels *l;
 
+	memset(drawers, 0, sizeof(drawers));
 	while ((r = roughs)) {
 		roughs = r->next;
 		free(r->name);
@@ -51,6 +67,7 @@ void roughs_free(void)
 		free(r->parent);
 		free(r->list);
 		free(r->follow);
+		free(r->more);
 		free(r);
 	}
 	while ((l = all_levels)) {

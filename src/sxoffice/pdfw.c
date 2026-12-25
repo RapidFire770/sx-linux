@@ -147,6 +147,21 @@ static void num(int v)
 	c(p);
 }
 
+static uchar clears[101];		/* which ones pages use */
+static int clear_now;
+
+void pdf_clear(int k)
+{
+	char s[20];
+
+	if (k == clear_now)
+		return;
+	clear_now = k;
+	clears[k] = 1;
+	snprintf(s, sizeof(s), "/G%d gs\n", k);
+	c(s);
+}
+
 static void colour(int rgb, int line)
 {
 	int *is = line ? &pen : &ink, k;
@@ -174,6 +189,7 @@ int pdf_start(const char *name, const char *what)
 	path = xstrdup(name);
 	title = xstrdup(what ? what : "");
 	at = 0;
+	memset(clears, 0, sizeof(clears));
 	bad = nobj = npfonts = nppicts = nplinks = nkids = page_w = 0;
 	f("%%PDF-1.5\n%%\xe2\xe3\xcf\xd3\n");
 	obj_num();			/* 1: the catalog */
@@ -229,7 +245,7 @@ void pdf_page(int w, int h)
 		obj_num();		/* 3: the fonts and pictures */
 	page_w = media_w = w;
 	page_h = media_h = h;
-	ink = pen = 0;
+	ink = pen = clear_now = 0;
 	font_now = size_now = -1;
 }
 
@@ -372,6 +388,76 @@ void pdf_clip(int x, int y, int w, int h)
 	num(w);
 	num(h);
 	c("re W n\n");
+}
+
+static void outline(const int *x, const int *y, const int *from, int pieces)
+{
+	int i, k;
+
+	for (k = 0; k < pieces; k++) {
+		for (i = from[k]; i < from[k + 1]; i++) {
+			num(x[i]);
+			num(page_h - y[i]);
+			c(i > from[k] ? "l " : "m ");
+		}
+		c("h ");
+	}
+}
+
+void pdf_clip_shape(const int *x, const int *y, const int *from, int pieces)
+{
+	c("q ");
+	outline(x, y, from, pieces);
+	c("W* n\n");
+}
+
+void pdf_shapes(const int *x, const int *y, const int *from, int pieces, int rgb)
+{
+	colour(rgb, 0);
+	outline(x, y, from, pieces);
+	c("f*\n");
+}
+
+void pdf_stroke(const int *x, const int *y, int n, int closed, int wide, int dash, int rgb)
+{
+	int i;
+
+	colour(rgb, 1);
+	if (wide < PT / 4)
+		wide = PT / 4;
+	num(wide);
+	c("w ");
+	if (dash) {
+		c("[");
+		num(dash == 1 ? wide : 4 * wide);
+		num(dash == 1 ? wide : 3 * wide);
+		c("]0 d ");
+	}
+	for (i = 0; i < n; i++) {
+		num(x[i]);
+		num(page_h - y[i]);
+		c(i ? "l " : "m ");
+	}
+	c(closed ? "s\n" : "S\n");
+	if (dash)
+		c("[]0 d\n");
+}
+
+void pdf_turn(int degrees, int cx, int cy, int fliph, int flipv)
+{
+	int co = sine((degrees + 90) * 16), si = sine(degrees * 16);
+	int m0 = fliph ? -co : co, m1 = fliph ? si : -si;
+	int m2 = flipv ? -si : si, m3 = flipv ? -co : co;
+
+	cy = page_h - cy;
+	c("q ");
+	num((int)((long long)m0 * PT / 65536));
+	num((int)((long long)m1 * PT / 65536));
+	num((int)((long long)m2 * PT / 65536));
+	num((int)((long long)m3 * PT / 65536));
+	num(cx - (int)(((long long)cx * m0 + (long long)cy * m2) >> 16));
+	num(cy - (int)(((long long)cx * m1 + (long long)cy * m3) >> 16));
+	c("cm\n");
 }
 
 void pdf_unclip(void)
@@ -523,9 +609,9 @@ static void put_pict(struct ppict *q)
 {
 	struct pict *p = q->p;
 	int adobe, nc = 0, w, h;
-	uchar *d;
+	uchar *d, *solid = NULL;
 	long max;
-	char t[200];
+	char t[240];
 
 	if (!strcmp(p->type, "jpg"))
 		nc = jpeg_colours(p->d, p->n, &adobe);
@@ -545,14 +631,25 @@ static void put_pict(struct ppict *q)
 		max = 10000;
 	if (max > 1000000)
 		max = 1000000;
-	d = pict_rgb(p, max, &w, &h);
+	d = pict_rgb(p, max, &w, &h, &solid);
 	if (!d) {
 		w = h = 1;
 		d = xalloc(3);
 		memset(d, 0xC0, 3);
 	}
-	snprintf(t, sizeof(t), "/Type/XObject/Subtype/Image/Width %d/Height %d"
-		 "/BitsPerComponent 8/ColorSpace/DeviceRGB", w, h);
+	if (solid) {
+		int mask = obj_num();
+
+		snprintf(t, sizeof(t), "/Type/XObject/Subtype/Image/Width %d/Height %d"
+			 "/BitsPerComponent 8/ColorSpace/DeviceGray", w, h);
+		stream(mask, t, solid, (size_t)w * h);
+		snprintf(t, sizeof(t), "/Type/XObject/Subtype/Image/Width %d/Height %d"
+			 "/BitsPerComponent 8/ColorSpace/DeviceRGB/SMask %d 0 R", w, h, mask);
+		free(solid);
+	} else {
+		snprintf(t, sizeof(t), "/Type/XObject/Subtype/Image/Width %d/Height %d"
+			 "/BitsPerComponent 8/ColorSpace/DeviceRGB", w, h);
+	}
 	stream(q->num, t, d, (size_t)w * h * 3);
 	free(d);
 }
@@ -571,6 +668,10 @@ int pdf_end(void)
 	f(">>/XObject<<");
 	for (k = 0; k < nppicts; k++)
 		f("/P%d %d 0 R ", k, ppicts[k].num);
+	f(">>/ExtGState<<");
+	for (k = 0; k <= 100; k++)
+		if (clears[k])
+			f("/G%d<</ca %d.%02d>> ", k, (100 - k) / 100, (100 - k) % 100);
 	f(">>>>\nendobj\n");
 	for (k = 0; k < npfonts; k++) {
 		put_font(&pfonts[k]);

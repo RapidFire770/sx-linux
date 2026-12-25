@@ -178,6 +178,7 @@ void		ui_set_value(struct ui *w, int value);
 void		ui_enable(struct ui *w, int on);	/* or greyed out */
 void		ui_show(struct ui *w, int on);	/* a window comes to the front */
 void		ui_focus(struct ui *w);			/* the keys go there */
+struct ui	*ui_focused(struct ui *win);		/* the thing they go to, or NULL */
 void		ui_default(struct ui *button);		/* Enter presses it */
 void		ui_tip(struct ui *w, const char *text);	/* under the pointer */
 void		ui_set_art(struct ui *w, const char *art);

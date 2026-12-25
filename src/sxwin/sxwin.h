@@ -165,6 +165,8 @@ int screen_pending(void);
 void screen_pointer(void);
 void screen_paint_all(void);
 void pointer_moved(void);
+void pointer_rest(void);		/* a key: it may go away, see win.c */
+int pointer_away(void);
 void screen_shot(const char *path);
 void scr_outline(int x, int y, int w, int h);	/* XOR, call twice */
 /* pointer shapes: the arrow, and the resize arrows over a window's edge */

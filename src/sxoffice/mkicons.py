@@ -107,6 +107,52 @@ A, Z = [" ## ", "#  #", "####", "#  #", "#  #", "#  #"], ["####", "   #", "  # "
 icons['sortup'] = sort(A, Z)
 icons['sortdown'] = sort(Z, A)
 icons['chart'] = Pic().box(1, 1, 1, 14).box(1, 14, 14, 1).box(3, 7, 3, 7, 'b').box(7, 3, 3, 11, 'R').box(11, 9, 3, 5, 'g')
+# the Presentations'
+icons['newslide'] = Pic().frame(1, 3, 12, 10).box(2, 4, 10, 8, 'w').box(4, 6, 6, 1, 'b').box(4, 8, 6, 1, 'd'
+    ).art(9, 8, ["  g  ", "  g  ", "ggggg", "  g  ", "  g  "])
+icons['textbox'] = Pic().frame(1, 2, 14, 12, 'd').box(2, 3, 12, 10, 'w').box(5, 5, 6, 1).box(7, 5, 2, 6)
+icons['picture'] = Pic().frame(1, 2, 14, 12).box(2, 3, 12, 10, 'C').box(10, 4, 3, 3, 'y').art(2, 7, [
+    "   gg       ", "  gggg   g  ", " gggggg ggg ", "gggggggggggg", "gggggggggggg", "gggggggggggg"])
+icons['shapes'] = Pic().box(1, 2, 8, 8, 'b').art(6, 6, ["   RRR   ", " RRRRRRR ", " RRRRRRR ", "RRRRRRRRR",
+    "RRRRRRRRR", "RRRRRRRRR", " RRRRRRR ", " RRRRRRR ", "   RRR   "])
+icons['fill'] = Pic().art(2, 1, ["     #      ", "    # #     ", "   # w#     ", "  #www w#   ", " #wwwww w#b ",
+    "#yyyyyyyy#bb", " #yyyyyy# bb", "  #yyyy#  bb", "   #yy#   b ", "    ##      "]).box(2, 12, 12, 3, 'b')
+icons['pen'] = Pic().art(3, 1, ["       ## ", "      #yy#", "     #yy# ", "    #yy#  ", "   #yy#   ", "  #yy#    ",
+    "  w##     ", " #w       ", " #        "]).box(2, 12, 12, 2, 'r')
+icons['play'] = Pic().frame(1, 1, 14, 11).box(2, 2, 12, 9, 'w').art(6, 3, ["g    ", "ggg  ", "ggggg", "ggggg", "ggg  ", "g    "]
+    ).box(7, 12, 2, 2).box(4, 14, 8, 1)
+icons['rect'] = Pic().frame(2, 4, 12, 9).box(3, 5, 10, 7, 'B')
+icons['round'] = Pic().art(2, 4, [" ########## ", "#BBBBBBBBBB#", "#BBBBBBBBBB#", "#BBBBBBBBBB#", "#BBBBBBBBBB#",
+    "#BBBBBBBBBB#", "#BBBBBBBBBB#", "#BBBBBBBBBB#", " ########## "])
+icons['oval'] = Pic().art(2, 4, ["   ######   ", " ##BBBBBB## ", "#BBBBBBBBBB#", "#BBBBBBBBBB#", "#BBBBBBBBBB#",
+    "#BBBBBBBBBB#", "#BBBBBBBBBB#", " ##BBBBBB## ", "   ######   "])
+p = Pic()
+for k in range(12):
+    p.dots([(2 + k, 13 - k)])
+icons['line'] = p
+p = Pic()
+for k in range(12):
+    p.dots([(2 + k, 13 - k)])
+icons['arrow'] = p.art(8, 2, ["######", " #####", "  ####", "   ###", "    ##", "     #"])
+icons['block'] = Pic().art(2, 3, ["      #     ", "      ##    ", "      #B#   ", "#######BB#  ", "#BBBBBBBBB# ",
+    "#BBBBBBBBBB#", "#BBBBBBBBB# ", "#######BB#  ", "      #B#   ", "      ##    ", "      #     "])
+icons['star'] = Pic().art(1, 2, ["      #      ", "     #y#     ", "     #y#     ", " ####yyy#### ", " ##yyyyyyy## ",
+    "   ##yyy##   ", "   #yyyyy#   ", "  #yyy#yyy#  ", "  #y## ##y#  ", " ###     ### "])
+icons['speech'] = Pic().art(2, 3, [" ########## ", "#wwwwwwwwww#", "#wwwwwwwwww#", "#wwwwwwwwww#", "#wwwwwwwwww#",
+    " ##www##### ", "  #ww#      ", "  #w#       ", "  ##        "])
+# a screen on a stand, with a chart
+def screen(n):
+    p = Pic(n)
+    if n == 16:
+        p.box(1, 1, 14, 1).frame(2, 2, 12, 9).box(3, 3, 10, 7, 'w').box(4, 7, 2, 3, 'b').box(7, 5, 2, 5, 'R').box(10, 6, 2, 4, 'g')
+        return p.art(4, 11, ["   ##   ", "  #  #  ", " #    # ", "#      #"])
+    p.box(3, 5, 28, 17, 'd').box(1, 2, 30, 3).box(2, 3, 28, 1, 'd').frame(3, 5, 26, 16).box(4, 6, 24, 14, 'w')
+    p.box(7, 8, 12, 2, 'b').box(7, 14, 4, 5, 'b').box(13, 11, 4, 8, 'R').box(19, 13, 4, 6, 'g')
+    p.box(6, 19, 20, 1)
+    for k in range(9):
+        p.box(14 - k, 21 + k, 2, 1).box(16 + k, 21 + k, 2, 1)
+    return p.box(15, 21, 2, 8)
+icons['show'] = screen(16)
 # the Word Processor: a sheet with a corner turned down, and a pen
 def sheet(n):
     p = Pic(n)
@@ -148,7 +194,7 @@ def table(n):
         p.box(4, y, 3, 1)
     return p
 icons['sheet'] = table(16)
-big = {'write': sheet(32), 'sheet': table(32)}
+big = {'write': sheet(32), 'sheet': table(32), 'show': screen(32)}
 
 if len(sys.argv) > 1:
     for k, p in big.items():

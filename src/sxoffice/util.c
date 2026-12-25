@@ -305,3 +305,31 @@ int hex_colour(const char *s)
 	v = strtol(s, &e, 16);
 	return e - s == 6 && !*e ? (int)v : NO_COLOUR;
 }
+
+int sine(int a16)
+{
+	static const int q[19] = {	/* every 5 degrees */
+		0, 5712, 11380, 16962, 22415, 27697, 32768, 37590, 42126, 46341,
+		50203, 53684, 56756, 59396, 61584, 63303, 64540, 65287, 65536
+	};
+	int neg = 0, k, r, y, d2;
+
+	a16 %= 360 * 16;
+	if (a16 < 0)
+		a16 += 360 * 16;
+	if (a16 >= 180 * 16) {
+		a16 -= 180 * 16;
+		neg = 1;
+	}
+	if (a16 > 90 * 16)
+		a16 = 180 * 16 - a16;
+	k = a16 / 80;
+	r = a16 % 80;
+	if (k >= 18)
+		return neg ? -65536 : 65536;
+	y = q[k] + (q[k + 1] - q[k]) * r / 80;
+	/* it bulges over the straight line between two: h * h / 8 * sin at most */
+	d2 = (int)((long long)y * r * (80 - r) / 1681000);
+	y += d2;
+	return neg ? -y : y;
+}

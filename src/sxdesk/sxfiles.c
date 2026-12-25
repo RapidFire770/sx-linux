@@ -536,7 +536,8 @@ static int is_pdf(const char *name)
 	return dot && !strcasecmp(dot, ".pdf");
 }
 
-static const char word_processor[] = "/data/bin/sxwrite", spreadsheet[] = "/data/bin/sxsheet";
+static const char word_processor[] = "/data/bin/sxwrite", spreadsheet[] = "/data/bin/sxsheet",
+	presentations[] = "/data/bin/sxshow";
 
 /* the program of the Office package that this is for, or NULL. A .csv file is
  * text too: without the Spreadsheet the Text Editor gets it. */
@@ -550,6 +551,9 @@ static const char *office_for(const char *name)
 		return word_processor;
 	if (!strcasecmp(dot, ".ods") || !strcasecmp(dot, ".xlsx"))
 		return spreadsheet;
+	if (!strcasecmp(dot, ".odp") || !strcasecmp(dot, ".pptx") ||
+	    !strcasecmp(dot, ".otp") || !strcasecmp(dot, ".ppsx"))
+		return presentations;
 	return !strcasecmp(dot, ".csv") && access(spreadsheet, X_OK) == 0 ? spreadsheet : NULL;
 }
 #endif
@@ -569,7 +573,8 @@ static const char *icon_for(const struct ent *e)
 	if (is_pdf(e->name))
 		return ic_pdf16;
 	if (office_for(e->name))
-		return office_for(e->name) == spreadsheet ? ic_sheet16 : ic_letter16;
+		return office_for(e->name) == spreadsheet ? ic_sheet16 :
+			office_for(e->name) == presentations ? ic_slides16 : ic_letter16;
 #else
 	if (dot && (!strcmp(dot, ".jpg") || !strcmp(dot, ".jpeg") ||
 	            !strcmp(dot, ".JPG") || !strcmp(dot, ".sxw")))
@@ -1376,8 +1381,8 @@ static void open_entry(int p, int i, int with_editor)
 		if (access(office_for(e->name), X_OK) == 0)
 			run(office_for(e->name), path);
 		else
-			message("Files", "To open documents and spreadsheets, get Office "
-				"from the Store.");
+			message("Files", "To open documents, spreadsheets and "
+				"presentations, get Office from the Store.");
 		return;
 	}
 #else

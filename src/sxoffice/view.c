@@ -27,6 +27,7 @@
 #include <string.h>
 #include "nano-X.h"
 #include "view.h"
+#include "place.h"
 
 struct ui *view;
 struct pos caret, mark;
@@ -37,21 +38,9 @@ int view_paper, view_zoom, view_scale = 100;
 #define GAP	9			/* between two pages */
 #define STRIP	24			/* over a header or a footer */
 
-static int dpi = 96, mul;		/* mul: from PT to pixels, times 2^28 */
-static int text_x, sheet_x, pitch, all_w, all_h;
+static int dpi = 96;
+static int sheet_x, pitch, all_w, all_h;
 static GR_GC_ID gc;
-
-static inline int px(int u)
-{
-	return (int)(((long long)u * mul + (1 << 27)) >> 28);
-}
-
-/* A line's height, rounded down: wherever it stands, it doesn't reach into the
- * row where the next one begins, and it is the same after it moved. */
-static int down(int u)
-{
-	return (int)((long long)u * mul >> 28);
-}
 
 static int pt(int pixels)
 {
@@ -90,7 +79,7 @@ static void measure(void)
 			dpi = 144;
 	}
 	view_scale = (dpi * 100 + 48) / 96;
-	mul = (int)(((long long)dpi << 28) / INCH);
+	px_mul = (int)(((long long)dpi << 28) / INCH);
 	pages = cur == BODY ? npages : 1;
 	if (view_paper && cur == BODY) {
 		int w = px(page.w * TWIP);
@@ -111,230 +100,6 @@ static void measure(void)
 	if (all_w < room)
 		all_w = room;
 	ui_extent(view, all_w, all_h);
-}
-
-/* ---------- a line's letters ---------- */
-
-struct ink {
-	short x;
-	uchar colour;			/* of the 16, or SELECTED */
-	u16 c;				/* low half of a letter past 0xFFFF: see hi */
-	u16 hi;
-	short foot;
-	struct pixfont *f;
-};
-#define SELECTED	16
-#define MAXINK		(MAXLINE + 70)
-static struct ink ink[MAXINK];
-static int ninks;
-
-static struct {				/* the line that is worked out */
-	struct para *p;
-	int x0;				/* its column's left edge */
-	int top, high, foot;
-	int from, n;
-	int sel0, sel1;			/* letters of the paragraph */
-	int place[MAXLINE + 2];		/* where each letter begins */
-	int draw;
-	int grounds;			/* something was drawn under it */
-	int spare;			/* pixels it may get wider by, see letters() */
-	int more;			/* how many it is wider so far */
-	int asks;			/* only find out how many it wants */
-} ln;
-
-static int at_x(int x)
-{
-	return px(ln.x0 + x) + text_x;
-}
-
-/*
- * A piece's letters: their places, and what has to be drawn. The layout says
- * where the piece begins and ends, in very small units; the letters are whole
- * pixels wide, so what is over or missing goes to the spaces, evenly, and to
- * the letters themselves only when the spaces would get too narrow to be seen.
- *
- * Small bold letters are up to a fifth wider in whole pixels than on paper.
- * Where the line ends before the column does it may get longer instead
- * (ln.spare), or its words would run into each other.
- */
-static void letters(const struct piece *q)
-{
-	struct pixfont *f = pix_get(q->f->family, q->f->style, (q->size * dpi + 72) / 144);
-	int own = q->from >= 0 && q->s == q->p->s + q->from;
-	int colour = q->look->colour == NO_COLOUR ? 0 : colour_of(q->look->colour);
-	int foot = ln.foot - px(q->rise), k, i, n = 0, x = at_x(q->x[0]);
-	int room = at_x(q->x[q->n]) - x, wide = 0, spaces = 0, rest, least, off = 0, soff = 0, d;
-	short adv[MAXLINE];
-	struct glyph g;
-
-	pix_glyph(f, ' ', &g);
-	least = g.adv > 5 ? g.adv - 2 : g.adv > 3 ? g.adv - 1 : g.adv;
-	for (k = 0; k < q->n; k = i, n++) {
-		i = k;
-		pix_glyph(f, u16_get(q->s, q->n, &i), &g);
-		if (q->s[k] == ' ' || q->s[k] == 0xA0) {
-			spaces++;
-			adv[n] = 0;
-		} else {
-			adv[n] = g.adv;
-			wide += g.adv;
-		}
-	}
-	d = wide + spaces * least - room;
-	if (ln.asks) {
-		if (d > 0 && q->from >= 0)
-			ln.more += d;
-		return;
-	}
-	x += ln.more;
-	if (d > ln.spare - ln.more)
-		d = ln.spare - ln.more;
-	if (d > 0 && q->from >= 0) {
-		ln.more += d;
-		room += d;
-	}
-	rest = room - wide;			/* for the spaces */
-	if (spaces && rest < spaces * least) {
-		off = rest - spaces * least;	/* the letters stand closer */
-		if (off < -(n - spaces) / 2)
-			off = -(n - spaces) / 2;
-		rest -= off;
-	} else if (!spaces && (rest < -1 || rest > 2)) {
-		off = rest;
-	}
-	for (k = n = wide = 0; k < q->n; k = i, n++) {
-		int c, here = x + wide + soff;
-
-		i = k;
-		c = u16_get(q->s, q->n, &i);
-		if (off)
-			here += off * n / q->n;
-		if (own) {
-			ln.place[q->from + k - ln.from] = here;
-			if (i > k + 1)
-				ln.place[q->from + k + 1 - ln.from] = here;
-		}
-		if (!adv[n] && (c == ' ' || c == 0xA0)) {
-			soff += rest / spaces;
-			rest -= rest / spaces;
-			spaces--;
-			continue;
-		}
-		wide += adv[n];
-		if (ln.draw && ninks < MAXINK) {
-			struct ink *o = &ink[ninks++];
-			int l = q->from < 0 ? -1 : q->from + (own ? k : 0);
-
-			o->x = here;
-			o->foot = foot;
-			o->f = f;
-			o->c = c;
-			o->hi = c >> 16;
-			o->colour = l >= ln.sel0 && l < ln.sel1 ? SELECTED : colour;
-		}
-	}
-}
-
-static void piece(const struct piece *q)
-{
-	int x = at_x(q->x[0]) + ln.more;
-
-	if (ln.asks) {
-		if (q->kind == PC_TEXT)
-			letters(q);
-		return;
-	}
-	if (q->kind == PC_TEXT) {
-		if (q->from >= 0)
-			ln.place[q->from - ln.from] = x;
-		letters(q);
-		return;
-	}
-	ln.place[q->from - ln.from] = x;
-	if (q->kind == PC_TAB && q->lead && ln.draw) {
-		struct pixfont *f = pix_get(q->f->family, q->f->style,
-					    (q->size * dpi + 72) / 144);
-		struct glyph g;
-		int w, k, end = at_x(q->x[1]);
-
-		pix_glyph(f, '.', &g);
-		w = g.adv * 3 / 2 + 1;
-		for (k = (x / w + 1) * w; k + w <= end && ninks < MAXINK; k += w) {
-			struct ink *o = &ink[ninks++];
-
-			o->x = k;
-			o->foot = ln.foot;
-			o->f = f;
-			o->c = '.';
-			o->hi = 0;
-			o->colour = 0;
-		}
-	}
-}
-
-/* where the letters of line l stand; draw: and what is to be drawn */
-static void work_out(struct story *s, int i, int l, int x, int top, int draw)
-{
-	struct para *p = s->p[i];
-	const struct line *q = &p->l[l];
-	struct pos a = caret, b = mark;
-	int o[MAXLINE + 1], n, k;
-
-	ln.p = p;
-	ln.x0 = x;
-	ln.top = top;
-	ln.high = down(q->h);
-	ln.foot = top + px(q->up);
-	ln.from = q->from;
-	ln.n = line_len(p, l);
-	ln.draw = draw;
-	ln.sel0 = ln.sel1 = 0;
-	if (s == &ST && pos_cmp(a, b)) {
-		if (pos_cmp(a, b) > 0) {
-			a = mark;
-			b = caret;
-		}
-		if (i >= a.p && i <= b.p) {
-			ln.sel0 = i == a.p ? a.i : 0;
-			ln.sel1 = i == b.p ? b.i : p->n + 1;
-			if (ln.sel0 < q->from)
-				ln.sel0 = q->from;
-			if (ln.sel1 > q->from + ln.n + (l == p->nl - 1))
-				ln.sel1 = q->from + ln.n + (l == p->nl - 1);
-			if (ln.sel1 < ln.sel0)
-				ln.sel1 = ln.sel0;
-		}
-	}
-	ninks = 0;
-	n = line_x(p, l, o);
-	/* a line's break has no piece of its own */
-	for (k = 0; k < n; k++)
-		ln.place[k] = at_x(o[k]);
-	/* a line that is as long as its column, or has places to keep to, stays */
-	ln.more = ln.spare = ln.asks = 0;
-	for (k = 0; k < n && p->s[q->from + k] != '\t'; k++)
-		;
-	if (k == n && !q->gaps) {
-		const struct par *w = &pars[p->par];
-		int spare = px(p->colw - w->right * TWIP - q->w) - (w->align == A_CENTRE ||
-			w->align == A_RIGHT ? px(w->left * TWIP) : px(q->x)), left = 0;
-
-		if (spare > 0 && (w->align == A_CENTRE || w->align == A_RIGHT)) {
-			ln.asks = 1;
-			line_pieces(p, l, piece);
-			ln.asks = 0;
-			if (ln.more > spare)
-				ln.more = spare;
-			spare = ln.more;
-			left = w->align == A_CENTRE ? spare / 2 : spare;
-		}
-		ln.more = -left;
-		ln.spare = spare > 0 ? spare - left : 0;
-	}
-	line_pieces(p, l, piece);
-	ln.place[ln.n] = at_x(o[n]) + ln.more;
-	/* the sign at a paragraph's end, only seen when it is selected */
-	ln.place[ln.n + 1] = ln.place[ln.n] + 5;
 }
 
 /* ---------- drawing ---------- */
@@ -512,7 +277,7 @@ static void extras(const struct piece *q)
 	if (!l->under && !l->strike)
 		return;
 	foot = ln.foot - px(q->rise);
-	thick = (q->size * dpi + 72) / 144 / 16;
+	thick = ppem_of(q->size) / 16;
 	if (thick < 1)
 		thick = 1;
 	if (l->under) {
@@ -523,7 +288,7 @@ static void extras(const struct piece *q)
 		fill(c, x0, y, x1 - x0, thick);
 	}
 	if (l->strike)
-		fill(c, x0, foot - (q->size * dpi + 72) / 144 * 3 / 10, x1 - x0, thick);
+		fill(c, x0, foot - ppem_of(q->size) * 3 / 10, x1 - x0, thick);
 }
 
 /* anything but letters in it? */
@@ -553,7 +318,7 @@ static void draw_line(struct story *s, int i, int l, int x, int y)
 	over = sp < 0 || sp < 100 ? high / 3 + 1 : 0;
 	if (top + high + over <= ay || top - over >= ay + ah)
 		return;
-	work_out(s, i, l, x, top, 1);
+	place_line(s, i, l, x, top, 1, s == &ST ? caret : POS(0, 0), s == &ST ? mark : POS(0, 0));
 	ln.grounds = 0;
 	/* the letters are drawn as a whole, so what is under them must be too */
 	ax = scx;
@@ -1174,7 +939,7 @@ void view_place(int *x, int *y, int *h)
 	origin = top_of(cur == BODY ? p->l[l].page : 0);
 	*y = origin + px(p->l[l].y);
 	*h = px(p->l[l].h);
-	work_out(&ST, caret.p, l, p->colx, *y, 0);
+	place_line(&ST, caret.p, l, p->colx, *y, 0, POS(0, 0), POS(0, 0));
 	i = caret.i - ln.from;
 	if (i > ln.n)
 		i = ln.n;
@@ -1248,7 +1013,7 @@ struct pos view_line(int i, int l, int x, int *end)
 	struct para *p = ST.p[i];
 	int n = 0, best = 1 << 30, last, k;
 
-	work_out(&ST, i, l, p->colx, 0, 0);
+	place_line(&ST, i, l, p->colx, 0, 0, POS(0, 0), POS(0, 0));
 	last = ln.n;
 	/* not behind what ends the line: a new line that was typed */
 	if (last && p->s[ln.from + last - 1] == BREAK)
@@ -1371,7 +1136,7 @@ struct pos view_pict(int x, int y)
 			continue;
 		l = line_of(q, k, 0);
 		top = top_of(cur == BODY ? q->l[l].page : 0) + px(q->l[l].y);
-		work_out(&ST, p.p, l, q->colx, top, 0);
+		place_line(&ST, p.p, l, q->colx, top, 0, POS(0, 0), POS(0, 0));
 		if (x >= ln.place[k - ln.from] && x < ln.place[k - ln.from + 1] &&
 		    y < ln.foot && y >= ln.foot - px(objs[o].h * TWIP))
 			return POS(p.p, k);

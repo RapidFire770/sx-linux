@@ -233,6 +233,9 @@ int same_cell(const struct para *a, const struct para *b);
 /* building a new document: at the end of a story */
 void doc_new(void);
 void doc_add(int st, struct para *p);
+/* the body becomes this text (NULL: none), and Undo begins anew: a slide's text
+ * while it is edited */
+void doc_text(const struct story *t);
 void doc_ready(void);		/* everything is there: mend what doesn't fit */
 
 /* ---- changes, which Undo takes back ---- */
@@ -304,6 +307,11 @@ int line_of(const struct para *p, int i, int end);
 /* the header or the footer, for this page; how high it is, and its top on
  * the paper */
 int hf_lay(int st, int page);
+/* any text on its own, like a page without an end, this wide; how high it is.
+ * edges: with the space above the first paragraph and below the last one */
+int text_lay(struct story *s, int wide, int page, int edges);
+extern int lay_scale;			/* percent: letters are this much smaller.
+					 * It has to be so again when they are drawn */
 int hf_top(int st);
 /* is there a line under it? Not when the next one has one too. It is in the
  * middle of RULE_GAP, which comes after the letters */
@@ -351,5 +359,8 @@ int odt_read(const char *path), odt_write(const char *path);
 int docx_read(const char *path), docx_write(const char *path);
 int txt_read(const char *path), txt_write(const char *path);
 int pdf_write(const char *path);
+/* pdftext.c: line l of a paragraph; its column's left edge and the line's top on
+ * the paper */
+void pdf_words(struct para *p, int l, int x, int y);
 
 #endif

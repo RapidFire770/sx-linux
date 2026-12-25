@@ -78,6 +78,7 @@ int answer(struct ui *f, int was, int least, int most);	/* and what is in it */
 /* one of the 16 colours, or none */
 struct ui *colour_choice(struct ui *in, const char *none, int rgb);
 int colour_answer(struct ui *c, int was);
+struct ui *colour_box(struct ui *in, const char *none, ui_fn taken);
 void pick_colour(struct ui *under, const char *none, void (*take)(int rgb));	/* a menu */
 /* a choice shows this text; it is added if there is none */
 void choose(struct ui *w, const char *s, int by_number);

@@ -369,11 +369,13 @@ static void ptr_place(int *x, int *y)
 		*y = 0;
 }
 
-/* the pointer has to be drawn again (moved, or another shape) */
+/* the pointer has to be drawn again (moved, or another shape), or put away */
 static int ptr_stale(void)
 {
 	int x, y;
 
+	if (pointer_away())
+		return pvis;
 	ptr_place(&x, &y);
 	return x != psx || y != psy || ptr_shape != pshape;
 }
@@ -409,7 +411,7 @@ static void ptr_show(void)
 	const struct shape *s = &shapes[ptr_shape];
 	int pl, r, i, c;
 
-	if (pvis || headless)
+	if (pvis || headless || pointer_away())
 		return;
 	ptr_place(&psx, &psy);
 	pshape = ptr_shape;
@@ -992,7 +994,7 @@ void screen_shot(const char *path)
 	static u8 row[4][BPR];
 	int x, y, pl, hid = pvis;
 	/* SXWIN_SHOTPTR=1: a headless shot shows the pointer too (tests) */
-	int sptr = headless && getenv("SXWIN_SHOTPTR") &&
+	int sptr = headless && !pointer_away() && getenv("SXWIN_SHOTPTR") &&
 		*getenv("SXWIN_SHOTPTR") == '1';
 
 	if (!f)

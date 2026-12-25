@@ -20,12 +20,13 @@ int npages = 1;
 int lay_from, lay_to;
 unsigned lay_serial;				/* another one after each change */
 static int all_new = 1;				/* nothing is where it was */
+int lay_scale = 100;
 
 /* ---------- letters ---------- */
 
 struct face *look_face(const struct look *l, int *size, int *rise)
 {
-	int s = l->size, r = 0;
+	int s = lay_scale == 100 ? l->size : (l->size * lay_scale + 50) / 100, r = 0;
 
 	if (l->script) {
 		r = l->script == 1 ? s * 640 * 33 / 100 : -s * 640 * 10 / 100;
@@ -444,7 +445,7 @@ static void para_lay(struct para *p, int colx, int colw)
 
 	p->colx = colx;
 	p->colw = colw;
-	p->laid = 1;
+	p->laid = lay_scale;
 	lay_serial++;
 	if (right < (w->left + 50) * TWIP)
 		right = (w->left + 50) * TWIP;
@@ -691,7 +692,7 @@ static int after(struct story *s, int i)
 	const struct par *w = &pars[s->p[i]->par];
 
 	return w->tight && i + 1 < s->n && tight(s->p[i], s->p[i + 1]) ? 0 :
-		w->after * TWIP;
+		w->after * TWIP * lay_scale / 100;
 }
 
 int rule_under(struct story *s, int i)
@@ -710,7 +711,8 @@ int space_below(struct story *s, int i)
 static int above(struct story *s, int i)
 {
 	const struct par *w = &pars[s->p[i]->par];
-	int gap = w->tight && i > 0 && tight(s->p[i - 1], s->p[i]) ? 0 : w->before * TWIP;
+	int gap = w->tight && i > 0 && tight(s->p[i - 1], s->p[i]) ? 0 :
+		w->before * TWIP * lay_scale / 100;
 
 	if (!page.addgap && i > 0 && same_cell(s->p[i - 1], s->p[i])) {
 		gap -= after(s, i - 1);
@@ -720,29 +722,34 @@ static int above(struct story *s, int i)
 	return gap;
 }
 
-/* a header is laid out like a page without an end */
-int hf_lay(int st, int pg)
+int text_lay(struct story *s, int wide, int pg, int edges)
 {
-	struct story *s = &story[st];
 	int i, k, y = 0;
 
 	count_lists(s);
 	for (i = 0; i < s->n; i++) {
 		struct para *p = s->p[i];
 
-		if (!p->laid || p->fpage != pg || p->colw != text_wide()) {
+		if (p->laid != lay_scale || p->fpage != pg || p->colw != wide) {
 			p->fpage = pg;
-			para_lay(p, 0, text_wide());
+			para_lay(p, 0, wide);
 		}
-		y += above(s, i);
+		if (i || edges)
+			y += above(s, i);
 		for (k = 0; k < p->nl; k++) {
 			p->l[k].page = 0;
 			p->l[k].y = y;
 			y += p->l[k].h;
 		}
-		y += space_below(s, i);
+		if (i + 1 < s->n || edges)
+			y += space_below(s, i);
 	}
-	return hf_high[st] = y;
+	return y;
+}
+
+int hf_lay(int st, int pg)
+{
+	return hf_high[st] = text_lay(&story[st], text_wide(), pg, 1);
 }
 
 void lay_forget(void)

@@ -20,6 +20,8 @@
 typedef unsigned char uchar;
 typedef unsigned short u16;		/* a letter: UTF-16 */
 typedef unsigned int u32;
+/* four bytes at any address: the 386 reads them in one go */
+typedef u32 u32any __attribute__((aligned(1), may_alias));
 
 /* ---- util.c ---- */
 
@@ -61,6 +63,7 @@ void lose(const char *what);
 #define NO_COLOUR	-1
 int points(const char *s);		/* "0.5in" and so on to twips */
 int hex_colour(const char *s);		/* "#rrggbb" or "rrggbb" */
+int sine(int a);			/* of a / 16 degrees, times 65536 */
 
 /* write a file beside the old one, then put it in its place: safe_open()
  * gives the name to write to, safe_done() renames it (ok) or takes it away.
@@ -79,6 +82,7 @@ struct zin;
 struct zin *zin_open(struct zip *z, const char *name);
 int zin_read(struct zin *f, uchar *p, int n);	/* 0: the end */
 void zin_close(struct zin *f);
+struct zin *zin_pieces(int (*more)(const uchar **p, const uchar **end, void *of), void *of);
 uchar *zip_all(struct zip *z, const char *name, size_t *n); /* free() it */
 /* where a file lies in it as it is, if it isn't packed; NULL if it is */
 const uchar *zip_raw(struct zip *z, const char *name, size_t *n);
@@ -193,18 +197,39 @@ struct pict {
 	int refs;
 	char name[24];			/* in the file that is written */
 	/* as the screen shows it */
-	uchar *pix;
-	int pw, ph;
+	struct pix {			/* the last two sizes it was shown in */
+		uchar *d;
+		int w, h;
+		unsigned used;
+	} pix[2];
+	uchar *base;			/* a big one as large as the screen, to make them of */
+	int mean;			/* 1 + its mean colour, once it was asked for */
+	int bw, bh, bbpp;		/* bytes a pixel, or see pics.c */
 	unsigned used;
 	uchar mapped, bad;
 };
 struct pict *pict_new(const uchar *d, size_t n);	/* a copy; or the same one */
 void pict_clear(void);			/* all of them */
+/* the rows of a PNG file from the top, bpp bytes a pixel: 1 or 3, and one more
+ * for how solid it is. 0: it is another file, or a kind that this can't read */
+struct png;
+struct png *png_open(const uchar *d, size_t n, int *w, int *h, int *bpp);
+const uchar *png_row(struct png *g);	/* the next one; NULL: no more */
+void png_close(struct png *g);
+
 /* the picture w x h pixels big, the numbers of the 16 colours; NULL: there
  * is no memory, or it is broken */
 const uchar *pict_pixels(struct pict *p, int w, int h);
-/* red, green, blue, for a PDF; at most max pixels. free() it */
-uchar *pict_rgb(struct pict *p, long max, int *w, int *h);
+/* red, green, blue, for a PDF; at most max pixels. free() it, and what solid
+ * gets: how solid each pixel is, or NULL when all of them are */
+uchar *pict_rgb(struct pict *p, long max, int *w, int *h, uchar **solid);
+int pict_mean(struct pict *p);
+/* 1: what is see-through in a picture stays so (0xFF in pict_pixels());
+ * 0: it becomes white, as on paper */
+extern int pict_through;
+void pict_dots(const struct pict *p, int *x, int *y);	/* an inch */
+/* 4 x 4 pixels of the 16 colours that look like this one together */
+void mix_rgb(int rgb, uchar out[16]);
 int colour_of(int rgb);			/* the nearest of the 16 */
 extern const int rgb_of[16];
 
@@ -223,6 +248,15 @@ void pdf_line(int x0, int y0, int x1, int y1, int wide, int rgb);
 void pdf_shape(const int *x, const int *y, int n, int rgb);	/* filled */
 /* what is drawn until pdf_unclip() is cut off at these edges; not twice */
 void pdf_clip(int x, int y, int w, int h), pdf_unclip(void);
+/* the same with any outline, and with what is turned around a place, after it
+ * was flipped there */
+void pdf_clip_shape(const int *x, const int *y, const int *from, int pieces);
+void pdf_turn(int degrees, int cx, int cy, int fliph, int flipv);
+/* pieces of an outline: piece i has the points from[i] to from[i + 1] */
+void pdf_shapes(const int *x, const int *y, const int *from, int pieces, int rgb);
+void pdf_stroke(const int *x, const int *y, int n, int closed, int wide, int dash, int rgb);
+/* shapes and pictures from now on: percent of what is under them that shows */
+void pdf_clear(int percent);
 void pdf_pict(struct pict *p, int x, int y, int w, int h);
 /* a place that opens an address */
 void pdf_link(int x, int y, int w, int h, const char *url);

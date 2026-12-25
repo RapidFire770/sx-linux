@@ -124,6 +124,9 @@ struct huff {
 };
 struct zin {
 	const uchar *p, *end;
+	/* the next piece, if it comes in pieces; 0: there is none */
+	int (*more)(const uchar **p, const uchar **end, void *of);
+	void *of;
 	int way;
 	u32 acc;
 	int nacc;
@@ -132,7 +135,7 @@ struct zin {
 	int len, dist;			/* what is still to be copied */
 	struct huff l, d;
 	int at;				/* in win */
-	uchar win[32768];
+	uchar win[32768 + 4];
 };
 
 static int huff_make(struct huff *h, const uchar *len, int n)
@@ -173,6 +176,8 @@ static int huff_make(struct huff *h, const uchar *len, int n)
 static inline void need(struct zin *f, int n)
 {
 	while (f->nacc < n) {
+		while (f->p >= f->end && f->more && f->more(&f->p, &f->end, f->of))
+			;
 		f->acc |= (u32)(f->p < f->end ? *f->p : 0) << f->nacc;
 		f->p++;
 		f->nacc += 8;
@@ -243,11 +248,6 @@ static int block(struct zin *f)
 		i = take(f, 16);
 		if (take(f, 16) != (i ^ 0xffff))
 			return 0;
-		while (f->nacc >= 8) {		/* give back what was read ahead */
-			f->p--;
-			f->nacc -= 8;
-		}
-		f->acc = f->nacc = 0;
 		f->left = i;
 		f->mode = 1;
 		return 1;
@@ -298,20 +298,146 @@ static int block(struct zin *f)
 	return huff_make(&f->l, len, nl) && huff_make(&f->d, len + nl, nd);
 }
 
+static const u16 lbase[31] = {
+	3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51,
+	59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+};
+static const uchar lbits[31] = {
+	0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
+	4, 4, 4, 4, 5, 5, 5, 5, 0
+};
+static const u16 dbase[30] = {
+	1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385,
+	513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+};
+
+typedef u16 u16any __attribute__((aligned(1), may_alias));
+
+/* four at a time: up to 3 more than n are written */
+static inline void copy4(uchar *to, const uchar *from, int n)
+{
+	for (; n > 0; n -= 4, to += 4, from += 4)
+		*(u32any *)to = *(const u32any *)from;
+}
+
+/*
+ * The same as zin_read()'s loop, but for the last bytes of o and of what is
+ * read: so it need not look at each byte whether there is more, and win gets
+ * the last 32 KB only at the end. Pictures are megabytes.
+ */
+__attribute__((optimize("O2")))
+static int run(struct zin *f, uchar *o, int done, int n)
+{
+	const uchar *p = f->p, *stop = f->end - 8;
+	uchar *q = o + done, *from = q, *full = o + n - 4;
+	u32 acc = f->acc;
+	int nacc = f->nacc, k;
+
+#define FILL	if (nacc < 16) { acc |= (u32)*(const u16any *)p << nacc; p += 2; nacc += 16; }
+	while (q < full && p < stop) {
+		int s, len, dist;
+
+		FILL
+		s = f->l.fast[acc & ((1 << FAST) - 1)];
+		if (s) {
+			acc >>= s & 15;
+			nacc -= s & 15;
+			s >>= 4;
+		} else {
+			f->acc = acc;
+			f->nacc = nacc;
+			s = symbol(f, &f->l);	/* there are 16 bits: it reads nothing */
+			acc = f->acc;
+			nacc = f->nacc;
+		}
+		if ((unsigned)s < 256) {
+			*q++ = s;
+			continue;
+		}
+		if (s == 256) {
+			f->mode = 0;
+			break;
+		}
+		if (s < 0 || s > 285) {
+			f->mode = 3;
+			break;
+		}
+		FILL
+		s -= 257;
+		k = lbits[s];
+		len = lbase[s] + (acc & ((1 << k) - 1));
+		acc >>= k;
+		nacc -= k;
+		FILL
+		f->acc = acc;
+		f->nacc = nacc;
+		s = symbol(f, &f->d);
+		acc = f->acc;
+		nacc = f->nacc;
+		if (s < 0 || s > 29) {
+			f->mode = 3;
+			break;
+		}
+		dist = dbase[s];
+		if (s >= 4) {
+			FILL
+			k = s / 2 - 1;
+			dist += acc & ((1 << k) - 1);
+			acc >>= k;
+			nacc -= k;
+		}
+		if (dist > f->at + (q - from) && f->at < 32768) {
+			f->mode = 3;
+			break;
+		}
+		if (len > full - q + 1) {		/* the rest next time */
+			f->len = len - (full - q + 1);
+			f->dist = dist;
+			len = full - q + 1;
+		}
+		k = dist - (q - from);
+		if (k > 0) {			/* it begins in what came before */
+			int at = (f->at - k) & 32767;
+
+			k = k > len ? len : k;
+			if (at + k > 32768) {
+				len -= 32768 - at;
+				k -= 32768 - at;
+				while (at < 32768)
+					*q++ = f->win[at++];
+				at = 0;
+			}
+			copy4(q, f->win + at, k);
+			q += k;
+			len -= k;
+			if (!len)
+				continue;
+		}
+		while (dist < 4 && len > 0) {	/* until what repeats has four bytes */
+			for (k = 0; k < dist && len; k++, len--, q++)
+				*q = q[-dist];
+			dist *= 2;
+		}
+		copy4(q, q - dist, len);
+		q += len;
+	}
+#undef FILL
+	f->p = p;
+	f->acc = acc;
+	f->nacc = nacc;
+	k = q - from;
+	for (n = k > 32768 ? k - 32768 : 0; n < k; ) {
+		int at = (f->at + n) & 32767, m = 32768 - at < k - n ? 32768 - at : k - n;
+
+		memcpy(f->win + at, from + n, m);
+		n += m;
+	}
+	f->at += k;
+	return done + k;
+}
+
 int zin_read(struct zin *f, uchar *o, int n)
 {
-	static const u16 lbase[31] = {
-		3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51,
-		59, 67, 83, 99, 115, 131, 163, 195, 227, 258
-	};
-	static const uchar lbits[31] = {
-		0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
-		4, 4, 4, 4, 5, 5, 5, 5, 0
-	};
-	static const u16 dbase[30] = {
-		1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385,
-		513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
-	};
 	int done = 0, at = f->at;
 
 	if (!f->way) {
@@ -323,6 +449,11 @@ int zin_read(struct zin *f, uchar *o, int n)
 	while (done < n) {
 		int s;
 
+		if (f->mode == 2 && !f->len && n - done > 8 && f->end - f->p > 8) {
+			f->at = at;
+			done = run(f, o, done, n);
+			at = f->at;
+		}
 		if (f->len) {
 			while (f->len && done < n) {
 				uchar c = f->win[(at - f->dist) & 32767];
@@ -338,11 +469,14 @@ int zin_read(struct zin *f, uchar *o, int n)
 		if (f->mode == 3)
 			break;
 		if (f->mode == 1) {
-			if (!f->left || f->p >= f->end) {
+			while (f->left && f->nacc < 8 && f->p >= f->end && f->more && f->more(&f->p, &f->end, f->of))
+				;
+			if (!f->left || (f->nacc < 8 && f->p >= f->end)) {
 				f->mode = f->left ? 3 : 0;
 				continue;
 			}
-			f->win[at++ & 32767] = o[done++] = *f->p++;
+			/* first what was read ahead */
+			f->win[at++ & 32767] = o[done++] = f->nacc >= 8 ? take(f, 8) : *f->p++;
 			f->left--;
 			continue;
 		}
@@ -392,6 +526,18 @@ struct zin *zin_open(struct zip *z, const char *name)
 	f->p = z->d + m->at;
 	f->end = f->p + m->packed;
 	f->way = m->way;
+	return f;
+}
+
+/* what is packed the same way, but in a PNG picture */
+struct zin *zin_pieces(int (*more)(const uchar **p, const uchar **end, void *of), void *of)
+{
+	struct zin *f = xalloc(sizeof(*f));
+
+	f->way = 8;
+	f->more = more;
+	f->of = of;
+	take(f, 16);			/* zlib's head */
 	return f;
 }
 
