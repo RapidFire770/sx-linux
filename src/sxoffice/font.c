@@ -541,21 +541,28 @@ int pix_whole(const struct pixfont *p)
 	return !p->smooth || p->fitted;
 }
 
+/* the pictures drawn here */
+static void pix_drop(struct pixfont *p)
+{
+	struct drawn *d;
+	int i;
+
+	for (i = 0; i < 32; i++)
+		while ((d = p->drawn[i])) {
+			p->drawn[i] = d->next;
+			free(d);
+		}
+}
+
 void pix_trim(void)
 {
 	struct pixfont *p;
-	struct drawn *d;
-	int i;
 
 	if (kept < 400000)
 		return;
 	while ((p = pixfonts)) {
 		pixfonts = p->next;
-		for (i = 0; i < 32; i++)
-			while ((d = p->drawn[i])) {
-				p->drawn[i] = d->next;
-				free(d);
-			}
+		pix_drop(p);
 		free(p);
 	}
 	kept = 0;
@@ -1007,6 +1014,84 @@ static void fit_up(const struct pixfont *p, int c, struct fit *fit)
 	fit_knots(fit, 1, units_to(p->ppem << 4), z, nz, f->stroke[1], 0);
 }
 
+/* the last dot of a row of the picture, or the first one, times 4, and how dark
+ * it is: 1 to 3; -1: none */
+static int edge_dot(const struct glyph *g, int row, int last)
+{
+	int wide = (g->w + 7) >> 3, i, k;
+	const uchar *b = g->bits + row * wide, *m = g->more ? g->more + row * wide : b;
+
+	for (i = last ? wide - 1 : 0; i >= 0 && i < wide; i += last ? -1 : 1) {
+		int v = b[i] | m[i];
+
+		if (!v)
+			continue;
+		if (last)
+			for (k = 7; !(v & 0x80 >> k); k--)
+				;
+		else
+			for (k = 0; !(v & 0x80 >> k); k++)
+				;
+		return (i * 8 + k) * 4 + (b[i] >> (7 - k) & 1) * 2 + (m[i] >> (7 - k) & 1);
+	}
+	return -1;
+}
+
+static int is_letter(int c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		(c >= 0xC0 && c < 0x250 && c != 0xD7 && c != 0xF7) || (c >= 0x370 && c < 0x590) ||
+		(c >= 0x1E00 && c < 0x2000);
+}
+
+/* the white dots between a and b behind it where they come nearest, 0 to
+ * GAP_WIDE */
+static int nearest(struct pixfont *p, int a, int b)
+{
+	struct glyph l, r;
+	int y, y1, gap = GAP_WIDE;
+
+	pix_glyph(p, a, &l);
+	pix_glyph(p, b, &r);
+	y = l.top < r.top ? l.top : r.top;
+	y1 = l.top - l.h > r.top - r.h ? l.top - l.h : r.top - r.h;
+	for (; y > y1; y--) {
+		int m = edge_dot(&l, l.top - y, 1), n = edge_dot(&r, r.top - y, 0), d;
+
+		if (m < 0 || n < 0)
+			continue;
+		d = l.adv + r.left + (n >> 2) - l.left - (m >> 2) - 1;
+		/* two light greys beside each other still look open */
+		if (!d && (m & 3) + (n & 3) < 3)
+			d = 1;
+		if (d < gap)
+			gap = d;
+	}
+	return gap < 0 ? 0 : gap;
+}
+
+/* what the dots between letters that would touch come to in ordinary text, in
+ * the measure of times[] and in 1/256 pixel */
+static int touching(struct pixfont *p)
+{
+	/* the pairs there are most of, and how many of 1000 are that one */
+	static const char pair[] = "thheinerannderenonatouedhatoorithiisngesstartealntitvelerttt";
+	static const uchar many[] = { 39, 31, 24, 21, 20, 19, 19, 18, 17, 16, 15, 15, 14, 13, 13,
+		12, 12, 11, 11, 11, 11, 11, 11, 11, 11, 11, 9, 9, 4, 4 };
+	int i, n = 0, all = 0, fam = p->family;
+
+	if ((families[fam].kind & FK_MONO) || fam == F_CHOR)
+		return 0;
+	p->fitted = 1;
+	for (i = 0; pair[2 * i]; i++) {
+		all += many[i];
+		if (!nearest(p, pair[2 * i], pair[2 * i + 1]))
+			n += many[i];
+	}
+	use(fam, p->style);
+	return n * 154 / all * 256;
+}
+
 /*
  * Fitted letters are whole pixels wide, and at some sizes most of them are
  * wider than on paper: then the words run into each other. So they are made a
@@ -1015,7 +1100,7 @@ static void fit_up(const struct pixfont *p, int c, struct fit *fit)
  */
 static void fit_width(struct pixfont *p, int em16)
 {
-	int mul = units_to(em16 << 4), i, k, paper, wide[NARROW];
+	int mul = units_to(em16 << 4), i, k, paper, wide[NARROW], best = -1, least = 0;
 	struct fit fit;
 
 	/* a space should be seen as one */
@@ -1032,9 +1117,25 @@ static void fit_width(struct pixfont *p, int em16)
 			wide[k] += times[i] * fit_across(p, often[i], g, &fit,
 							 (int)((long long)mul * (100 - 3 * k) / 100));
 	}
-	for (k = 0; k < NARROW - 1 && wide[k] * 256 > paper; k++)
-		;
-	p->mx = (int)((long long)mul * (100 - 3 * k) / 100);
+	/* The dots that keep letters apart (pix_gap) take room too. They need the
+	 * pictures: those of the size that is taken are needed anyway. */
+	for (k = 0; k < NARROW; k++) {
+		if (k < NARROW - 1 && wide[k] * 256 > paper)
+			continue;
+		p->mx = (int)((long long)mul * (100 - 3 * k) / 100);
+		pix_drop(p);
+		i = wide[k] * 256 + touching(p);
+		if (best < 0 || i < least) {
+			best = k;
+			least = i;
+		}
+		if (i <= paper)
+			break;
+	}
+	if (k > best) {
+		p->mx = (int)((long long)mul * (100 - 3 * best) / 100);
+		pix_drop(p);
+	}
 }
 
 struct pixfont *pix_smooth(int family, int style, int em16)
@@ -1217,4 +1318,49 @@ void pix_glyph_at(struct pixfont *p, int c, int quarter, struct glyph *g)
 		p->drawn[c & 31] = d;
 	}
 	*g = d->g[p->smooth == 1 ? 0 : quarter];
+}
+
+/*
+ * How many white dots are between letter a and letter b behind it: 0 when they
+ * touch, GAP_WIDE at most. On paper no two letters
+ * touch, but where they come near each other, as in tt, ff and rm, nothing is
+ * left of that on whole pixels. Not for what has to keep its width: digits
+ * and typewriter fonts; nor for signs that are meant to touch, and the script
+ * font, whose letters do.
+ */
+int pix_gap(struct pixfont *p, int a, int b)
+{
+	static struct { u32 font, ab; } had[2048];
+	/* the lowest two bits are for the gap */
+	u32 font = (u32)(p->ppem << 8 | p->family << 3 | p->style << 1 | !!p->smooth) << 2;
+	u32 ab = (u32)a << 16 | (u32)b, k;
+	int gap = GAP_WIDE;
+
+	if (a == ' ' || b == ' ' || a > 0xFFFF || b > 0xFFFF)
+		return GAP_WIDE;
+	k = (ab ^ font * 0x9E35u) * 0x9E3779B1u >> 21;
+	if (had[k].ab == ab && (had[k].font & ~3u) == font)
+		return had[k].font & 3;
+	/* the older one of two that want the same place */
+	if (had[k ^ 1].ab == ab && (had[k ^ 1].font & ~3u) == font)
+		return had[k ^ 1].font & 3;
+	if ((is_letter(a) || is_letter(b)) && !(families[p->family].kind & FK_MONO) &&
+	    p->family != F_CHOR)
+		gap = nearest(p, a, b);
+	had[k ^ 1] = had[k];
+	had[k].ab = ab;
+	had[k].font = font | gap;
+	return gap;
+}
+
+/* A space so wide that it is seen as one: some fonts' are 2 or 3 dots, and one
+ * is between the letters already. */
+int pix_space(struct pixfont *p)
+{
+	int size = p->smooth ? (p->ppem + 8) >> 4 : p->ppem;
+	int least = size < 11 ? 3 : size < 17 ? 4 : (size + 3) >> 2;
+	struct glyph g;
+
+	pix_glyph(p, ' ', &g);
+	return g.adv > least ? g.adv : least;
 }
