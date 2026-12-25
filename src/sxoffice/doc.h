@@ -36,6 +36,7 @@ struct look {
 	uchar bold, italic, under, strike;
 	uchar script;			/* 1 superscript, 2 subscript */
 	uchar zero;
+	short space;			/* more between the letters, twips; less */
 	int colour, back;		/* red, green, blue, or NO_COLOUR */
 	u16 link;			/* in links[], 0 none */
 	u16 obj;			/* what an OBJ letter stands for, in objs[] */
@@ -44,7 +45,7 @@ struct look {
 enum {
 	L_FONT = 1, L_SIZE = 2, L_BOLD = 4, L_ITALIC = 8, L_UNDER = 16,
 	L_STRIKE = 32, L_SCRIPT = 64, L_COLOUR = 128, L_BACK = 256, L_LINK = 512,
-	L_OBJ = 1024, L_ALL = 2047
+	L_OBJ = 1024, L_SPACE = 2048, L_ALL = 4095
 };
 
 struct font {
@@ -110,6 +111,7 @@ enum {
 
 /* the pools: the same values give the same number */
 int look_id(const struct look *l);
+int space_ok(int twips);		/* no more than makes sense between letters */
 int par_id(const struct par *p);
 extern struct look *looks;
 extern struct par *pars;
@@ -320,6 +322,7 @@ int rule_under(struct story *s, int i);
 int space_below(struct story *s, int i);	/* after a paragraph, PT */
 int table_x(const struct table *t);	/* its left edge, from the text's; PT */
 struct face *look_face(const struct look *l, int *size, int *rise);
+int look_space(const struct look *l);	/* what comes after each letter, PT */
 
 /* A line in pieces, each of letters that look alike, in the order they stand. */
 enum { PC_TEXT, PC_TAB, PC_PICT };

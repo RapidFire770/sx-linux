@@ -31,7 +31,7 @@ for d in sxwin sxui sxoffice; do
 done
 cd "$tmp/src/sxoffice"
 gccs="gcc $flags $dirs -DSXLINUX=1 -I. -I../sxwin -I../sxui -I../sxview -Wno-unused-function"
-both="util.c zip.c xml.c rels.c font.c pics.c png.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c -lm"
+both="util.c zip.c xml.c rels.c font.c fit.c pics.c png.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c -lm"
 text="layout.c import.c odf.c pdftext.c place.c"
 eval "$gccs -o '$tmp/edits' '$here/edits.c' $text show.c odt.c docx.c export.c $both" & pids=$!
 eval "$gccs -o '$tmp/slides' '$here/slides.c' doc.c $text deck.c geo.c geopath.c preset.c \

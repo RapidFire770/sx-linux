@@ -196,6 +196,7 @@ int pix_fit(int family, int style, int em16);	/* the size that suits text */
 extern int smooth_text;			/* that is what the user wants */
 struct pixfont *pix_smooth(int family, int style, int em16);
 void pix_glyph_at(struct pixfont *f, int c, int quarter, struct glyph *g);
+int pix_whole(const struct pixfont *f);	/* its letters are whole pixels wide */
 void pix_trim(void);		/* between two drawings: not too much kept */
 
 /* for PDF: the font file, and the letters in it. A letter that a family

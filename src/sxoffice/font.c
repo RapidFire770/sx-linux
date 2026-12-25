@@ -15,6 +15,7 @@
 #include <string.h>
 #include <strings.h>
 #include "office.h"
+#include "fit.h"
 
 #ifndef READ_DIR			/* the PDF Reader's fonts */
 #define READ_DIR	"/usr/share/sxread/"
@@ -204,6 +205,7 @@ struct ttf {
 	int longloca, nglyphs, nhm, upem, up, down, gap;
 	int xhigh, capital, round;	/* how high x and H are, and how far an o
 					 * reaches past the line; -1: not looked up */
+	int stroke[2];			/* an o's: its sides, its top */
 };
 static struct ttf ttfs[NFAMILY + 1][4];
 static struct ttf *f;			/* the one that is used now */
@@ -429,6 +431,9 @@ struct pixfont {
 	struct pixfont *next;
 	int family, style, ppem;	/* ppem: 16ths of a pixel if smooth */
 	int smooth;			/* so many places in a pixel, 1 or 4; or 0 */
+	int fitted;			/* its strokes are on whole pixels (fit.c) */
+	int mx;				/* 1/256 pixels to a unit, times 65536, from
+					 * side to side; only for fitted ones */
 	short from[2], to[2];		/* heights that come to a whole pixel, in
 					 * the font's units and in 1/256 pixel */
 	const uchar *table;		/* the ready-made ones, or NULL */
@@ -436,6 +441,11 @@ struct pixfont {
 };
 static struct pixfont *pixfonts;
 int smooth_text = 1;
+
+/* up to this size (pixels) the strokes of smooth letters are put on whole
+ * pixels; in bigger ones grey edges don't matter */
+#define FITTED	26
+#define NARROW	5			/* ways to make them narrower */
 
 /* so much of a pixel (65536) has to be covered for each step to black */
 #define CUT1	10800
@@ -494,6 +504,11 @@ struct pixfont *pix_get(int family, int style, int ppem)
 	return p;
 }
 
+/* how often each is there in a piece of English text */
+static const char often[] = " etaoinshrdlucmfwygpb";
+static const uchar times[] = { 44, 25, 18, 16, 15, 14, 14, 13, 12, 12, 9, 8, 6, 6, 5, 4,
+	5, 4, 4, 4, 3 };
+
 /*
  * The ready pictures' letters are whole pixels wide, and at some sizes most
  * of them are wider than on paper: then the words run into each other. This
@@ -502,10 +517,6 @@ struct pixfont *pix_get(int family, int style, int ppem)
  */
 int pix_fit(int family, int style, int em16)
 {
-	/* how often each is there in a piece of English text */
-	static const char often[] = " etaoinshrdlucmfwygpb";
-	static const uchar times[] = { 44, 25, 18, 16, 15, 14, 14, 13, 12, 12, 9, 8, 6, 6, 5, 4,
-		5, 4, 4, 4, 3 };
 	int size = (em16 + 8) >> 4, i, pix = 0, paper = 0;
 	struct pixfont *p = pix_get(family, style, size);
 	struct glyph g;
@@ -523,6 +534,11 @@ int pix_fit(int family, int style, int em16)
 	if ((long long)pix * 16 * f->upem > (long long)paper * em16)
 		size--;
 	return size;
+}
+
+int pix_whole(const struct pixfont *p)
+{
+	return !p->smooth || p->fitted;
 }
 
 void pix_trim(void)
@@ -620,6 +636,8 @@ static void quad(int x0, int y0, int x1, int y1, int x2, int y2)
 static int g_x, g_y;			/* where the pen is */
 static int g_mx, g_my;			/* 1/256 pixels to a unit, times 65536 */
 static const struct pixfont *g_snap;	/* a smooth font: see height() */
+static const struct fit *g_fit;		/* or a fitted letter's: across and up */
+static int g_look;			/* only have fit.c look at the outline */
 static int g_first;			/* the first of its heights that counts */
 
 /* v wide pixels are 256 v, for letters of em (1/256 pixels) */
@@ -643,6 +661,8 @@ static int height(int v)
 	const struct pixfont *p = g_snap;
 	int i, a = 0, at = 0;
 
+	if (g_fit)
+		return fit_at(&g_fit[1], v);
 	if (!p)
 		return sc(v, g_my);
 	if (v <= 0)
@@ -661,8 +681,6 @@ static int height(int v)
 	}
 	return at + sc(v - a, g_my);
 }
-
-struct point { short x, y, on; };
 
 static void outline(int g, int dx, int dy, int depth)
 {
@@ -739,7 +757,18 @@ static void outline(int g, int dx, int dy, int depth)
 		}
 		t[i].y = v;
 	}
-#define X(k)	(g_x + sc(t[k].x + dx, g_mx))
+	if (g_look) {
+		for (i = 0; i < n; i++) {
+			t[i].x += dx;
+			t[i].y += dy;
+		}
+		for (i = 0; i < nc; start = g16(p + 2 * i++) + 1)
+			if (g16(p + 2 * i) < n)
+				fit_add(t + start, g16(p + 2 * i) + 1 - start);
+		free(t);
+		return;
+	}
+#define X(k)	(g_x + (g_fit ? fit_at(&g_fit[0], t[k].x + dx) : sc(t[k].x + dx, g_mx)))
 #define Y(k)	(g_y - height(t[k].y + dy))
 	for (i = 0; i < nc; i++) {
 		int end = g16(p + 2 * i), k, m, x0, y0, x, y, cx = 0, cy = 0, have = 0;
@@ -919,10 +948,99 @@ static int box_of(int g, int *b)
 	return b[0] <= b[2] && b[1] <= b[3];
 }
 
+static void look_at(int g, int top)
+{
+	fit_start(f->upem, top);
+	g_look = 1;
+	outline(g, 0, 0, 0);
+	g_look = 0;
+}
+
+static void look_at_letter(int c, int g)
+{
+	look_at(g, c < 0xC0 ? 2 * f->upem : (c < 0xE0 ? f->capital : f->xhigh) + f->round);
+}
+
+/*
+ * Where the upright strokes go of letter c, glyph g of the font in use, which
+ * was just looked at. mx: how wide a unit is. Returns how wide the letter is,
+ * in whole pixels.
+ */
+static int fit_across(const struct pixfont *p, int c, int g, struct fit *fit, int mx)
+{
+	int wide = advance(g), adv = (sc(wide, mx) + 128) >> 8, b[4], i, over, last;
+
+	fit->n = 0;
+	fit->mul = mx;
+	if ((p->style & 2) || !box_of(g, b))	/* italic ones have none */
+		return adv;
+	fit_knots(fit, 0, mx, NULL, 0, f->stroke[0], p->style & 1);
+	if (!fit->n)
+		return adv;
+	if ((c >= '0' && c <= '9') || (family_kind(p->family) & FK_MONO)) {
+		/* digits stand below each other: this one has only so much room */
+		for (i = 95; i > 80 && sc(wide - b[2], mx) > 60 &&
+		     fit_at(fit, b[2]) > adv * 256 - 160; i -= 5)
+			fit_knots(fit, 0, (int)((long long)mx * i / 100), NULL, 0,
+				  f->stroke[0], p->style & 1);
+		return adv;
+	}
+	last = fit->k[fit->n - 1].from;
+	over = fit_at(fit, last) - sc(last, mx);
+	i = (sc(wide, mx) + over + 128) >> 8;
+	/* not without a gap to the next letter, if there is one */
+	if (sc(wide - b[2], mx) > 100 && i * 256 < fit_at(fit, b[2]) + 160)
+		i++;
+	return i > 0 ? i : adv;
+}
+
+/* and where the level ones go */
+static void fit_up(const struct pixfont *p, int c, struct fit *fit)
+{
+	struct zone z[3];
+	int i, nz = 0;
+
+	z[nz++] = (struct zone){ 0, -f->round, 0 };
+	for (i = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); i < 2; i++)
+		if (p->from[i])
+			z[nz++] = (struct zone){ p->from[i], f->round, p->to[i] };
+	fit_knots(fit, 1, units_to(p->ppem << 4), z, nz, f->stroke[1], 0);
+}
+
+/*
+ * Fitted letters are whole pixels wide, and at some sizes most of them are
+ * wider than on paper: then the words run into each other. So they are made a
+ * little narrower, as much as it takes for the letters of ordinary text to
+ * find room.
+ */
+static void fit_width(struct pixfont *p, int em16)
+{
+	int mul = units_to(em16 << 4), i, k, paper, wide[NARROW];
+	struct fit fit;
+
+	/* a space should be seen as one */
+	paper = sc(advance(glyph_of(' ')), mul);
+	for (k = 0; k < NARROW; k++)
+		wide[k] = ((paper + 255) >> 8) * times[0];
+	paper *= times[0];
+	for (i = 1; often[i]; i++) {
+		int g = glyph_of(often[i]);
+
+		paper += sc(advance(g), mul) * times[i];
+		look_at_letter(often[i], g);
+		for (k = 0; k < NARROW; k++)
+			wide[k] += times[i] * fit_across(p, often[i], g, &fit,
+							 (int)((long long)mul * (100 - 3 * k) / 100));
+	}
+	for (k = 0; k < NARROW - 1 && wide[k] * 256 > paper; k++)
+		;
+	p->mx = (int)((long long)mul * (100 - 3 * k) / 100);
+}
+
 struct pixfont *pix_smooth(int family, int style, int em16)
 {
 	struct pixfont *p;
-	int new, i, b[4];
+	int new, i, b[4], fitted;
 
 	style = family_style(family, style);
 	if (em16 < 2 * 16)
@@ -930,7 +1048,8 @@ struct pixfont *pix_smooth(int family, int style, int em16)
 	if (em16 > 400 * 16)
 		em16 = 400 * 16;
 	/* big ones needn't stand so exactly */
-	p = pix_find(family, style, em16, em16 > 40 * 16 ? 1 : 4, &new);
+	fitted = em16 <= FITTED * 16;
+	p = pix_find(family, style, em16, fitted || em16 > 40 * 16 ? 1 : 4, &new);
 	if (!new || em16 > 60 * 16)
 		return p;
 	use(family, style);
@@ -942,6 +1061,9 @@ struct pixfont *pix_smooth(int family, int style, int em16)
 			f->round = -b[1];
 		if (f->round < 0 || f->round > f->upem / 30)
 			f->round = f->upem / 60;
+		look_at(glyph_of('o'), f->upem);
+		f->stroke[0] = fit_stroke(0);
+		f->stroke[1] = fit_stroke(1);
 	}
 	p->from[0] = f->xhigh;
 	p->from[1] = f->capital;
@@ -950,6 +1072,9 @@ struct pixfont *pix_smooth(int family, int style, int em16)
 		if (p->to[i] < 256)
 			p->from[i] = 0;
 	}
+	p->fitted = fitted;
+	if (fitted)
+		fit_width(p, em16);
 	return p;
 }
 
@@ -964,15 +1089,29 @@ static struct drawn *draw_smooth(struct pixfont *p, int c)
 	int b[4], x, y, k, left = 0, w = 0, h = 0, up = 0, wide = 0, size = 0, i, y0 = -1, y1 = 0;
 	int cut1 = CUT1 * n, cut2 = CUT2 * n, cut3 = CUT3 * n;
 	struct drawn *d;
+	struct fit fit[2];
+	int fitted = p->fitted && fam == p->family;
 	uchar *o;
 
 	g_my = units_to(p->ppem << 4);
 	g_mx = g_my * n;
+	k = (sc(advance(g), g_my) + 128) >> 8;
+	if (fitted) {
+		look_at_letter(c, g);
+		k = fit_across(p, c, g, &fit[0], p->mx);
+		fit_up(p, c, &fit[1]);
+	}
 	if (box_of(g, b)) {
-		left = (sc(b[0], g_my) >> 8) - 1;
-		w = (sc(b[2], g_my) >> 8) + 2 - left + 1;
-		up = (sc(b[3], g_my) >> 8) + 2;
-		h = up - (sc(b[1], g_my) >> 8) + 1;
+		if (fitted)
+			for (i = 0; i < 4; i++)
+				b[i] = fit_at(&fit[i & 1], b[i]);
+		else
+			for (i = 0; i < 4; i++)
+				b[i] = sc(b[i], g_my);
+		left = (b[0] >> 8) - 1;
+		w = (b[2] >> 8) + 2 - left + 1;
+		up = (b[3] >> 8) + 2;
+		h = up - (b[1] >> 8) + 1;
 		if (w > 1200)
 			w = 1200;
 		if (h > 1200)
@@ -984,8 +1123,8 @@ static struct drawn *draw_smooth(struct pixfont *p, int c)
 	d = xalloc(i + 1);
 	kept += i;
 	d->c = c;
-	for (k = 0; k < n; k++)
-		d->g[k].adv = (sc(advance(g), g_my) + 128) >> 8;
+	for (i = 0; i < n; i++)
+		d->g[i].adv = k;
 	if (!size)
 		return d;
 	aw = (w + 1) * n + 2;
@@ -995,7 +1134,9 @@ static struct drawn *draw_smooth(struct pixfont *p, int c)
 	g_y = up * 256;
 	g_snap = fam == p->family ? p : NULL;
 	g_first = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+	g_fit = fitted ? fit : NULL;
 	outline(g, 0, 0, 0);
+	g_fit = NULL;
 	o = (uchar *)(d->g + n);
 	for (k = 0; k < n; k++, o += 2 * wide * h) {
 		d->g[k].bits = o;

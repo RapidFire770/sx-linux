@@ -307,6 +307,7 @@ DO(c_bold, toggle_look(L_BOLD); bars_sync())
 DO(c_italic, toggle_look(L_ITALIC); bars_sync())
 DO(c_under, toggle_look(L_UNDER); bars_sync())
 DO(c_font, dlg_font())
+DO(c_spacing, dlg_spacing())
 DO(c_plain, do_plain())
 DO(c_paragraph, dlg_paragraph())
 DO(c_list, dlg_list())
@@ -442,6 +443,7 @@ static struct ui_item m_format[] = {
 	{ "Italic", "Ctrl+I", c_italic, 0, 0 },
 	{ "Underline", "Ctrl+U", c_under, 0, 0 },
 	{ "Font...", 0, c_font, 0, 0 },
+	{ "Letter Spacing...", 0, c_spacing, 0, 0 },
 	{ "Paragraph...", 0, c_paragraph, 0, 0 },
 	{ "Bullets and Numbers...", 0, c_list, 0, 0 },
 	{ "Plain Letters", "Ctrl+Space", c_plain, 0, 0 },
@@ -458,7 +460,7 @@ static struct ui_item m_format[] = {
 	{ "Lines of the Table", 0, c_lines, 0, 0 },
 	UI_END
 };
-enum { MF_TABLE = 10, MF_MERGE = 16, MF_END = 18 };
+enum { MF_TABLE = 11, MF_MERGE = 17, MF_END = 19 };
 enum { MA_GROUP = 5, MA_UNGROUP, MA_ACROSS = 14, MA_DOWN };
 static struct ui_item m_arrange[] = {
 	{ "To the Front", 0, c_front, 0, 0 },
@@ -606,7 +608,7 @@ static void menus(struct ui *w)
 	flag(&m_format[0], l.bold, UI_TICK);
 	flag(&m_format[1], l.italic, UI_TICK);
 	flag(&m_format[2], l.under, UI_TICK);
-	for (i = 0; i <= 8; i++)
+	for (i = 0; i <= 9; i++)
 		flag(&m_format[i], !on && !npicks, UI_OFF);
 	for (i = MF_TABLE; i < MF_END; i++)
 		flag(&m_format[i], !t, UI_OFF);

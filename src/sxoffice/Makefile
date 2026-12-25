@@ -18,7 +18,7 @@ SXWIN = ../sxwin
 SXUI = ../sxui
 DEFS = -DSXLINUX=1 -I$(SXWIN) -I$(SXUI) -I../sxview
 LIBS = $(SXUI)/libsxui.a $(SXWIN)/libnano-X.a
-SHARED = app.c parts.c util.c zip.c xml.c rels.c font.c pics.c png.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c
+SHARED = app.c parts.c util.c zip.c xml.c rels.c font.c fit.c pics.c png.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c
 WRITE = sxwrite.c wedit.c wput.c wbars.c finder.c wdialog.c wpage.c view.c place.c doc.c layout.c show.c \
 	import.c odf.c odt.c docx.c export.c pdftext.c
 SHEET = sxsheet.c gridv.c gedit.c gcmds.c gbars.c gdialog.c celltext.c chart.c paper.c \
@@ -27,7 +27,7 @@ SHOW = sxshow.c slidev.c smouse.c stext.c sedit.c slist.c sbars.c sdialog.c pres
 	wedit.c finder.c wdialog.c place.c doc.c layout.c import.c pdftext.c odf.c \
 	deck.c geo.c geopath.c preset.c designs.c scene.c surf.c deckpdf.c plot.c odfplot.c \
 	odp.c odpw.c pptx.c pptxw.c
-HDRS = office.h app.h doc.h import.h odf.h view.h place.h write.h sheet.h grid.h func.h book.h celltext.h \
+HDRS = office.h fit.h app.h doc.h import.h odf.h view.h place.h write.h sheet.h grid.h func.h book.h celltext.h \
 	chart.h paper.h slide.h deck.h geopath.h plot.h icons.h $(SXUI)/sxui.h $(SXWIN)/nano-X.h \
 	../sxview/tjpgd.h ../sxview/tjpgdcnf.h ../sxview/stb_image.h
 

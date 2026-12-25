@@ -13,7 +13,39 @@
 /* ---------- letters ---------- */
 
 static struct ui *f_list, *f_size, *f_text, *f_bold, *f_italic, *f_under, *f_strike, *f_script;
-static struct ui *f_colour, *f_back;
+static struct ui *f_colour, *f_back, *f_space;
+
+/* the space between letters is kept in twips and shown in points */
+static const char *space_text(int twips)
+{
+	static char t[16];
+	int n = abs(twips) * 5;
+
+	snprintf(t, sizeof(t), n % 100 ? "%s%d.%02d" : "%s%d", twips < 0 ? "-" : "",
+		 n / 100, n % 100);
+	if (n % 100 && n % 10 == 0)
+		t[strlen(t) - 1] = 0;
+	return t;
+}
+
+static int space_answer(struct ui *f, int was)
+{
+	const char *s = ui_text(f);
+	char t[24], *e;
+	double v;
+
+	if (!strcmp(s, space_text(was)))
+		return was;
+	snprintf(t, sizeof(t), "%s", s);
+	if ((e = strchr(t, ',')))
+		*e = '.';
+	v = strtod(t, &e);
+	if (e == t)
+		return *e ? was : 0;
+	if (v < -10 || v > 100)
+		v = v < 0 ? -10 : 100;
+	return space_ok((int)(v * 20 + (v < 0 ? -.5 : .5)));
+}
 
 void dlg_font(void)
 {
@@ -60,6 +92,9 @@ void dlg_font(void)
 	f_back = colour_choice(g, "None", now.back);
 	ui_label(g, "Height");
 	f_script = ui_choice(g, "Normal|Superscript|Subscript", now.script, NULL);
+	ui_label(g, "Letter spacing, pt");
+	f_space = ui_field(g, space_text(now.space), 7, NULL);
+	ui_width(f_space, 60);
 	f_bold = ui_check(col, "Bold", now.bold, NULL);
 	f_italic = ui_check(col, "Italic", now.italic, NULL);
 	f_under = ui_check(col, "Underline", now.under, NULL);
@@ -82,6 +117,7 @@ void dlg_font(void)
 		l.script = ui_value(f_script);
 		l.colour = colour_answer(f_colour, now.colour);
 		l.back = colour_answer(f_back, now.back);
+		l.space = space_answer(f_space, now.space);
 		if (l.font != now.font) mask |= L_FONT;
 		if (l.size != now.size) mask |= L_SIZE;
 		if (l.bold != now.bold) mask |= L_BOLD;
@@ -91,10 +127,67 @@ void dlg_font(void)
 		if (l.script != now.script) mask |= L_SCRIPT;
 		if (l.colour != now.colour) mask |= L_COLOUR;
 		if (l.back != now.back) mask |= L_BACK;
+		if (l.space != now.space) mask |= L_SPACE;
 	}
 	ui_close(d);
 	if (mask)
 		set_look(mask, &l);
+}
+
+/* the space between letters: five steps, or a number */
+static const short steps[] = { -20, -10, 0, 20, 40 };
+#define STEPS "Very tight|Tight|Normal|Loose|Very loose"
+#define NSTEP 5
+
+static void step_chosen(struct ui *w)
+{
+	int k = ui_value(w);
+
+	if (k >= 0 && k < NSTEP)
+		ui_set_text(f_space, space_text(steps[k]));
+}
+
+void dlg_spacing(void)
+{
+	struct ui *d = ui_dialog(win, "Letter Spacing"), *g, *how, *all;
+	struct look now;
+	struct pos a, b, c = caret, m = mark;
+	int k, to, sel = text_on() && selected(&a, &b), whole = 0;
+
+	look_here(&now);
+	g = ui_grid(d, 2);
+	ui_label(g, "Spacing");
+	for (k = 0; k < NSTEP && steps[k] != now.space; k++)
+		;
+	how = ui_choice(g, STEPS "|My own", k, step_chosen);
+	ui_label(g, "Points to add");
+	f_space = ui_field(g, space_text(now.space), 7, NULL);
+	ui_width(f_space, 60);
+	all = text_on() ? ui_check(d, "For all of the text", !sel, NULL) : NULL;
+	ui_ok_cancel(d);
+	ui_focus(how);
+	k = ui_answer(d) == 1;
+	to = space_answer(f_space, now.space);
+	if (all)
+		whole = ui_value(all);
+	ui_close(d);
+	if (!k)
+		return;
+	now.space = to;
+	if (!whole) {
+		set_look(L_SPACE, &now);
+		return;
+	}
+	edit_begin(E_OTHER, c, m);		/* and the caret stays */
+	ed_look(POS(0, 0), POS(ST.n - 1, ST.p[ST.n - 1]->n), L_SPACE, &now);
+	edit_end(c, m);
+	if (typing >= 0) {
+		struct look t = looks[typing];
+
+		t.space = to;
+		typing = look_id(&t);
+	}
+	changed();
 }
 
 /* ---------- a paragraph ---------- */

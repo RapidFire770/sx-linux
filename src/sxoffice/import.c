@@ -99,6 +99,7 @@ static void look_one(const struct rough *r, struct look *l)
 	if (r->lmask & L_SCRIPT) l->script = r->l.script;
 	if (r->lmask & L_COLOUR) l->colour = r->l.colour;
 	if (r->lmask & L_BACK) l->back = r->l.back;
+	if (r->lmask & L_SPACE) l->space = r->l.space;
 }
 
 static void par_one(const struct rough *r, struct par *p)
@@ -441,7 +442,8 @@ int look_unlike(const struct look *a, const struct look *b)
 		(a->bold != b->bold ? L_BOLD : 0) | (a->italic != b->italic ? L_ITALIC : 0) |
 		(a->under != b->under ? L_UNDER : 0) | (a->strike != b->strike ? L_STRIKE : 0) |
 		(a->script != b->script ? L_SCRIPT : 0) |
-		(a->colour != b->colour ? L_COLOUR : 0) | (a->back != b->back ? L_BACK : 0);
+		(a->colour != b->colour ? L_COLOUR : 0) | (a->back != b->back ? L_BACK : 0) |
+		(a->space != b->space ? L_SPACE : 0);
 }
 
 int par_unlike(const struct par *a, const struct par *b)

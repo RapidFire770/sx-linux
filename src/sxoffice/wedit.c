@@ -366,6 +366,7 @@ void look_mix(struct look *o, int mask, const struct look *l)
 	if (mask & L_SCRIPT) o->script = l->script;
 	if (mask & L_COLOUR) o->colour = l->colour;
 	if (mask & L_BACK) o->back = l->back;
+	if (mask & L_SPACE) o->space = l->space;
 	if (mask & L_LINK) o->link = l->link;
 }
 

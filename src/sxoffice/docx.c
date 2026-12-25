@@ -119,6 +119,9 @@ static void run_props(struct xml *x, struct rough *r, char **style)
 			v = val(x);
 			r->l.script = is(v, "superscript") ? 1 : is(v, "subscript") ? 2 : 0;
 			r->lmask |= L_SCRIPT;
+		} else if (IS(x, "w:spacing")) {
+			r->l.space = space_ok(num(val(x)));
+			r->lmask |= L_SPACE;
 		} else if (IS(x, "w:color")) {
 			r->l.colour = hex_colour(val(x));
 			r->lmask |= L_COLOUR;
@@ -1547,6 +1550,8 @@ static void write_look(const struct look *l, int m)
 		else
 			xwf("<w:color w:val=\"%06X\"/>", l->colour);
 	}
+	if (m & L_SPACE)
+		xwf("<w:spacing w:val=\"%d\"/>", l->space);
 	if (m & L_SIZE)
 		xwf("<w:sz w:val=\"%d\"/><w:szCs w:val=\"%d\"/>", l->size, l->size);
 	if (m & L_UNDER)

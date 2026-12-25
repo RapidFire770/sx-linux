@@ -265,7 +265,8 @@ static struct look any_look(int *mask)
 	l.script = rnd(3);
 	l.colour = rnd(2) ? NO_COLOUR : 0xFF0000;
 	l.back = rnd(2) ? NO_COLOUR : 0xFFFF00;
-	*mask = 1 << rnd(6);
+	l.space = rnd(80) - 30;
+	*mask = rnd(7) ? 1 << rnd(6) : L_SPACE;
 	return l;
 }
 

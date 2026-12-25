@@ -1,7 +1,8 @@
 /*
  * place.c - where the letters of a line stand on the screen (place.h). The
- * layout is made for paper. Smooth letters stand where they do there; crisp
- * ones are whole pixels wide, and spread() evens out the difference.
+ * layout is made for paper. Big smooth letters stand where they do there; crisp
+ * and small smooth ones are whole pixels wide, and spread() evens out the
+ * difference.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -46,6 +47,11 @@ static struct pixfont *crisp(const struct piece *q)
 	return pix_get(q->f->family, q->f->style, had[k].ppem);
 }
 
+static struct pixfont *letters_of(const struct piece *q)
+{
+	return smooth_text ? pix_smooth(q->f->family, q->f->style, em16_of(q->size)) : crisp(q);
+}
+
 static int back_of(const struct piece *q)
 {
 	return q->look->back == NO_COLOUR ? NO_BACK : colour_of(q->look->back);
@@ -60,12 +66,11 @@ static int colour_at(const struct piece *q, int k, int own)
 }
 
 /*
- * Smooth letters stand where they do on paper, to a quarter of a pixel. No
+ * Big smooth letters stand where they do on paper, to a quarter of a pixel. No
  * rounding adds up, so there is nothing to even out.
  */
-static void smooth(const struct piece *q)
+static void smooth(const struct piece *q, struct pixfont *f)
 {
-	struct pixfont *f = pix_smooth(q->f->family, q->f->style, em16_of(q->size));
 	int own = q->from >= 0 && q->s == q->p->s + q->from;
 	int foot = ln.foot - px(q->rise), k, i, back = back_of(q);
 
@@ -97,9 +102,9 @@ static void smooth(const struct piece *q)
 }
 
 /*
- * Crisp letters are whole pixels wide, so a text on the screen is never as
- * long as on paper. The layout says where it begins and ends, and what is over
- * or missing goes to the spaces, evenly, for everything between two tabs at
+ * Crisp letters, and small smooth ones, are whole pixels wide, so a text on
+ * the screen is never as long as on paper. The layout says where it begins and
+ * ends, and what is over or missing goes to the spaces, evenly, for everything between two tabs at
  * once, whatever fonts are in it. Only when the spaces would get too narrow to
  * be seen do the letters stand closer.
  *
@@ -121,9 +126,10 @@ static int box_free;			/* a space may be as wide as this, or 0 */
 
 static void collect(const struct piece *q)
 {
-	struct pixfont *f = crisp(q);
+	struct pixfont *f = letters_of(q);
 	int own = q->from >= 0 && q->s == q->p->s + q->from;
 	int foot = ln.foot - px(q->rise), k, i, back = back_of(q);
+	int space = q->from < 0 ? 0 : look_space(q->look);
 	struct glyph g;
 
 	if (!nbox)
@@ -141,6 +147,12 @@ static void collect(const struct piece *q)
 		o->colour = colour_at(q, k, own);
 		o->back = back;
 		pix_glyph(f, o->c, &g);
+		if (space && g.adv) {		/* the same for all: the rest goes
+						 * to the spaces */
+			g.adv += px(space);
+			if (g.adv < 1)
+				g.adv = 1;
+		}
 		o->adv = o->full = g.adv;
 		if (o->space) {
 			o->adv = g.adv > 5 ? g.adv - 2 : g.adv > 3 ? g.adv - 1 : g.adv;
@@ -237,12 +249,11 @@ enum { AT_START, AT_LABEL, AT_TAB, AT_LEAD };
 
 static void dots(const struct piece *q, int x)
 {
-	int sm = smooth_text, w, k, end = at_x(q->x[1]);
-	struct pixfont *f = sm ? pix_smooth(q->f->family, q->f->style, em16_of(q->size)) :
-		crisp(q);
+	int w, k, end = at_x(q->x[1]);
+	struct pixfont *f = letters_of(q);
 	struct glyph g;
 
-	if (sm) {
+	if (!pix_whole(f)) {
 		w = px(face_width(q->f, '.')) * 3 / 2 + 1;
 	} else {
 		pix_glyph(f, '.', &g);
@@ -265,10 +276,18 @@ static void dots(const struct piece *q, int x)
 static void piece(const struct piece *q)
 {
 	if (q->kind == PC_TEXT) {
+		struct pixfont *l = letters_of(q);
+
+		if (!pix_whole(l)) {
+			/* where it is on paper; what is before it ends there */
+			if (nbox)
+				spread(1, 0, 0);
+			after = AT_TAB;
+		}
 		if (q->from >= 0)
 			ln.place[q->from - ln.from] = at_x(q->x[0]);
-		if (smooth_text) {
-			smooth(q);
+		if (!pix_whole(l)) {
+			smooth(q, l);
 			return;
 		}
 		collect(q);

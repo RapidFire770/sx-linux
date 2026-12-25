@@ -209,6 +209,8 @@ static void look(const char *name, const struct look *l, const struct look *h)
 		xwf(" strike=\"%s\"", l->strike ? "sngStrike" : "noStrike");
 	if (h ? l->script != h->script : l->script)
 		xwf(" baseline=\"%d\"", l->script == 1 ? 30000 : l->script == 2 ? -25000 : 0);
+	if (h ? l->space != h->space : l->space)
+		xwf(" spc=\"%d\"", l->space * 5);
 	xw(">");
 	if (l->colour != NO_COLOUR && (!h || l->colour != h->colour))
 		solid(l->colour, 0);

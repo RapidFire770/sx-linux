@@ -54,12 +54,24 @@ int obj_text(const struct obj *o, int page, u16 *s)
 	return u16_of(t, strlen(t), s);
 }
 
-static int text_width(struct face *f, const u16 *s, int n)
+int look_space(const struct look *l)
+{
+	return l->space * TWIP * lay_scale / 100;
+}
+
+/* a letter of so much width with what the user wants after it */
+static inline int spaced(int width, int space)
+{
+	width += space;
+	return width > 0 ? width : 0;
+}
+
+static int text_width(struct face *f, const u16 *s, int n, int space)
 {
 	int w = 0, i;
 
 	for (i = 0; i < n; )
-		w += face_width(f, u16_get(s, n, &i));
+		w += spaced(face_width(f, u16_get(s, n, &i)), space);
 	return w;
 }
 
@@ -70,7 +82,7 @@ static int obj_width(const struct para *p, const struct look *l, struct face *f)
 
 	if (o->kind == O_PICT)
 		return o->w * TWIP;
-	return text_width(f, s, obj_text(o, p->fpage, s));
+	return text_width(f, s, obj_text(o, p->fpage, s), look_space(l));
 }
 
 /* ---------- lists ---------- */
@@ -195,7 +207,7 @@ static int label_end(const struct para *p, const struct par *w)
 	if (!n)
 		return (w->left + w->first) * TWIP;
 	f = label_face(p, &size);
-	x += text_width(f, s, n) + face_width(f, ' ') / 2;
+	x += text_width(f, s, n, 0) + face_width(f, ' ') / 2;
 	if (x <= w->left * TWIP)
 		return w->left * TWIP;
 	return (x / TAB_EVERY + 1) * TAB_EVERY;
@@ -238,6 +250,7 @@ struct walk {
 	const struct para *p;
 	int i, run, left;		/* the letter, its run, what is left of that */
 	struct face *f;
+	int space;			/* after each letter */
 	const struct look *look;
 };
 
@@ -252,6 +265,7 @@ static void walk_start(struct walk *w, const struct para *p, int i)
 	w->left = at + p->r[w->run].n - i;
 	w->look = &looks[p->r[w->run].look];
 	w->f = look_face(w->look, NULL, NULL);
+	w->space = look_space(w->look);
 }
 
 static void walk_run(struct walk *w)
@@ -260,6 +274,7 @@ static void walk_run(struct walk *w)
 		w->left += w->p->r[++w->run].n;
 		w->look = &looks[w->p->r[w->run].look];
 		w->f = look_face(w->look, NULL, NULL);
+		w->space = look_space(w->look);
 	}
 }
 
@@ -268,12 +283,12 @@ static inline int walk_width(struct walk *w, int c)
 	int s = c - 32;
 
 	if (s >= 0 && s < 95)
-		return w->f->width[s];
+		return spaced(w->f->width[s], w->space);
 	if (c == OBJ && w->look->obj)
 		return obj_width(w->p, w->look, w->f);
 	if (c >= 0xD800 && c < 0xE000)		/* two for one letter */
-		return c < 0xDC00 ? face_width(w->f, 0xFFFD) : 0;
-	return face_width(w->f, c);
+		return c < 0xDC00 ? spaced(face_width(w->f, 0xFFFD), w->space) : 0;
+	return spaced(face_width(w->f, c), w->space);
 }
 
 /* how wide the text after a tab is: up to the next one, or to a point */
@@ -417,7 +432,8 @@ void line_pieces(struct para *p, int l, void (*f)(const struct piece *q))
 				q.x = tx;
 				tx[0] = x[i];
 				for (j = 0; j < q.n; j++)
-					tx[j + 1] = tx[j] + face_width(q.f, t[j]);
+					tx[j + 1] = tx[j] + spaced(face_width(q.f, t[j]),
+								   look_space(q.look));
 				f(&q);
 				q.obj = NULL;
 				left--;
@@ -475,7 +491,7 @@ static void para_lay(struct para *p, int colx, int colw)
 					bx = x;
 					bgaps = gaps;
 				}
-				x += k.f->width[0];
+				x += spaced(k.f->width[0], k.space);
 				gaps++;
 				brk = i + 1;
 				bup = up;
