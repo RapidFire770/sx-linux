@@ -28,6 +28,7 @@ sed -i "s/^version=.*/version=$OLD/" "$t/p/app.txt"
 tar -C "$t/p" -cf "$t/old.tar" app.txt bin lib
 fresh; touch -d 2020-01-01 "$t/p/bin/x"
 is "nothing changed" $OLD
+chmod 4755 "$t/p/bin/x"; is "setuid, which sxpkg drops" $OLD
 echo programs > "$t/p/bin/x"; is "a changed file" $NEW
 is "a changed file, the same commit" "$(date -u +%y%m%d.)*" $OLD
 fresh; chmod 644 "$t/p/bin/x"; is "a changed mode" $NEW

@@ -20,12 +20,14 @@
 set -euo pipefail
 dir=$1 old=$2 version=$3
 
-# all that is in a package, but for the version line
+# all that is in a package, but for the version line; of the modes what sxpkg
+# keeps (0777): a build as root loses sudo's setuid bit on the way
 contents() {
 	(
 		cd "$1"
 		grep -v '^version=' app.txt
-		find . -type f ! -path ./app.txt -printf '%m %P\n' | LC_ALL=C sort
+		find . -type f ! -path ./app.txt -printf '%m %P\n' |
+			sed -E 's/^[0-7]([0-7]{3}) /\1 /' | LC_ALL=C sort
 		find . -type f ! -path ./app.txt -print0 | LC_ALL=C sort -z | xargs -0r sha1sum
 	)
 }
