@@ -106,6 +106,10 @@ static void text_props(struct xml *x, struct rough *r)
 			!strncmp(v, "sub", 3) || n < 0 ? 2 : 0;
 		r->lmask |= L_SCRIPT;
 	}
+	if ((v = att(x, "fo:letter-spacing"))) {
+		r->l.space = is(v, "normal") ? 0 : space_ok(points(v));
+		r->lmask |= L_SPACE;
+	}
 	if ((v = att(x, "fo:color"))) {
 		r->l.colour = hex_colour(v);
 		r->lmask |= L_COLOUR;
@@ -989,6 +993,13 @@ void odf_look(const struct look *l, int m)
 	if (m & L_SCRIPT)
 		xwf(" style:text-position=\"%s\"", l->script == 1 ? "super 58%" :
 		    l->script ? "sub 58%" : "0% 100%");
+	if (m & L_SPACE) {
+		if (l->space)
+			xwf(" fo:letter-spacing=\"%s%d.%02dpt\"", l->space < 0 ? "-" : "",
+			    abs(l->space) / 20, abs(l->space) % 20 * 5);
+		else
+			xw(" fo:letter-spacing=\"normal\"");
+	}
 	if (m & L_COLOUR) {
 		if (l->colour == NO_COLOUR)
 			xw(" style:use-window-font-color=\"true\"");

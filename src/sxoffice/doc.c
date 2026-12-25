@@ -78,6 +78,11 @@ int look_id(const struct look *l)
 	return id;
 }
 
+int space_ok(int twips)
+{
+	return twips < -200 ? -200 : twips > 2000 ? 2000 : twips;
+}
+
 int par_id(const struct par *p)
 {
 	int id = pool_id(&par_pool, p);
@@ -452,6 +457,7 @@ static void look_mix(struct look *o, int mask, const struct look *l)
 	if (mask & L_SCRIPT) o->script = l->script;
 	if (mask & L_COLOUR) o->colour = l->colour;
 	if (mask & L_BACK) o->back = l->back;
+	if (mask & L_SPACE) o->space = l->space;
 	if (mask & L_LINK) o->link = l->link;
 	if (mask & L_OBJ) o->obj = l->obj;
 }
@@ -1160,7 +1166,8 @@ static int look_diff(const struct look *a, const struct look *b)
 	return (a->font != b->font ? L_FONT : 0) | (a->size != b->size ? L_SIZE : 0) |
 		(a->bold != b->bold ? L_BOLD : 0) | (a->italic != b->italic ? L_ITALIC : 0) |
 		(a->under != b->under ? L_UNDER : 0) | (a->strike != b->strike ? L_STRIKE : 0) |
-		(a->colour != b->colour ? L_COLOUR : 0) | (a->back != b->back ? L_BACK : 0);
+		(a->colour != b->colour ? L_COLOUR : 0) | (a->back != b->back ? L_BACK : 0) |
+		(a->space != b->space ? L_SPACE : 0);
 }
 
 void ed_style(int a, int b, int style)
@@ -1189,7 +1196,7 @@ void ed_style(int a, int b, int style)
 				(L_COLOUR | L_BACK) : look_diff(&l, &was->l);
 
 			look_mix(&l, L_FONT | L_SIZE | L_BOLD | L_ITALIC | L_UNDER |
-				 L_STRIKE | L_COLOUR | L_BACK, &s->l);
+				 L_STRIKE | L_COLOUR | L_BACK | L_SPACE, &s->l);
 			look_mix(&l, keep, &looks[p->r[k].look]);
 			p->r[k].look = look_id(&l);
 		}

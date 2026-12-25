@@ -573,6 +573,7 @@ static void over(struct lev *u, const struct lev *o)
 	if (o->lm & L_SCRIPT) u->l.script = o->l.script;
 	if (o->lm & L_COLOUR) u->l.colour = o->l.colour;
 	if (o->lm & L_BACK) u->l.back = o->l.back;
+	if (o->lm & L_SPACE) u->l.space = o->l.space;
 	if (o->pm & P_ALIGN) u->p.align = o->p.align;
 	if (o->pm & P_LIST) {
 		u->p.list = o->p.list;
@@ -651,6 +652,10 @@ static void read_look(struct xml *x, struct lev *o)
 
 		o->l.script = n > 0 ? 1 : n < 0 ? 2 : 0;
 		o->lm |= L_SCRIPT;
+	}
+	if ((v = att(x, "spc"))) {
+		o->l.space = space_ok(num(v, 0) / 5);
+		o->lm |= L_SPACE;
 	}
 	if ((v = att(x, "cap")))
 		o->caps = is(v, "all") ? 2 : 1;

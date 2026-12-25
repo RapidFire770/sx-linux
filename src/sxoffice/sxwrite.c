@@ -327,6 +327,7 @@ static void script(int v)
 DO(c_super, script(1))
 DO(c_sub, script(2))
 DO(c_font, dlg_font())
+DO(c_spacing, dlg_spacing())
 DO(c_plain, do_plain())
 DO(c_paragraph, dlg_paragraph())
 DO(c_list, dlg_list())
@@ -430,6 +431,7 @@ static struct ui_item m_format[] = {
 	{ "Superscript", 0, c_super, 0, 0 },
 	{ "Subscript", 0, c_sub, 0, 0 },
 	{ "Font...", "Ctrl+D", c_font, 0, 0 },
+	{ "Letter Spacing...", 0, c_spacing, 0, 0 },
 	{ "Plain Letters", "Ctrl+Space", c_plain, 0, 0 },
 	UI_LINE,
 	{ "Paragraph...", 0, c_paragraph, 0, 0 },
@@ -513,7 +515,7 @@ static void menus(struct ui *w)
 	flag(&m_table[12], in && tables[table_here()]->border, UI_TICK);
 	flag(&m_context[9], !in, UI_OFF);
 	flag(&m_context[8], !picture_here(&at), UI_OFF);
-	flag(&m_format[13], !picture_here(&at), UI_OFF);
+	flag(&m_format[14], !picture_here(&at), UI_OFF);
 	flag(&m_tools[MT_CORRECT], ui_setting_int("correct", 1), UI_TICK);
 
 	recent_items(m_file + MF_RECENT);

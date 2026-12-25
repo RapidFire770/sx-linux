@@ -831,10 +831,18 @@ Smooth Letters (`smooth_text`, setting `smooth`) turns them off.
 
 - Smooth: four steps, white, light grey, grey and black on white, as two bits a
   pixel (`bits` and `more` in `struct glyph`). They are drawn from the outlines
-  when first needed, at each quarter of a pixel, and stand exactly where they
-  do on paper. The line they stand on and the tops of x and H are moved to whole
-  pixels (`height()`), or all of it looks blurred. In the Spreadsheet they are
-  whole pixels apart, so that digits stand below each other.
+  when first needed. The line they stand on and the tops of x and H are moved to
+  whole pixels (`height()`), or all of it looks blurred.
+- Big smooth letters (more than `FITTED`, 26, pixels) are drawn at each quarter
+  of a pixel and stand exactly where they do on paper.
+- Small smooth letters are fitted to the pixels first (`fit.c`), as FreeType's
+  autofitter does it: each stroke becomes a whole number of pixels wide and
+  stands on whole ones, so only curves and slants are grey. Without it a stroke
+  about a pixel wide mostly fell on two and was grey all over, which Josh found
+  really blurry on the laptop's panel (2026-12-25). Look at samples of all the
+  families, bold and italic ones with accents too, at 9 to 26 pixels after a
+  change there: a rule that helps one letter easily breaks another. They are
+  whole pixels wide (`pix_whole()`), so they are placed as the crisp ones are.
 - Crisp: ready pictures, whole pixels wide. `pix_fit()` takes them a pixel
   smaller where most letters are wider than on paper, and `spread()` gives what
   is left to the spaces, evenly between two tabs. Without the first, words ran
@@ -845,9 +853,13 @@ Smooth Letters (`smooth_text`, setting `smooth`) turns them off.
   `GR_MODE_XOR` and colour 8, which changes only one plane: `xor_rows` in
   `src/sxwin/pic.c` is there for it. Only with the ground (`solid`), since a
   second time over the same letters would turn them back.
+- Letter spacing (`space` in `struct look`, twips; Format > Letter Spacing) is
+  added to each letter's width in `layout.c`. Where letters are whole pixels
+  wide all get the same number of pixels, rounded, and the spaces take the rest:
+  with a pixel more for only some of them a word looks uneven.
 - Cost against the crisp ones (callgrind, both programs together): a typed
-  letter 10 to 20 % more, Page Down 20 %, a sheet up to 30 %, a slide 8 %, and
-  about 30,000 instructions once for each new letter of a font and size.
+  letter 15 to 25 % more, Page Down 30 %, a sheet up to 30 %, a slide 8 %, and
+  about 40,000 instructions once for each new letter of a font and size.
 - The random tests give every other window the crisp ones.
 
 ## The Spreadsheet

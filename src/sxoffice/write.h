@@ -31,6 +31,7 @@ void edit_story(int st);		/* BODY, HEADER or FOOTER */
 /* ---- wedit.c ---- */
 
 extern int typing;			/* the look of what is typed next, or -1 */
+int text_on(void);			/* there is a caret; not always among slides */
 int selected(struct pos *a, struct pos *b);	/* 0: nothing is */
 void paras(int *a, int *b);		/* the ones that are selected, or the caret's */
 void put_caret(struct pos p);		/* and nothing is selected */
@@ -103,7 +104,7 @@ void find_again(int back);
 
 /* ---- wdialog.c, wpage.c ---- */
 
-void dlg_font(void), dlg_paragraph(void), dlg_list(void), dlg_page(void);
+void dlg_font(void), dlg_spacing(void), dlg_paragraph(void), dlg_list(void), dlg_page(void);
 void dlg_table(void), dlg_picture(void), dlg_link(void), dlg_sign(void);
 int picture_here(struct pos *at);	/* the picture that is selected, or 0 */
 void dlg_words(void), dlg_keys(void), dlg_cell(void);

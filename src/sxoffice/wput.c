@@ -12,6 +12,11 @@
 /* ---------- looks ---------- */
 
 /* there is one text here, so the commands mean the one at the caret */
+int text_on(void)
+{
+	return 1;
+}
+
 void look_here(struct look *l)
 {
 	look_sel_here(l);
@@ -177,6 +182,7 @@ void style_update(void)
 				if (l.strike == old.l.strike) m |= L_STRIKE;
 				if (l.colour == old.l.colour) m |= L_COLOUR;
 				if (l.back == old.l.back) m |= L_BACK;
+				if (l.space == old.l.space) m |= L_SPACE;
 				look_mix(&l, m, &new->l);
 				if (look_id(&l) != p->r[k].look) {
 					own(i)->r[k].look = look_id(&l);

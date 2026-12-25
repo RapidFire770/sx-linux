@@ -247,6 +247,7 @@ right end of the menu bar open what you need, and close it again:
 | See whole sheets of paper | F6 |
 | Zoom | Ctrl with the mouse wheel, or Ctrl++ and Ctrl+- |
 | Find and replace | Ctrl+F and Ctrl+H |
+| Move letters closer together or further apart | Format > Letter Spacing... |
 | Change the paper or its margins | File > Page Setup... |
 | Make a PDF, or print | File > Save as PDF..., or Ctrl+P |
 | Take something back | Ctrl+Z, and Ctrl+Y to do it again |
@@ -269,6 +270,7 @@ did there, and a font that isn't in the list is shown with the nearest one.
 
 The letters have smooth edges, drawn with the screen's greys. If you like them
 plain black, turn off View > Smooth Letters. That is also a little quicker.
+Format > Letter Spacing is in the Presentations too.
 
 ### Spreadsheet
 
