@@ -70,6 +70,13 @@ static void draw(struct ui *c, int x, int y, int w, int h)
 {
 	int i, end = deck.n * row();
 
+#ifdef MONKEY				/* are the pictures those of now? */
+	static int again;
+
+	again = !again && h >= ui_height_of(c) - 20 && w >= ui_width_of(c) - 20;
+	for (i = 0; again && i < deck.n; i++)
+		deck.s[i]->thumb_of = -1;
+#endif
 	for (i = y / row(); i < deck.n && i * row() < y + h; i++)
 		draw_row(c, i);
 	if (x + w > LEFT + WIDE + 6)
@@ -124,7 +131,11 @@ static void make_one(struct ui *w)
 static void soon(void)
 {
 	ui_stop(make_one, list);
+#ifdef MONKEY
+	ui_after(20, make_one, list);
+#else
 	ui_after(700, make_one, list);
+#endif
 }
 
 static void redraw_row(int i)

@@ -43,18 +43,25 @@ const int rgb_of[16] = {
 	0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF
 };
 
+/* the nearest one, but rather one of the same kind: orange is red, not olive,
+ * and what clearly has a colour isn't grey */
 int colour_of(int rgb)
 {
-	int c, best = 0;
+	int R = rgb >> 16 & 255, G = rgb >> 8 & 255, B = rgb & 255;
+	int hi = R > G ? R : G, lo = R < G ? R : G, c, best = 0;
 	long bd = 0x7fffffff;
 
-	for (c = 0; c < 16; c++) {
-		int r = (rgb >> 16 & 255) - (rgb_of[c] >> 16 & 255);
-		int g = (rgb >> 8 & 255) - (rgb_of[c] >> 8 & 255);
-		int b = (rgb & 255) - (rgb_of[c] & 255);
-		long d = 3L * r * r + 4L * g * g + 2L * b * b;
+	hi = B > hi ? B : hi;
+	lo = B < lo ? B : lo;
 
-		if (d < bd) {
+	for (c = 0; c < 16; c++) {
+		int r = R - (rgb_of[c] >> 16 & 255);
+		int g = G - (rgb_of[c] >> 8 & 255);
+		int b = B - (rgb_of[c] & 255);
+		long d = 3L * r * r + 4L * g * g + 2L * b * b +
+			(long)(r - g) * (r - g) + (long)(g - b) * (g - b);
+
+		if (d < bd && !(hi - lo > 64 && (c == 7 || c == 8))) {
 			bd = d;
 			best = c;
 		}

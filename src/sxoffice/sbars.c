@@ -232,13 +232,18 @@ static int panel_shown, panel_now;
 static int notes_of;			/* that slide's are there: its number */
 static const short widths[] = { 0, 10, 20, 30, 45, 60, 90, 120 };	/* twips */
 
-static void turn_page(struct ui *w)
+static void put_page(int n)
 {
 	int i;
 
-	panel_now = ui_value(w);
+	panel_now = n;
 	for (i = 0; i < 3; i++)
-		ui_show(box[i], i == panel_now);
+		ui_show(box[i], i == n);
+}
+
+static void turn_page(struct ui *w)
+{
+	put_page(ui_value(w));
 	notes_sync();
 	bars_sync();
 	if (panel_now == PS_NOTES)
@@ -390,9 +395,9 @@ void notes_sync(void)
 
 static struct ui *place_field(struct ui *row, const char *tip)
 {
-	struct ui *f = ui_field(row, "", 8, NULL);
+	struct ui *f = ui_field(row, "", 6, NULL);
 
-	ui_width(f, 50);
+	ui_width(f, 46);
 	ui_tip(f, tip);
 	ui_on_key(f, place_key);
 	return f;
@@ -567,12 +572,9 @@ void bars_new(void)
 	notes_sync();
 }
 
-void panel_idle(void)
-{
-}
-
 void bars_sync(void)
 {
+	static int had;
 	struct look l;
 	struct par p;
 	char t[12];
@@ -581,6 +583,14 @@ void bars_sync(void)
 	if (!deck.n || (!bar_on && !panel_shown))
 		return;
 	busy++;
+	k = text_on() || npicks > 0;
+	if (panel_shown && k != had) {		/* the page for what is selected */
+		had = k;
+		if (panel_now != PS_NOTES && panel_now != (k ? PS_SHAPE : PS_SLIDE)) {
+			put_page(k ? PS_SHAPE : PS_SLIDE);
+			ui_set_value(pages, panel_now);
+		}
+	}
 	if (bar_on) {
 		look_here(&l);
 		par_here(&p);

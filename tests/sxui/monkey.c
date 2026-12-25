@@ -4,10 +4,10 @@
  * must be the same as one after every window has drawn all of itself again:
  * whatever differs was drawn wrong, or not drawn, or left behind.
  *
- *	monkey SEED ROUNDS EVENTS FOLDER [write | sheet]
+ *	monkey SEED ROUNDS EVENTS FOLDER [write | sheet | slides]
  *
  * With "write" it types more, and uses the Word Processor's keys; with
- * "sheet" those of the Spreadsheet.
+ * "sheet" those of the Spreadsheet, with "slides" those of the Presentations.
  *
  * The pictures are FOLDER/a.ppm and b.ppm. Ends with 1 when they differ
  * (and prints what it did in that round), 2 when the program has ended.
@@ -30,7 +30,7 @@ static int any(int n)
 
 #define NOTE(...) (ndid += snprintf(did + ndid, sizeof(did) - ndid, __VA_ARGS__))
 
-static int writes, sheet;
+static int writes, sheet, slides;
 
 static void type_text(const char *s)
 {
@@ -104,6 +104,35 @@ static void write_key(void)
 		type_key(fn[any(6)], 0);
 	else if (k < 5)
 		type_key(ctrl[any(sizeof(ctrl) - 1)], MWKMOD_LCTRL);
+	else
+		type_text(text[any(12)]);
+}
+
+/* the Presentations' */
+static void slide_key(void)
+{
+	static const int fn[] = {
+		MWKEY_F2, MWKEY_F3, MWKEY_F4, MWKEY_F5, MWKEY_F6, MWKEY_F11
+	};
+	static const int go[] = {
+		MWKEY_LEFT, MWKEY_RIGHT, MWKEY_UP, MWKEY_DOWN, MWKEY_LEFT, MWKEY_RIGHT,
+		MWKEY_UP, MWKEY_DOWN, MWKEY_HOME, MWKEY_END, MWKEY_PAGEUP, MWKEY_PAGEDOWN
+	};
+	static const char ctrl[] = "bbiuuzzzzzzyyyxxccvvvvvvaagdddmmflerjk0=-hn";
+	static const char *const text[] = {
+		"A title ", "with words ", "- one", "1. two", "\r", "\r", "\t", "\t", "\033",
+		"Supercalifragilistic", "it's... ", "50%"
+	};
+	int k = any(20);
+
+	if (k < 2)
+		type_key(fn[any(6)], 0);
+	else if (k < 8)
+		type_key(ctrl[any(sizeof(ctrl) - 1)], MWKMOD_LCTRL | (any(8) ? 0 : MWKMOD_LSHIFT));
+	else if (k < 11)
+		type_key(go[any(12)], (any(3) ? 0 : MWKMOD_LCTRL) | (any(3) ? 0 : MWKMOD_LSHIFT));
+	else if (k < 12)
+		type_key(MWKEY_DELETE, 0);
 	else
 		type_text(text[any(12)]);
 }
@@ -193,6 +222,8 @@ static void one_thing(void)
 	} else if (writes && any(3)) {
 		if (sheet)
 			sheet_key();
+		else if (slides)
+			slide_key();
 		else
 			write_key();
 	} else {
@@ -260,9 +291,10 @@ int main(int argc, char **argv)
 	int round, i, n;
 
 	sheet = argc == 6 && !strcmp(argv[5], "sheet");
-	writes = sheet || (argc == 6 && !strcmp(argv[5], "write"));
+	slides = argc == 6 && !strcmp(argv[5], "slides");
+	writes = sheet || slides || (argc == 6 && !strcmp(argv[5], "write"));
 	if (argc != 5 && !writes) {
-		fprintf(stderr, "usage: monkey SEED ROUNDS EVENTS FOLDER [write | sheet]\n");
+		fprintf(stderr, "usage: monkey SEED ROUNDS EVENTS FOLDER [write | sheet | slides]\n");
 		return 3;
 	}
 	seed = atoi(argv[1]);
@@ -275,11 +307,11 @@ int main(int argc, char **argv)
 		for (i = 0; i < atoi(argv[3]); i++)
 			one_thing();
 		map_frames();
-		usleep(900000);			/* the text cursor, tips */
+		usleep(slides ? 1500000 : 900000);	/* the text cursor, tips */
 		shot(argv[4], "a.ppm", a);
 		n = draw_again(GR_ROOT_WINDOW_ID);
 		GrSync();
-		usleep(300000);
+		usleep(slides ? 1500000 : 300000);	/* their list takes a while */
 		shot(argv[4], "b.ppm", b);
 		snprintf(cmp, sizeof(cmp), "cmp -s '%s' '%s'", a, b);
 		if (n < 2 || system(cmp)) {

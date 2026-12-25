@@ -103,9 +103,6 @@ static void send(int x, int y, int w, int h)
 	}
 }
 
-/* four pixels at any address: the 386 reads them in one go */
-typedef u32 u32any __attribute__((aligned(1), may_alias));
-
 /* what differs between x0 and x1 in the rows from y0 to y1 */
 static void compare(int x0, int y0, int x1, int y1)
 {
@@ -196,7 +193,7 @@ enum { L_SOLID, L_DOTS, L_GHOST };
 static void line(int x0, int y0, int x1, int y1, int kind)
 {
 	int dx = abs(x1 - x0), dy = -abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
-	int e = dx + dy, i;
+	int e = dx + dy, e2, i;
 
 	for (i = 0; i < 8000; i++) {
 		if (kind == L_SOLID)
@@ -207,14 +204,12 @@ static void line(int x0, int y0, int x1, int y1, int kind)
 			dot(x0, y0, i & 4 ? 15 : 0);
 		if (x0 == x1 && y0 == y1)
 			break;
-		if (2 * e >= dy) {
+		e2 = 2 * e;
+		if (e2 >= dy) {
 			e += dy;
 			x0 += sx;
-			if (2 * e <= dx) {
-				e += dx;
-				y0 += sy;
-			}
-		} else {
+		}
+		if (e2 <= dx) {
 			e += dx;
 			y0 += sy;
 		}
@@ -357,6 +352,12 @@ static void over_on(void)
 	}
 }
 
+#ifdef MONKEY				/* tests/sxoffice compares pictures */
+#define REST	0
+#else
+#define REST	40
+#endif
+
 static void blink(struct ui *w)
 {
 	(void)w;
@@ -365,7 +366,7 @@ static void blink(struct ui *w)
 		beam = 1;
 		return;
 	}
-	if (++beats > 40 && beam) {		/* nobody is there */
+	if (++beats > REST && beam) {		/* nobody is there */
 		ui_stop(blink, view);
 		return;
 	}
@@ -787,6 +788,14 @@ static void draw(struct ui *c, int x, int y, int w, int h)
 		ui_fill(c, UI_GREY, x, y, w, h);
 		return;
 	}
+#ifdef MONKEY				/* what came bit by bit must be what all of it is */
+	{
+		static int again;
+
+		again = !again && w >= ui_width_of(c) - 20 && h >= ui_height_of(c) - 20;
+		whole |= again;
+	}
+#endif
 	if (whole)
 		slide_refresh();
 	r += pic->w;

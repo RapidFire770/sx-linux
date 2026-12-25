@@ -20,6 +20,8 @@
 typedef unsigned char uchar;
 typedef unsigned short u16;		/* a letter: UTF-16 */
 typedef unsigned int u32;
+/* four bytes at any address: the 386 reads them in one go */
+typedef u32 u32any __attribute__((aligned(1), may_alias));
 
 /* ---- util.c ---- */
 

@@ -82,7 +82,7 @@ static void prepare(struct ui *w)
 	int i = beside(at, 1);
 
 	(void)w;
-	if (!pic || i == ahead_is || i == cur_is)
+	if (!wnd || !pic || i == ahead_is || i == cur_is)
 		return;
 	compose(ahead, i);
 	ahead_is = i;
@@ -102,7 +102,7 @@ static void send(const uchar *old, const uchar *new, int w, int h)
 			const uchar *p = new + (long)r * w, *q = old + (long)r * w;
 			int l = 0, e = w;
 
-			while (l + 4 <= w && *(const u32 *)(p + l) == *(const u32 *)(q + l))
+			while (l + 4 <= w && *(const u32any *)(p + l) == *(const u32any *)(q + l))
 				l += 4;
 			while (l < w && p[l] == q[l])
 				l++;
@@ -137,6 +137,8 @@ static void draw(struct ui *c, int x, int y, int w, int h)
 	int r, n, x1 = x + w, y1 = y + h;
 	static uchar out[16 * 1024];
 
+	if (!wnd)
+		return;
 	sizes();
 	if (blank) {
 		ui_fill(c, blank - 1, x, y, w, h);
@@ -230,7 +232,7 @@ static int link_at(int px0, int py0)
 	struct slide *s;
 	int k;
 
-	if (at == END || blank)
+	if (at == END || blank || !pic)
 		return 0;
 	s = deck.s[at];
 	surf_use(pic);
@@ -304,6 +306,8 @@ static void mouse(struct ui *w, const struct ui_mouse *m)
 	int l;
 
 	(void)w;
+	if (!wnd)				/* it has just been closed */
+		return;
 	if (m->what == UI_WHEEL) {
 		if (m->wheel > 0 && at != END)
 			forward();
@@ -324,6 +328,8 @@ static int key(struct ui *w, int k, int keys)
 {
 	(void)w;
 	(void)keys;
+	if (!wnd)
+		return 0;
 	if (k >= '0' && k <= '9') {
 		typed = typed > 9999 ? 0 : typed * 10 + k - '0';
 		return 1;
