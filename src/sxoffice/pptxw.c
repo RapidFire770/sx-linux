@@ -399,12 +399,12 @@ static void own_outline(const struct shape *s, int mirror)
 	   "b=\"b\"/><a:pathLst>");
 	for (open = 0; open < 2; open++) {
 		for (i = k = 0; i < o.pieces; i++)
-			k += !o.closed[i] == open;
+			k += (!o.closed[i]) == open;
 		if (!k)
 			continue;
 		xwf("<a:path w=\"%d\" h=\"%d\"%s>", w, h, open ? " fill=\"none\"" : "");
 		for (i = 0; i < o.pieces; i++) {
-			if (!o.closed[i] != open)
+			if ((!o.closed[i]) != open)
 				continue;
 			for (k = o.from[i]; k < o.from[i + 1]; k++) {
 				const char *n = k == o.from[i] ? "moveTo" : "lnTo";

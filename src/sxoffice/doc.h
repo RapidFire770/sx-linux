@@ -233,6 +233,9 @@ int same_cell(const struct para *a, const struct para *b);
 /* building a new document: at the end of a story */
 void doc_new(void);
 void doc_add(int st, struct para *p);
+/* the body becomes this text (NULL: none), and Undo begins anew: a slide's text
+ * while it is edited */
+void doc_text(const struct story *t);
 void doc_ready(void);		/* everything is there: mend what doesn't fit */
 
 /* ---- changes, which Undo takes back ---- */

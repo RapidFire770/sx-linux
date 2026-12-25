@@ -177,6 +177,7 @@ void pict_clear(void)
 		else
 			free((void *)p->d);
 		free(p->pix);
+		free(p->tiny);
 		free(p);
 	}
 }
@@ -363,22 +364,31 @@ void mix_rgb(int rgb, uchar out[16])
 		mix(r, g, b, out);
 }
 
+/* so small it is for a list of slides, which has it beside the big one */
+#define TINY	10000
+
 const uchar *pict_pixels(struct pict *p, int w, int h)
 {
 	uchar *d, *o, *solid = NULL;
-	int pw, ph, bpp, alpha, x, y, n;
+	int pw, ph, bpp, alpha, x, y, n, small;
 	struct pict *q;
 	long sum = 0;
 
 	p->used = ++clock_now;
 	if (p->pix && p->pw == w && p->ph == h)
 		return p->pix;
-	if (w < 1 || h < 1 || (long)w * h > 4000000 || (p->bad && !p->pix))
+	if (p->tiny && p->tw == w && p->th == h)
+		return p->tiny;
+	if (w < 1 || h < 1 || (long)w * h > 4000000 || p->bad)
 		return NULL;
-	free(p->pix);
-	p->pix = NULL;
+	small = (long)w * h <= TINY;
+	free(small ? p->tiny : p->pix);
+	if (small)
+		p->tiny = NULL;
+	else
+		p->pix = NULL;
 	/* not more than 1 MB of them: the ones that weren't seen the longest go */
-	for (;;) {
+	while (!small) {
 		struct pict *old = NULL;
 
 		for (sum = 0, q = all; q; q = q->next)
@@ -426,7 +436,14 @@ const uchar *pict_pixels(struct pict *p, int w, int h)
 		if (solid[sum] < 128)
 			o[sum] = 0xFF;
 	free(solid);
-	p->pix = realloc(o, (size_t)w * h + 4);
+	o = xrealloc(o, (size_t)w * h + 4);
+	if (small) {
+		p->tiny = o;
+		p->tw = w;
+		p->th = h;
+		return o;
+	}
+	p->pix = o;
 	p->pw = w;
 	p->ph = h;
 	return p->pix;

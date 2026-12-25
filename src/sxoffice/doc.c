@@ -767,6 +767,23 @@ static void forget_undo(void)
 	saved = 0;
 }
 
+void doc_text(const struct story *t)
+{
+	struct story *s = &story[BODY];
+	int i;
+
+	forget_undo();
+	for (i = 0; i < s->n; i++)
+		para_free(s->p[i]);
+	s->n = 0;
+	for (i = 0; t && i < t->n; i++) {
+		t->p[i]->refs++;
+		doc_add(BODY, t->p[i]);
+	}
+	cur = BODY;
+	doc_changed = 0;
+}
+
 static unsigned now(void)
 {
 	return undos ? undos->serial : 0;

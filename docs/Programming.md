@@ -193,9 +193,10 @@ the user closes one: return 0 to keep it open ("Save the changes first?").
 `fn`), `ui_textf` works like `printf`.
 
 For all of them: `ui_enable(w, 0)` greys one out, `ui_show(w, 0)` takes it
-out of the window, `ui_focus(w)` sends the keyboard there, `ui_tip(w,
-"text")` explains it when the pointer rests on it, and `ui_set_data(w, p)`
-keeps a pointer of yours, which `ui_data(w)` gives back.
+out of the window, `ui_focus(w)` sends the keyboard there
+(`ui_focused(win)` says where it goes now), `ui_tip(w, "text")` explains it
+when the pointer rests on it, and `ui_set_data(w, p)` keeps a pointer of
+yours, which `ui_data(w)` gives back.
 
 Tab, the cursor keys, Space, cut, copy and paste work by themselves.
 

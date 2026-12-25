@@ -928,6 +928,13 @@ void ui_focus(struct ui *w)
 	set_focus(w->win, w);
 }
 
+struct ui *ui_focused(struct ui *win)
+{
+	struct window *v = win_of(win);
+
+	return v ? v->focus : NULL;
+}
+
 /* Ctrl+H, Ctrl+I and Ctrl+M make the same characters as Backspace, Tab and
  * Enter: here they are the letters, with UI_CTRL, so that a program can tell */
 static int which_key(const GR_EVENT *ev)

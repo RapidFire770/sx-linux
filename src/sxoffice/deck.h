@@ -217,6 +217,7 @@ void deck_step(int kind);
 void deck_stop(void);			/* the next one is a new step */
 int deck_undo(int redo);		/* 0: nothing */
 int deck_can_undo(int redo);
+void deck_drop(void);			/* the last step never was */
 void deck_saved(void);
 struct slide *own_slide(int i);
 struct shape *own_shape(int slide, int k);
@@ -231,6 +232,7 @@ void move_shape(int slide, int from, int to);
 int shape_find(int slide, int id);	/* or -1 */
 /* the slide that "#page3" or "#its name" means, or -1 */
 int link_slide(const char *url);
+void deck_size(int w, int h);		/* other slides; what is on them goes along */
 void deck_touch(int i);			/* its picture in the list is old */
 
 /* how high its text is (twips), with the room at the edges; and the scale */

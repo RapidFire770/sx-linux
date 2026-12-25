@@ -149,7 +149,7 @@ static int root(long long v)
 /* an arrow's head at x1, y1; the line then ends inside it */
 static void head(int x0, int y0, int *x1, int *y1, int wide, int rgb, const struct brush *b)
 {
-	struct fill f = { FL_PLAIN, 0, 0, rgb, rgb, NULL };
+	struct fill f = { FL_PLAIN, 0, 0, rgb, rgb, NULL, 0 };
 	int dx = *x1 - x0, dy = *y1 - y0;
 	int len = root((long long)dx * dx + (long long)dy * dy), l, w, bx, by;
 
@@ -224,7 +224,7 @@ static void draw_table(struct shape *s, int number, const struct brush *b)
 				w *= TWIP;
 				h *= TWIP;
 				if (!pass && q->back != NO_COLOUR) {
-					struct fill f = { FL_PLAIN, 0, 0, q->back, q->back, NULL };
+					struct fill f = { FL_PLAIN, 0, 0, q->back, q->back, NULL, 0 };
 
 					rect(x, y, w, h);
 					b->fill(&o, &f, x, y, w, h);
@@ -312,7 +312,7 @@ void scene_shape(struct shape *s, int number, const struct brush *b)
 
 void scene_ground(const struct fill *f, const struct brush *b)
 {
-	static const struct fill white = { FL_PLAIN, 0, 0, 0xFFFFFF, 0xFFFFFF, NULL };
+	static const struct fill white = { FL_PLAIN, 0, 0, 0xFFFFFF, 0xFFFFFF, NULL, 0 };
 	int w = deck.w * TWIP, h = deck.h * TWIP;
 
 	if (f->kind == FL_PICT || f->kind == FL_NONE || f->kind == FL_AS_MASTER) {

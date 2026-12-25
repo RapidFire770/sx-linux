@@ -194,8 +194,8 @@ struct pict {
 	int refs;
 	char name[24];			/* in the file that is written */
 	/* as the screen shows it */
-	uchar *pix;
-	int pw, ph;
+	uchar *pix, *tiny;
+	int pw, ph, tw, th;
 	unsigned used;
 	uchar mapped, bad;
 };

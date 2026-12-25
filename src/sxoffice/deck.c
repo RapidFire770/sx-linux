@@ -391,6 +391,12 @@ int deck_undo(int redo)
 	return 1;
 }
 
+void deck_drop(void)
+{
+	if (deck_undo(0))
+		steps_free(&redos);
+}
+
 void deck_saved(void)
 {
 	saved = serial;
@@ -534,6 +540,60 @@ int shape_find(int i, int id)
 		if (deck.s[i]->s[k]->id == id)
 			return k;
 	return -1;
+}
+
+static void stretch(struct shape **s, int n, double x, double y)
+{
+	int k, i;
+
+	for (k = 0; k < n; k++) {
+		struct shape *q = s[k];
+
+		if (q->refs > 1) {
+			s[k] = shape_copy(q);
+			q->refs--;
+			q = s[k];
+		}
+		q->x = (int)(q->x * x);
+		q->y = (int)(q->y * y);
+		q->w = (int)(q->w * x);
+		q->h = (int)(q->h * y);
+		q->scale = 0;
+		if (q->kind == SH_TABLE) {
+			struct grid *g = own_grid(q);
+
+			for (i = 0; i < g->cols; i++)
+				g->width[i] = (int)(g->width[i] * x);
+			for (i = 0; i < g->rows; i++)
+				g->height[i] = (int)(g->height[i] * y);
+		}
+	}
+}
+
+void deck_size(int w, int h)
+{
+	double x = (double)w / deck.w, y = (double)h / deck.h;
+	int i, k;
+
+	for (i = 0; i < deck.n; i++) {
+		struct slide *s = own_slide(i);
+
+		stretch(s->s, s->n, x, y);
+	}
+	for (i = 0; i < deck.nm; i++) {
+		struct master *m = own_master(i);
+		struct holder *o[4] = { &m->title, &m->body, &m->big, &m->sub };
+
+		stretch(m->s, m->n, x, y);
+		for (k = 0; k < 4; k++) {
+			o[k]->x = (int)(o[k]->x * x);
+			o[k]->y = (int)(o[k]->y * y);
+			o[k]->w = (int)(o[k]->w * x);
+			o[k]->h = (int)(o[k]->h * y);
+		}
+	}
+	deck.w = w;
+	deck.h = h;
 }
 
 /* ---------- how much room text takes ---------- */
