@@ -149,10 +149,23 @@ void rels_free(struct rel *r);
 #define TWIP	64
 #define INCH	(72 * PT)
 
-enum { F_SANS, F_SERIF, F_MONO, F_CARL, F_CALA, NFAMILY, F_SIGNS = NFAMILY };
-extern const char *const family_name[NFAMILY];
+enum { F_SANS, F_SERIF, F_MONO, F_CARL, F_CALA, F_GELA, F_VERD, F_TAHO, F_FIRA, F_COMI,
+	F_ANTO, F_GARA, F_PAGE, F_ADVE, F_HECN, F_CHOR, F_OPEN, F_ROBO, F_LATO, F_MONT,
+	F_INCO, NFAMILY, F_SIGNS = NFAMILY };
+/* what new documents name; LibreOffice has these on every system */
+#define SANS	"Liberation Sans"
+#define SERIF	"Liberation Serif"
+#define MONO	"Liberation Mono"
+/* the names to choose from, NULL after the last. Common ones: a document that
+ * says Georgia is right on the next computer, one that says Gelasio isn't */
+extern const char *const font_list[];
 /* the family that looks most like a font of this name */
 int family_of(const char *name);
+const char *family_file(int family);	/* its files' name */
+enum { FK_SERIF = 2, FK_MONO = 1 };
+int family_kind(int family);
+/* the style there is for one that is asked for: Impact has no bold */
+int family_style(int family, int style);
 
 /* letters of one family, in one style and size (half points) */
 struct face {

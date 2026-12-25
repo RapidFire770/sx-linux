@@ -196,7 +196,7 @@ int rough_style(struct rough *r)
 	}
 	r->done = i + 1;
 	s = &styles[i];
-	s->l = (struct look){ .font = font_id(family_name[F_SERIF]), .size = 24,
+	s->l = (struct look){ .font = font_id(SERIF), .size = 24,
 			      .colour = NO_COLOUR, .back = NO_COLOUR };
 	s->p = (struct par){ .line = 100, .back = NO_COLOUR };
 	look_one(&defaults, &s->l);

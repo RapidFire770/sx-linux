@@ -47,12 +47,12 @@ install: all
 	install -d $(PKGDIR)/office/bin $(PKGDIR)/office/lib
 	install -m 755 sxwrite sxsheet sxshow $(PKGDIR)/office/bin/
 	strip $(PKGDIR)/office/bin/sxwrite $(PKGDIR)/office/bin/sxsheet $(PKGDIR)/office/bin/sxshow
-	install -m 644 fonts/*.sxf fonts/*.ttf write32.txt write16.txt \
+	install -m 644 fonts/*.sxf write32.txt write16.txt \
 		sheet32.txt sheet16.txt show32.txt show16.txt $(PKGDIR)/office/lib/
 	install -m 644 fonts/LICENSE $(PKGDIR)/office/lib/license.txt
 	install -m 644 write32.txt $(PKGDIR)/office/lib/icon32.txt
 	install -m 644 write16.txt $(PKGDIR)/office/lib/icon16.txt
-	printf 'id=office\nname=Office\nversion=$(PKGVERSION)\nrun=sxwrite\nterm=no\ncategory=office\nabout=Word Processor (.odt, .docx), Spreadsheet (.ods, .xlsx) and Presentations (.odp, .pptx), with PDF\nentry=Word Processor|sxwrite|write\nentry=Spreadsheet|sxsheet|sheet\nentry=Presentations|sxshow|show\n' \
+	printf 'id=office\nname=Office\nversion=$(PKGVERSION)\nrun=sxwrite\nterm=no\ncategory=office\nabout=Word Processor, Spreadsheet and Presentations\nentry=Word Processor|sxwrite|write\nentry=Spreadsheet|sxsheet|sheet\nentry=Presentations|sxshow|show\n' \
 		> $(PKGDIR)/office/app.txt
 
 clean:

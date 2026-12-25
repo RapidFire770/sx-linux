@@ -499,8 +499,8 @@ void bars_new(void)
 		ui_add(l_styles, styles[i].name);
 	}
 	ui_clear(c_font);
-	for (i = 0; i < NFAMILY; i++)
-		ui_add(c_font, family_name[i]);
+	for (i = 0; font_list[i]; i++)
+		ui_add(c_font, font_list[i]);
 	ui_clear(c_size);
 	for (i = 0; i < (int)(sizeof(sizes) / sizeof(sizes[0])); i++) {
 		snprintf(t, sizeof(t), "%d", sizes[i]);

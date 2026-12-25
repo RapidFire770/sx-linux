@@ -263,8 +263,7 @@ static struct pfont *pfont(int family, int style, int *id)
 {
 	int i;
 
-	if (family == F_SIGNS)
-		style = 0;
+	style = family_style(family, style);
 	for (i = 0; i < npfonts; i++)
 		if (pfonts[i].family == family && pfonts[i].style == style)
 			break;
@@ -514,9 +513,6 @@ void pdf_link(int x, int y, int w, int h, const char *url)
 
 static void put_font(struct pfont *p)
 {
-	static const char *const names[NFAMILY + 1] = {
-		"Sans", "Serif", "Mono", "Carl", "Cala", "Signs"
-	};
 	static const char *const styles[4] = { "", "-Bold", "-Italic", "-BoldItalic" };
 	int cid = obj_num(), desc = obj_num(), file = obj_num(), map = obj_num();
 	int up, down, g, k;
@@ -527,7 +523,8 @@ static void put_font(struct pfont *p)
 
 	/* six letters and a plus: a part of a font, so nobody takes another
 	 * one of this name for it */
-	snprintf(name, sizeof(name), "SXOFFI+SX%s%s", names[p->family], styles[p->style]);
+	d = (const uchar *)family_file(p->family);
+	snprintf(name, sizeof(name), "SXOFFI+SX%c%s%s", d[0] - 32, d + 1, styles[p->style]);
 	obj_start(p->num);
 	f("<</Type/Font/Subtype/Type0/BaseFont/%s/Encoding/Identity-H"
 	  "/DescendantFonts[%d 0 R]/ToUnicode %d 0 R>>\nendobj\n", name, cid, map);
@@ -549,8 +546,7 @@ static void put_font(struct pfont *p)
 	f("<</Type/FontDescriptor/FontName/%s/Flags %d/FontBBox[-300 %d 1300 %d]"
 	  "/ItalicAngle %d/Ascent %d/Descent %d/CapHeight 700/StemV %d"
 	  "/FontFile2 %d 0 R>>\nendobj\n", name,
-	  4 | (p->family == F_MONO) | (p->style & 2 ? 64 : 0) |
-	  (p->family == F_SERIF || p->family == F_CALA ? 2 : 0), -down, up,
+	  4 | family_kind(p->family) | (p->style & 2 ? 64 : 0), -down, up,
 	  p->style & 2 ? -12 : 0, up, -down, p->style & 1 ? 140 : 80, file);
 	d = ttf_file(p->family, p->style, &n);
 	snprintf(t, sizeof(t), "/Length1 %lu", (unsigned long)(d ? n : 0));

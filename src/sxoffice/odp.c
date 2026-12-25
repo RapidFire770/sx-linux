@@ -430,7 +430,7 @@ static void base(int level, struct par *p, struct look *l)
 	const struct rough *r = rough_find('G', "/default", 2);
 	char t[230];
 
-	*l = (struct look){ .font = font_id(family_name[F_SANS]), .size = 36,
+	*l = (struct look){ .font = font_id(SANS), .size = 36,
 			    .colour = NO_COLOUR, .back = NO_COLOUR };
 	*p = (struct par){ .line = 100, .back = NO_COLOUR };
 	rough_look(r, l);

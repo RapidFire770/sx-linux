@@ -843,11 +843,19 @@ static void box3d(GR_DRAW_ID id, int x, int y, int w, int h, GR_COLOR tl, GR_COL
 	vline(id, br, x + w - 1, y, y + h - 1);
 }
 
-/* Win95 raised (button, window, menu) or sunken (pressed button) edge */
-static void raised(GR_DRAW_ID id, int x, int y, int w, int h)
+/* the edge of a window or a menu, as Win95 has it: a grey line, then a white
+ * one */
+static void window_edge(GR_DRAW_ID id, int x, int y, int w, int h)
 {
 	box3d(id, x, y, w, h, C_FACE, C_BLACK);
 	box3d(id, x + 1, y + 1, w - 2, h - 2, C_WHITE, C_DKGRAY);
+}
+
+/* a button's: the white line is the outer one; pressed it is sunken */
+static void raised(GR_DRAW_ID id, int x, int y, int w, int h)
+{
+	box3d(id, x, y, w, h, C_WHITE, C_BLACK);
+	box3d(id, x + 1, y + 1, w - 2, h - 2, C_FACE, C_DKGRAY);
 }
 
 static void pressed(GR_DRAW_ID id, int x, int y, int w, int h)
@@ -2982,7 +2990,7 @@ static void draw_menu_area(struct menu *m, int ex, int ey, int ew, int eh)
 	int i;
 
 	if (ex < 3 || ey < 3 || ex + ew > m->w - 3 || ey + eh > m->h - 3)
-		raised(m->wid, 0, 0, m->w, m->h);	/* frame uncovered */
+		window_edge(m->wid, 0, 0, m->w, m->h);	/* frame uncovered */
 	if (m->banner && ex < 3 + BANNER_W) {
 		fill(m->wid, C_DKGRAY, 3, 3, BANNER_W, m->h - 6);
 		GrSetGCForeground(gcb, C_WHITE);
@@ -3793,7 +3801,7 @@ static void draw_cal(void)
 	}
 #endif
 	fill(cal, C_FACE, 0, 0, CAL_W, CAL_H);
-	raised(cal, 0, 0, CAL_W, CAL_H);
+	window_edge(cal, 0, 0, CAL_W, CAL_H);
 	cal_arrow(8, 1);
 	cal_arrow(CAL_W - 28, 0);
 	snprintf(buf, sizeof(buf), "%s %d", mon_names[cal_mon], cal_year);
@@ -3903,7 +3911,7 @@ static void draw_sys(int all)
 
 	if (all) {
 		fill(cal, C_FACE, 0, 0, SYS_W, SYS_H);
-		raised(cal, 0, 0, SYS_W, SYS_H);
+		window_edge(cal, 0, 0, SYS_W, SYS_H);
 		box3d(cal, SYS_GX - 1, SYS_GY - 1, 2 * CPU_HIST + 2, SYS_GH + 2,
 			C_DKGRAY, C_WHITE);
 		box3d(cal, SYS_GX - 1, SYS_BAR_Y - 1, 2 * CPU_HIST + 2, 16,
@@ -4012,7 +4020,7 @@ static void draw_net(int all)
 
 	if (all) {
 		fill(cal, C_FACE, 0, 0, SYS_W, NETP_H);
-		raised(cal, 0, 0, SYS_W, NETP_H);
+		window_edge(cal, 0, 0, SYS_W, NETP_H);
 		hline(cal, C_DKGRAY, 6, SYS_W - 7, 46);
 		hline(cal, C_WHITE, 6, SYS_W - 7, 47);
 		if (installed(A_SETTINGS, "network")) {

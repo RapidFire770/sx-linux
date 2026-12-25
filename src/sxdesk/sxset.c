@@ -264,10 +264,17 @@ static void box3d(int x, int y, int w, int h, GR_COLOR tl, GR_COLOR br)
 	vline(br, x + w - 1, y, y + h - 1);
 }
 
-static void raised(int x, int y, int w, int h)
+static void window_edge(int x, int y, int w, int h)
 {
 	box3d(x, y, w, h, C_FACE, C_BLACK);
 	box3d(x + 1, y + 1, w - 2, h - 2, C_WHITE, C_DKGRAY);
+}
+
+/* a button's: the white line is the outer one */
+static void raised(int x, int y, int w, int h)
+{
+	box3d(x, y, w, h, C_WHITE, C_BLACK);
+	box3d(x + 1, y + 1, w - 2, h - 2, C_FACE, C_DKGRAY);
 }
 
 static void sunken(int x, int y, int w, int h)
@@ -943,10 +950,10 @@ static void draw_screen_picture(void)
 static void draw_monitor(void)
 {
 	/* case, screen, stand */
-	raised(MON_SX - 10, MON_SY - 8, MON_SW + 20, MON_SH + 18);
+	window_edge(MON_SX - 10, MON_SY - 8, MON_SW + 20, MON_SH + 18);
 	sunken(MON_SX - 2, MON_SY - 2, MON_SW + 4, MON_SH + 4);
 	fill(C_FACE, MON_SX + MON_SW / 2 - 20, MON_SY + MON_SH + 10, 40, 4);
-	raised(MON_SX + MON_SW / 2 - 34, MON_SY + MON_SH + 14, 68, 6);
+	window_edge(MON_SX + MON_SW / 2 - 34, MON_SY + MON_SH + 14, 68, 6);
 	draw_screen_picture();
 }
 
@@ -1012,7 +1019,7 @@ static GR_FONT_ID bold_font;		/* SystemBold, for large title bars */
 static void mini_window(int x, int y, int w, int h, GR_COLOR cap, GR_COLOR capt,
 	const char *title)
 {
-	raised(x, y, w, h);
+	window_edge(x, y, w, h);
 	fill(C_FACE, x + 2, y + 2, w - 4, h - 4);
 	fill(cap, x + 3, y + 3, w - 6, 16);
 #ifdef SXLINUX
@@ -1734,7 +1741,7 @@ static void close_drop(void)
 	drop_forget();
 	draw_page();
 	if (f == S_ZONE) {	/* the time zone list reaches the buttons */
-		raised(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
+		window_edge(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
 		fill(C_FACE, 0, PANEL_Y + PANEL_H, WIN_W, WIN_H - PANEL_Y - PANEL_H);
 		for (b = 0; b < 3; b++)
 			draw_button(b);
@@ -2383,7 +2390,7 @@ static void draw_panel(void)
 {
 	int x, w;
 
-	raised(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
+	window_edge(PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
 	/* the chosen tab, a little bigger, joined to the panel */
 	x = tab_x(page, &w) - 2;
 	w += 4;

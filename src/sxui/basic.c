@@ -154,7 +154,7 @@ static void button_draw(struct ui *w)
 {
 	GR_WINDOW_ID wid = WID(w);
 	int x = w->at[X], y = w->at[Y], wd = w->size[X], ht = w->size[Y];
-	int d = (w->value | w->cols) != 0, tw, all, n = strlen(w->text), room;
+	int d = w->value || w->held, tw, all, n = strlen(w->text), room;
 
 	if (WIN(w->win)->deflt == w) {
 		ui__box(wid, x, y, wd, ht, C_BLACK, C_BLACK);
@@ -252,12 +252,12 @@ struct ui *ui_button(struct ui *in, const char *text, ui_fn pressed)
 	return w;
 }
 
-/* ---- buttons that stay pressed; cols is 1 while the mouse holds one ---- */
+/* ---- buttons that stay pressed; held is 1 while the mouse holds one ---- */
 
 static void toggle_hold(struct ui *w, int on)
 {
-	if (w->cols != on) {
-		w->cols = on;
+	if (w->held != on) {
+		w->held = on;
 		ui__dirty(w);
 	}
 }

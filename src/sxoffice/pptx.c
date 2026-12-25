@@ -615,7 +615,7 @@ static const char *font_of(const char *v)
 	if (*v != '+')
 		return v;
 	v = !strncmp(v, "+mj", 3) ? major : minor;
-	return v && *v ? v : family_name[F_CARL];
+	return v && *v ? v : "Calibri";
 }
 
 static int link_of(struct xml *x);

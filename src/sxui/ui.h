@@ -100,11 +100,13 @@ struct ui {
 	int edge[2][2], gap;		/* a box: room around and between */
 	int cols;			/* a grid */
 	char hidden, off, dirty, dead, readonly;
+	char held;			/* a button that stays: under the mouse now */
 	char cut;			/* no room in the window: not drawn */
 	char font;
 	char order;			/* in a window: ORD_... */
 	char seen;			/* what ops->show was told */
 	int value;
+	int answer;			/* a dialog's button: what it answers */
 	char *text;
 	const char *art;
 	char *tip;

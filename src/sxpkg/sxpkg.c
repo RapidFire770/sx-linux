@@ -25,6 +25,10 @@
  *   sxpkg remove [-y] ID           remove
  *   sxpkg list                     list what is installed
  *
+ * While it copies, /data/apps/<id>.new lists what was copied so far. If the
+ * power goes off then, the next install of that package takes those files
+ * away first, or it would find its own programs "already there".
+ *
  * Without -y it asks before changing anything. Afterwards it tells the
  * desktop (SXDESK_PID) to read the list again, so the program appears in
  * (or leaves) the Start menu, under its category= (see sxdesk/sxcat.h); a
@@ -93,7 +97,7 @@
 #endif
 #define MAXFILES	64
 #define MAXDIRS		16
-#define INFOMAX		1024
+#define INFOMAX		4096		/* with a line for each of MAXFILES */
 
 static char info[INFOMAX];		/* app.txt */
 static int info_len;
@@ -343,6 +347,27 @@ static int read_app(const char *pid)
 	return 0;
 }
 
+static void new_path(char *out, const char *pid)
+{
+	snprintf(out, PATHLEN, APPDIR "/%s.new", pid);
+}
+
+/* one more line in the list of what was copied: on the card before the file */
+static void note(const char *what, const char *rel)
+{
+	char path[PATHLEN], line[48];
+	int fd;
+
+	new_path(path, id);
+	fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+	if (fd < 0)
+		return;
+	snprintf(line, sizeof(line), "%s=%s\n", what, rel);
+	write(fd, line, strlen(line));
+	fsync(fd);
+	close(fd);
+}
+
 /* delete what an installed program put on /data (info holds its .app) */
 static void remove_files(const char *pid)
 {
@@ -391,6 +416,25 @@ static void tell_desktop(void)
 
 /* ---------- install ---------- */
 
+/* takes away what an install that was cut off has left */
+static void left_over(void)
+{
+	char path[PATHLEN];
+	int fd, n;
+
+	new_path(path, id);
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return;
+	n = read(fd, info, INFOMAX - 1);
+	close(fd);
+	info[n > 0 ? n : 0] = '\0';
+	remove_files(id);
+	new_path(path, id);
+	unlink(path);
+	printf("The last install of %s was cut off: its files are gone.\n", id);
+}
+
 static void undo_install(void)
 {
 	char path[PATHLEN];
@@ -438,7 +482,7 @@ static void make_parents(const char *rel)
 		part[s - rel] = '\0';
 		snprintf(path, sizeof(path), DATA "/%s", part);
 		if (mkdir(path, 0755) == 0 && ndirs < MAXDIRS)
-			strcpy(dirs[ndirs++], part);
+			note("dir", strcpy(dirs[ndirs++], part));
 	}
 }
 
@@ -761,6 +805,7 @@ static int install(const char *file, int yes)
 		die("too many files in", file);
 
 	need_data();
+	left_over();
 	updating = read_app(id) == 0;
 	if (updating)
 		value(info, "version", old, sizeof(old));
@@ -809,6 +854,7 @@ static int install(const char *file, int yes)
 		}
 		if (!strncmp(rel, "lib/", 4))
 			make_parents(rel);
+		note("file", rel);
 		snprintf(path, sizeof(path), DATA "/%s", rel);
 		out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
 		if (out < 0) {
@@ -846,6 +892,8 @@ static int install(const char *file, int yes)
 				r = -1;
 		}
 	}
+	new_path(path, id);
+	unlink(path);
 	if (r < 0) {
 		undo_install();
 		app_path(path, id);

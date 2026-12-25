@@ -82,9 +82,9 @@ void dlg_format(int page)
 	r = ui_row(t);
 	l_font = ui_list(r, NULL, 8, NULL);
 	ui_width(l_font, 160);
-	for (i = 0, at = -1; i < NFAMILY; i++) {
-		ui_add(l_font, family_name[i]);
-		if (!strcmp(family_name[i], fontnames[old.font]))
+	for (i = 0, at = -1; font_list[i]; i++) {
+		ui_add(l_font, font_list[i]);
+		if (!strcmp(font_list[i], fontnames[old.font]))
 			at = i;
 	}
 	if (at < 0)

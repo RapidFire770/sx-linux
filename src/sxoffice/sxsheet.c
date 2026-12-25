@@ -264,7 +264,16 @@ static void c_grid(struct ui *w)
 DO(c_bigger, set_zoom(1))
 DO(c_smaller, set_zoom(-1))
 DO(c_normal, set_zoom(0))
-DO_IT(c_freeze, do_freeze())
+static int menu_row, menu_col;		/* where the right click was */
+DO_IT(c_freeze, if (SH->row || SH->col0) do_freeze(SH->row, SH->col0);
+	else say("Go to the cell below and right of what is to stay"))
+DO_IT(c_freeze_top, do_freeze(SH->fr != 1, -1))
+DO_IT(c_freeze_first, do_freeze(-1, SH->fc != 1))
+DO_IT(c_freeze_row, do_freeze(menu_row + 1, -1))
+DO_IT(c_freeze_col, do_freeze(-1, menu_col + 1))
+DO_IT(c_thaw, do_freeze(0, 0))
+DO_IT(c_thaw_rows, do_freeze(0, -1))
+DO_IT(c_thaw_cols, do_freeze(-1, 0))
 DO_IT(c_goto, ui_show(win, 1); { char t[60] = "";
 	struct area a; int sh = SH->id;
 	if (ui_prompt(win, "Go To", "A cell or an area:", t, sizeof(t)) && read_area(t, &a, &sh) &&
@@ -466,14 +475,18 @@ static struct ui_item m_edit[] = {
 	{ "Go To...", "F5", c_goto, 0, 0 },
 	UI_END
 };
-enum { MV_TOOLS, MV_LINE, MV_PANEL, MV_FULL, MV_FREEZE = 5, MV_GRID };
+enum { MV_TOOLS, MV_LINE, MV_PANEL, MV_FULL, MV_TOP = 5, MV_FIRST, MV_THAW = 8, MV_GRID = 10 };
 static struct ui_item m_view[] = {
 	{ "Tool Bar", "F6", press_tools, 0, 0 },
 	{ "Formula Line", "F7", c_line, 0, 0 },
 	{ "Side Panel", "F4", press_panel, 0, 0 },
 	{ "Full Screen", "F11", press_full, 0, 0 },
 	UI_LINE,
-	{ "Keep Rows and Columns in Sight", 0, c_freeze, 0, 0 },
+	{ "Freeze Top Row", 0, c_freeze_top, 0, 0 },
+	{ "Freeze First Column", 0, c_freeze_first, 0, 0 },
+	{ "Freeze Above and Left of the Cell", 0, c_freeze, 0, 0 },
+	{ "Unfreeze", 0, c_thaw, 0, 0 },
+	UI_LINE,
 	{ "Grid Lines", 0, c_grid, 0, 0 },
 	UI_LINE,
 	{ "Bigger", "Ctrl++", c_bigger, 0, 0 },
@@ -546,6 +559,9 @@ static struct ui_item m_help[] = {
 	{ "About", 0, c_about, 0, 0 },
 	UI_END
 };
+/* what a right click opens: on a cell, a row's number, a column's letter */
+static char freeze_row[32], freeze_col[32];
+enum { MC_ROW = 11, MC_COL, MC_THAW };
 static struct ui_item m_context[] = {
 	{ "Cut", 0, c_cut, 0, 0 },
 	{ "Copy", 0, c_copy, 0, 0 },
@@ -558,11 +574,67 @@ static struct ui_item m_context[] = {
 	{ "Remove Rows", 0, c_norows, 0, 0 },
 	{ "Remove Columns", 0, c_nocols, 0, 0 },
 	UI_LINE,
+	{ freeze_row, 0, c_freeze_row, 0, 0 },
+	{ freeze_col, 0, c_freeze_col, 0, 0 },
+	{ "Unfreeze", 0, c_thaw, 0, 0 },
+	UI_LINE,
 	{ "Cells...", 0, c_cells, 0, 0 },
 	{ "Column Width...", 0, c_width, 0, 0 },
 	{ "Chart...", 0, c_chart, 0, 0 },
 	UI_END
 };
+
+enum { MH_FREEZE, MH_THAW };
+static struct ui_item m_rowhead[] = {
+	{ freeze_row, 0, c_freeze_row, 0, 0 },
+	{ "Unfreeze Rows", 0, c_thaw_rows, 0, 0 },
+	UI_LINE,
+	{ "Cut", 0, c_cut, 0, 0 },
+	{ "Copy", 0, c_copy, 0, 0 },
+	{ "Paste", 0, c_paste, 0, 0 },
+	{ "Empty", 0, c_empty, 0, 0 },
+	UI_LINE,
+	{ "Insert Rows", 0, c_rows, 0, 0 },
+	{ "Remove Rows", 0, c_norows, 0, 0 },
+	UI_LINE,
+	{ "Row Height...", 0, c_height, 0, 0 },
+	{ "Hide Rows", 0, c_hide_rows, 0, 0 },
+	{ "Cells...", 0, c_cells, 0, 0 },
+	UI_END
+};
+static struct ui_item m_colhead[] = {
+	{ freeze_col, 0, c_freeze_col, 0, 0 },
+	{ "Unfreeze Columns", 0, c_thaw_cols, 0, 0 },
+	UI_LINE,
+	{ "Cut", 0, c_cut, 0, 0 },
+	{ "Copy", 0, c_copy, 0, 0 },
+	{ "Paste", 0, c_paste, 0, 0 },
+	{ "Empty", 0, c_empty, 0, 0 },
+	UI_LINE,
+	{ "Insert Columns", 0, c_cols, 0, 0 },
+	{ "Remove Columns", 0, c_nocols, 0, 0 },
+	UI_LINE,
+	{ "Column Width...", 0, c_width, 0, 0 },
+	{ "Hide Columns", 0, c_hide_cols, 0, 0 },
+	{ "Cells...", 0, c_cells, 0, 0 },
+	UI_END
+};
+
+/* the menu for a right click there */
+static void menu_for(int zone, int row, int col)
+{
+	char s[8];
+
+	menu_row = row;
+	menu_col = col;
+	snprintf(freeze_row, sizeof(freeze_row), row ? "Freeze Rows 1 to %d" : "Freeze Row 1",
+		 row + 1);
+	col_name(s, col);
+	snprintf(freeze_col, sizeof(freeze_col), col ? "Freeze Columns A to %s" :
+		 "Freeze Column %s", s);
+	ui_context(grid, zone == Z_ROWS || zone == Z_ROWEDGE ? m_rowhead :
+		   zone == Z_COLS || zone == Z_COLEDGE ? m_colhead : m_context);
+}
 
 void menus(struct ui *w)
 {
@@ -579,7 +651,16 @@ void menus(struct ui *w)
 	flag(&m_view[MV_LINE], show_line(-1), UI_TICK);
 	flag(&m_view[MV_PANEL], show_panel(-1), UI_TICK);
 	flag(&m_view[MV_FULL], full, UI_TICK);
-	flag(&m_view[MV_FREEZE], SH->fr || SH->fc, UI_TICK);
+	flag(&m_view[MV_TOP], SH->fr == 1, UI_TICK);
+	flag(&m_view[MV_FIRST], SH->fc == 1, UI_TICK);
+	flag(&m_view[MV_THAW], !SH->fr && !SH->fc, UI_OFF);
+	flag(&m_context[MC_ROW], SH->fr == menu_row + 1, UI_OFF);
+	flag(&m_context[MC_COL], SH->fc == menu_col + 1, UI_OFF);
+	flag(&m_context[MC_THAW], !SH->fr && !SH->fc, UI_OFF);
+	flag(&m_rowhead[MH_FREEZE], SH->fr == menu_row + 1, UI_OFF);
+	flag(&m_rowhead[MH_THAW], !SH->fr, UI_OFF);
+	flag(&m_colhead[MH_FREEZE], SH->fc == menu_col + 1, UI_OFF);
+	flag(&m_colhead[MH_THAW], !SH->fc, UI_OFF);
 	flag(&m_view[MV_GRID], !SH->nogrid, UI_TICK);
 	flag(&m_format[MO_BOLD], x->bold, UI_TICK);
 	flag(&m_format[MO_ITALIC], x->italic, UI_TICK);
@@ -1035,6 +1116,11 @@ static void press(const struct ui_mouse *m)
 		return;
 	}
 	if (m->button == 2) {			/* the menu; what is selected stays */
+		menu_for(zone, row, col);
+		if (zone == Z_ROWEDGE)
+			zone = Z_ROWS;
+		if (zone == Z_COLEDGE)
+			zone = Z_COLS;
 		selection(&a);
 		if (zone == Z_CHART || zone == Z_CHARTEDGE) {
 			chart_sel = chart_here;

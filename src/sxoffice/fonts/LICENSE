@@ -1,11 +1,31 @@
-The Office programs' fonts. tools/mkofficefonts.py makes the .sxf files,
-pictures of the letters at small sizes, and cuts down the .ttf files: only
-some of the letters, no hints, and without the fonts' names, which the
-licence doesn't let a changed font keep.
+The Office programs' fonts. tools/mkofficefonts.py makes the .sxf files:
+pictures of the letters at small sizes, and the fonts themselves cut down,
+with only some of the letters, no hints, and without the fonts' names, which
+the licences don't let a changed font keep.
 
-  sans*.sxf serif*.sxf mono*.sxf   Liberation Sans, Serif and Mono
-  carl*.sxf carl*.ttf              Carlito, as wide as Calibri
-  cala*.sxf cala*.ttf              Caladea, as wide as Cambria
+  sans.sxf serif.sxf mono.sxf   Liberation Sans, Serif and Mono
+  carl.sxf   Carlito, as wide as Calibri
+  cala.sxf   Caladea, as wide as Cambria
+  gela.sxf   Gelasio, as wide as Georgia
+  fira.sxf   Fira Sans, shown for Trebuchet MS
+  comi.sxf   Comic Relief, for Comic Sans MS
+  anto.sxf   Anton, for Impact
+  gara.sxf   EB Garamond, for Garamond
+  open.sxf   Open Sans, also for Segoe UI
+  robo.sxf   Roboto
+  lato.sxf   Lato
+  mont.sxf   Montserrat
+  inco.sxf   Inconsolata, a tenth wider, for Consolas
+  page.sxf   TeX Gyre Pagella, for Palatino Linotype
+  adve.sxf   TeX Gyre Adventor, for Century Gothic
+  hecn.sxf   TeX Gyre Heros Condensed, for Arial Narrow
+  chor.sxf   TeX Gyre Chorus, for Monotype Corsiva
+  verd.sxf   DejaVu Sans, for Verdana
+  taho.sxf   DejaVu Sans Condensed, a little narrower, for
+             Tahoma
+
+Where a font has no italics (Comic Relief, Anton, Inconsolata), they are its
+upright letters, slanted.
 
 Liberation fonts:
   Digitized data copyright (c) 2010 Google Corporation with Reserved Font
@@ -20,8 +40,61 @@ Caladea:
   Copyright 2012 The Caladea Project Authors
   (https://github.com/huertatipografica/Caladea)
 
-All of them are licensed under the SIL Open Font License, Version 1.1, which
+Gelasio:
+  Copyright 2022 The Gelasio Project Authors
+  (https://github.com/SorkinType/Gelasio)
+
+Fira Sans:
+  Digitized data copyright 2012-2016, The Mozilla Foundation and Telefonica
+  S.A.
+
+Comic Relief:
+  Copyright 2013 The Comic Relief Project Authors
+  (https://github.com/loudifier/Comic-Relief)
+
+Anton:
+  Copyright 2020 The Anton Project Authors
+  (https://github.com/googlefonts/AntonFont.git)
+
+EB Garamond:
+  Copyright 2017 The EB Garamond Project Authors
+  (https://github.com/octaviopardo/EBGaramond12)
+
+Open Sans:
+  Copyright 2020 The Open Sans Project Authors
+  (https://github.com/googlefonts/opensans)
+
+Roboto:
+  Copyright 2011 The Roboto Project Authors
+  (https://github.com/googlefonts/roboto-classic)
+
+Lato:
+  Copyright (c) 2010-2011 by tyPoland Lukasz Dziedzic with Reserved Font Name
+  "Lato".
+
+Montserrat:
+  Copyright 2011 The Montserrat Project Authors
+  (https://github.com/JulietaUla/Montserrat)
+
+Inconsolata:
+  Copyright 2006 The Inconsolata Project Authors
+  (https://github.com/cyrealtype/Inconsolata)
+
+All of these are licensed under the SIL Open Font License, Version 1.1, which
 follows and is also at http://scripts.sil.org/OFL
+
+TeX Gyre fonts:
+  Copyright (c) 2007-2018 Boguslaw Jackowski and Janusz M. Nowacki (on behalf
+  of TeX USERS GROUPS). The files here are changed copies, under other
+  names; the fonts as they were are at
+  http://www.gust.org.pl/projects/e-foundry/tex-gyre
+  GUST Font License, below.
+
+DejaVu fonts:
+  Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is
+  a trademark of Bitstream, Inc.
+  Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.
+  DejaVu changes are in public domain. Their licences are the last ones below.
 
 ======================================================================
 
@@ -108,3 +181,127 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER
 DEALINGS IN THE FONT SOFTWARE.
+
+======================================================================
+
+% This is a preliminary version (2006-09-30), barring acceptance from
+% the LaTeX Project Team and other feedback, of the GUST Font License.
+% (GUST is the Polish TeX Users Group, http://www.gust.org.pl)
+%
+% For the most recent version of this license see
+% http://www.gust.org.pl/fonts/licenses/GUST-FONT-LICENSE.txt
+% or
+% http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt
+%
+% This work may be distributed and/or modified under the conditions
+% of the LaTeX Project Public License, either version 1.3c of this
+% license or (at your option) any later version.
+% 
+% Please also observe the following clause:
+% 1) it is requested, but not legally required, that derived works be
+%    distributed only after changing the names of the fonts comprising this
+%    work and given in an accompanying "manifest", and that the
+%    files comprising the Work, as listed in the manifest, also be given
+%    new names. Any exceptions to this request are also given in the
+%    manifest.
+%    
+%    We recommend the manifest be given in a separate file named
+%    MANIFEST-<fontid>.txt, where <fontid> is some unique identification
+%    of the font family. If a separate "readme" file accompanies the Work, 
+%    we recommend a name of the form README-<fontid>.txt.
+%
+% The latest version of the LaTeX Project Public License is in
+% http://www.latex-project.org/lppl.txt and version 1.3c or later
+% is part of all distributions of LaTeX version 2006/05/20 or later.
+
+======================================================================
+
+Bitstream Vera Fonts
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license ("Fonts") and associated
+documentation files (the "Font Software"), to reproduce and distribute the
+Font Software, including without limitation the rights to use, copy, merge,
+publish, distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright and trademark notices and this permission notice shall
+be included in all copies of one or more of the Font Software typefaces.
+
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional glyphs or characters may be added to the Fonts, only if the fonts
+are renamed to names not containing either the words "Bitstream" or the word
+"Vera".
+
+This License becomes null and void to the extent applicable to Fonts or Font
+Software that has been modified and is distributed under the "Bitstream
+Vera" names.
+
+The Font Software may be sold as part of a larger software package but no
+copy of one or more of the Font Software typefaces may be sold by itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+FONT SOFTWARE.
+
+Except as contained in this notice, the names of Gnome, the Gnome
+Foundation, and Bitstream Inc., shall not be used in advertising or
+otherwise to promote the sale, use or other dealings in this Font Software
+without prior written authorization from the Gnome Foundation or Bitstream
+Inc., respectively. For further information, contact: fonts at gnome dot
+org.
+
+======================================================================
+
+Arev Fonts
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the fonts accompanying this license ("Fonts") and
+associated documentation files (the "Font Software"), to reproduce
+and distribute the modifications to the Bitstream Vera Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright and trademark notices and this permission notice
+shall be included in all copies of one or more of the Font Software
+typefaces.
+
+The Font Software may be modified, altered, or added to, and in
+particular the designs of glyphs or characters in the Fonts may be
+modified and additional glyphs or characters may be added to the
+Fonts, only if the fonts are renamed to names not containing either
+the words "Tavmjong Bah" or the word "Arev".
+
+This License becomes null and void to the extent applicable to Fonts
+or Font Software that has been modified and is distributed under the
+"Tavmjong Bah Arev" names.
+
+The Font Software may be sold as part of a larger software package but
+no copy of one or more of the Font Software typefaces may be sold by
+itself.
+
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL
+TAVMJONG BAH BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Except as contained in this notice, the name of Tavmjong Bah shall not
+be used in advertising or otherwise to promote the sale, use or other
+dealings in this Font Software without prior written authorization
+from Tavmjong Bah. For further information, contact: tavmjong @ free
+. fr.

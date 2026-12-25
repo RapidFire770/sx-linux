@@ -102,7 +102,7 @@ int font_id(const char *name)
 	int i;
 
 	if (!name || !*name)
-		name = family_name[F_SERIF];
+		name = SERIF;
 	for (i = 0; i < nfonts; i++)
 		if (!strcasecmp(fonts[i].name, name))
 			return i;
@@ -209,12 +209,12 @@ static void first_styles(void)
 	memset(styles, 0, sizeof(styles));
 	styles[0].name = xstrdup("Normal");
 	styles[0].id = xstrdup("Normal");
-	styles[0].l = (struct look){ .font = font_id(family_name[F_SERIF]), .size = 24,
+	styles[0].l = (struct look){ .font = font_id(SERIF), .size = 24,
 				     .colour = NO_COLOUR, .back = NO_COLOUR };
 	styles[0].p = (struct par){ .line = 100, .back = NO_COLOUR };
 	nstyles = 1;
 	i = style_id("Title");
-	styles[i].l.font = font_id(family_name[F_SANS]);
+	styles[i].l.font = font_id(SANS);
 	styles[i].l.size = 56;
 	styles[i].l.bold = 1;
 	styles[i].p.align = A_CENTRE;
@@ -222,7 +222,7 @@ static void first_styles(void)
 	styles[i].p.after = 120;
 	styles[i].p.keep = 1;
 	i = style_id("Subtitle");
-	styles[i].l.font = font_id(family_name[F_SANS]);
+	styles[i].l.font = font_id(SANS);
 	styles[i].l.size = 36;
 	styles[i].p.align = A_CENTRE;
 	styles[i].p.before = 60;
@@ -233,7 +233,7 @@ static void first_styles(void)
 
 		free(s->id);
 		s->id = xstrdup(h[i].id);
-		s->l.font = font_id(family_name[F_SANS]);
+		s->l.font = font_id(SANS);
 		s->l.size = h[i].size;
 		s->l.bold = h[i].bold;
 		s->p.before = h[i].before;
@@ -246,7 +246,7 @@ static void first_styles(void)
 	styles[i].p.left = styles[i].p.right = 567;
 	styles[i].p.after = 283;
 	i = style_id("Code");
-	styles[i].l.font = font_id(family_name[F_MONO]);
+	styles[i].l.font = font_id(MONO);
 	styles[i].l.size = 20;
 	for (i = 0; i < NSTYLES; i++)
 		styles[i].next = i == S_CODE || i == S_QUOTE ? i : S_NORMAL;

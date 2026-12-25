@@ -774,8 +774,8 @@ static void move_lines(int i, int j, int y0, int y1)
 	for (k = 0; k < nold; k++)
 		if ((k < i || k >= i + n) && old[k].y < n1 && old[k].y + old[k].h > n0 &&
 		    old[k].sum) {
-			dirty(old[k].x, old[k].y, old[k].w,
-			      (old[k].y + old[k].h > n1 ? n1 : old[k].y + old[k].h) - old[k].y);
+			/* all of it: it may go on below the last one that moved */
+			dirty(old[k].x, old[k].y, old[k].w, old[k].h);
 			old[k].sum = 0;
 		}
 }

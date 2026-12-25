@@ -23,32 +23,110 @@
 #define OFFICE_DIR	"/data/lib/office/"
 #endif
 
-const char *const family_name[NFAMILY] = {
-	"Liberation Sans", "Liberation Serif", "Liberation Mono", "Carlito", "Caladea"
-};
-static const char *const file_name[NFAMILY + 1] = {
-	"sans", "serif", "mono", "carl", "cala", "signs"
+/* a font of ours, and the ones it stands for: the same letters' widths where
+ * there is a free font that has them, else the one that looks most like it */
+static const struct {
+	const char *file;		/* .sxf */
+	uchar styles;			/* which there are: a bit each */
+	uchar read;			/* its .ttf is the PDF Reader's */
+	uchar kind;
+} families[NFAMILY + 1] = {
+	[F_SANS] =  { "sans",  15, 1, 0 },
+	[F_SERIF] = { "serif", 15, 1, FK_SERIF },
+	[F_MONO] =  { "mono",  15, 1, FK_MONO },
+	[F_CARL] =  { "carl",  15, 0, 0 },
+	[F_CALA] =  { "cala",  15, 0, FK_SERIF },
+	[F_GELA] =  { "gela",  15, 0, FK_SERIF },
+	[F_VERD] =  { "verd",  15, 0, 0 },
+	[F_TAHO] =  { "taho",  15, 0, 0 },
+	[F_FIRA] =  { "fira",  15, 0, 0 },
+	[F_COMI] =  { "comi",  15, 0, 0 },
+	[F_ANTO] =  { "anto",   5, 0, 0 },
+	[F_GARA] =  { "gara",  15, 0, FK_SERIF },
+	[F_PAGE] =  { "page",  15, 0, FK_SERIF },
+	[F_ADVE] =  { "adve",  15, 0, 0 },
+	[F_HECN] =  { "hecn",  15, 0, 0 },
+	[F_CHOR] =  { "chor",   1, 0, FK_SERIF },
+	[F_OPEN] =  { "open",  15, 0, 0 },
+	[F_ROBO] =  { "robo",  15, 0, 0 },
+	[F_LATO] =  { "lato",  15, 0, 0 },
+	[F_MONT] =  { "mont",  15, 0, 0 },
+	[F_INCO] =  { "inco",  15, 0, FK_MONO },
+	[F_SIGNS] = { "signs",  1, 1, 0 },
 };
 static const char *const style_name[4] = { "", "b", "i", "bi" };
 
+const char *const font_list[] = {
+	"Arial", "Arial Narrow", "Book Antiqua", "Calibri", "Cambria", "Century Gothic",
+	"Comic Sans MS", "Consolas", "Courier New", "Garamond", "Georgia", "Impact", "Lato",
+	"Liberation Mono", "Liberation Sans", "Liberation Serif", "Monotype Corsiva",
+	"Montserrat", "Open Sans", "Palatino Linotype", "Roboto", "Segoe UI", "Tahoma",
+	"Times New Roman", "Trebuchet MS", "Verdana", NULL
+};
+
 int family_of(const char *name)
 {
+	/* the first part that is in the name counts: a whole name comes before
+	 * a word that many have */
 	static const struct { const char *part; int f; } known[] = {
 		{ "carlito", F_CARL }, { "calibri", F_CARL }, { "aptos", F_CARL },
+		{ "candara", F_CARL }, { "corbel", F_CARL },
 		{ "caladea", F_CALA }, { "cambria", F_CALA },
-		{ "mono", F_MONO }, { "courier", F_MONO }, { "consolas", F_MONO },
-		{ "typewriter", F_MONO }, { "code", F_MONO },
+		{ "consola", F_INCO }, { "mono", F_MONO },
+		{ "courier", F_MONO }, { "typewriter", F_MONO }, { "code", F_MONO },
+		{ "lucida console", F_MONO }, { "menlo", F_MONO }, { "monaco", F_MONO },
+		{ "comic", F_COMI },
+		{ "impact", F_ANTO }, { "anton", F_ANTO }, { "haettenschweiler", F_ANTO },
+		{ "narrow", F_HECN }, { "sans condensed", F_TAHO },
+		{ "serif condensed", F_SERIF }, { "condensed", F_HECN },
+		{ "tahoma", F_TAHO },
+		{ "verdana", F_VERD }, { "dejavu sans", F_VERD }, { "bitstream vera", F_VERD },
+		{ "lucida sans", F_VERD }, { "lucida grande", F_VERD }, { "geneva", F_VERD },
+		{ "trebuchet", F_FIRA }, { "fira", F_FIRA },
+		{ "century gothic", F_ADVE }, { "avant", F_ADVE }, { "adventor", F_ADVE },
+		{ "futura", F_ADVE },
+		{ "open sans", F_OPEN }, { "segoe ui", F_OPEN }, { "noto sans", F_OPEN },
+		{ "droid sans", F_OPEN }, { "source sans", F_OPEN },
+		{ "montserrat", F_MONT }, { "poppins", F_MONT }, { "raleway", F_MONT },
+		{ "lato", F_LATO },
+		{ "georgia", F_GELA }, { "gelasio", F_GELA }, { "constantia", F_GELA },
+		{ "schoolbook", F_GELA }, { "bookman", F_GELA },
+		{ "garamond", F_GARA }, { "goudy", F_GARA }, { "perpetua", F_GARA },
+		{ "baskerville", F_GARA },
+		{ "palatino", F_PAGE }, { "palladio", F_PAGE }, { "pagella", F_PAGE },
+		{ "antiqua", F_PAGE },
+		{ "corsiva", F_CHOR }, { "chancery", F_CHOR }, { "chorus", F_CHOR },
+		{ "script", F_CHOR }, { "handwriting", F_CHOR },
 		{ "sans", F_SANS }, { "serif", F_SERIF }, { "times", F_SERIF },
-		{ "roman", F_SERIF }, { "georgia", F_SERIF }, { "garamond", F_SERIF },
-		{ "palatino", F_SERIF }, { "book", F_SERIF }, { "century", F_SERIF },
-		{ "minion", F_SERIF }, { "merriweather", F_SERIF },
+		{ "roman", F_SERIF }, { "slab", F_SERIF }, { "book", F_SERIF },
+		{ "century", F_SERIF }, { "minion", F_SERIF }, { "merriweather", F_SERIF },
+		{ "roboto", F_ROBO },
 	};
 	unsigned i;
 
+	if (!strncasecmp(name, "monotype", 8))		/* not a "mono" one */
+		name += 8;
 	for (i = 0; i < sizeof(known) / sizeof(known[0]); i++)
 		if (strcasestr(name, known[i].part))
 			return known[i].f;
 	return F_SANS;
+}
+
+const char *family_file(int family)
+{
+	return families[family].file;
+}
+
+int family_kind(int family)
+{
+	return families[family].kind;
+}
+
+int family_style(int family, int style)
+{
+	if (families[family].styles >> style & 1)
+		return style;
+	return families[family].styles >> (style & 2) & 1 ? style & 2 : 0;
 }
 
 /* ---------- code page 1252 ---------- */
@@ -79,7 +157,44 @@ static int letter_of(int slot)
 	return slot >= 96 && slot < 128 ? high[slot - 96] : slot + 32;
 }
 
-/* ---------- the TrueType files ---------- */
+/* ---------- the files ---------- */
+
+static u32 le4(const uchar *p)
+{
+	return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24;
+}
+
+/* a part of a family's file: the .ttf (0) or the pictures (1) of a style;
+ * tools/mkofficefonts.py says what is where */
+static const uchar *part(int family, int style, int which, size_t *n)
+{
+	static struct { const uchar *d; size_t n; int tried; } file[NFAMILY];
+	char path[300];
+	const uchar *d;
+	u32 at, len;
+
+	*n = 0;
+	if (family >= NFAMILY)
+		return NULL;
+	if (!file[family].tried) {
+		file[family].tried = 1;
+		snprintf(path, sizeof(path), "%s%s.sxf", OFFICE_DIR, families[family].file);
+		file[family].d = map_file(path, &file[family].n);
+		if (!file[family].d)
+			fprintf(stderr, "No font %s\n", path);
+	}
+	d = file[family].d;
+	if (!d || file[family].n < 68 || memcmp(d, "SXF2", 4))
+		return NULL;
+	at = le4(d + 4 + 16 * style + 8 * which);
+	len = le4(d + 8 + 16 * style + 8 * which);
+	if (!len || at > file[family].n || len > file[family].n - at)
+		return NULL;
+	*n = len;
+	return d + at;
+}
+
+/* ---------- the TrueType fonts ---------- */
 
 struct ttf {
 	const uchar *d;
@@ -119,8 +234,7 @@ static int use(int family, int style)
 	u32 head, maxp, hhea, cmap;
 	int i, n;
 
-	if (family == F_SIGNS)
-		style = 0;
+	style = family_style(family, style);
 	f = &ttfs[family][style];
 	if (f->tried)
 		return f->d != NULL;
@@ -128,13 +242,17 @@ static int use(int family, int style)
 	f->upem = 1000;
 	f->up = 900;
 	f->down = 250;
-	snprintf(path, sizeof(path), "%s%s%s.ttf", family == F_CARL || family == F_CALA ?
-		 OFFICE_DIR : READ_DIR, file_name[family], style_name[style]);
-	f->d = map_file(path, &f->len);
-	if (!f->d) {
-		fprintf(stderr, "No font %s\n", path);
-		return 0;
+	if (families[family].read) {
+		snprintf(path, sizeof(path), "%s%s%s.ttf", READ_DIR, families[family].file,
+			 style_name[style]);
+		f->d = map_file(path, &f->len);
+		if (!f->d)
+			fprintf(stderr, "No font %s\n", path);
+	} else {
+		f->d = part(family, style, 0, &f->len);
 	}
+	if (!f->d)
+		return 0;
 	head = table("head", NULL);
 	maxp = table("maxp", NULL);
 	hhea = table("hhea", NULL);
@@ -158,7 +276,6 @@ static int use(int family, int style)
 			f->cmap = t;
 	}
 	if (!f->cmap || f->nhm < 1 || !f->loca || !f->glyf || !f->hmtx) {
-		unmap_file(f->d, f->len);
 		f->d = NULL;
 		return 0;
 	}
@@ -311,7 +428,6 @@ struct pixfont {
 	const uchar *table;		/* the ready-made ones, or NULL */
 	struct drawn *drawn[32];
 };
-static struct { const uchar *d; size_t n; int tried; } sxf[NFAMILY][4];
 static struct pixfont *pixfonts;
 static long kept;			/* bytes in drawn letters */
 
@@ -321,10 +437,10 @@ struct pixfont *pix_get(int family, int style, int ppem)
 {
 	struct pixfont *p, **pp;
 	const uchar *d;
-	char path[300];
 	size_t n;
 	int i;
 
+	style = family_style(family, style);
 	if (ppem < 2)
 		ppem = 2;
 	if (ppem > 400)
@@ -340,14 +456,7 @@ struct pixfont *pix_get(int family, int style, int ppem)
 	p->style = style;
 	p->ppem = ppem;
 	if (family < NFAMILY) {
-		if (!sxf[family][style].tried) {
-			sxf[family][style].tried = 1;
-			snprintf(path, sizeof(path), "%s%s%s.sxf", OFFICE_DIR,
-				 file_name[family], style_name[style]);
-			sxf[family][style].d = map_file(path, &sxf[family][style].n);
-		}
-		d = sxf[family][style].d;
-		n = sxf[family][style].n;
+		d = part(family, style, 1, &n);
 		for (i = 0; d && i < l2(d + 4) && 16u + 8 * i <= n; i++) {
 			const uchar *e = d + 8 + 8 * i;
 			u32 at = l2(e + 4) | (u32)l2(e + 6) << 16;
