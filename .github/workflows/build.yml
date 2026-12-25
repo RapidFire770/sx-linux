@@ -16,6 +16,13 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
+    # A newer push to the same branch stops the build of the older one. Only
+    # this job: publishing is a job of its own, which nothing stops halfway.
+    # What a stopped build would have brought counts as changed in the next
+    # one, since that compares with the last nightly that was published.
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,10 +69,31 @@ jobs:
           name: sx-linux-sdk.tar.gz
           path: out/sx-linux-sdk.tar.gz
 
+      # the kernel by itself, for the nightly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LINUX
+          path: out/LINUX
+
+  # One at a time and never cancelled: an upload that stops halfway, or two
+  # at once, would leave a nightly with files missing or from two builds.
+  publish:
+    needs: image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: publish-nightly
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
       - name: publish nightly
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release view nightly >/dev/null 2>&1 ||
             gh release create nightly --prerelease --title "SX-Linux nightly" --notes "Latest build of main. Flash with tools/flash-card.sh."
