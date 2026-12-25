@@ -220,7 +220,7 @@ static void read_list_style(struct xml *x, const char *name)
 		d++;
 		if (!strncmp(x->name, "text:list-level-style-", 22) ||
 		    IS(x, "text:outline-level-style")) {
-			int n = (a = att(x, "text:level")) ? atoi(a) - 1 : 0;
+			int n = (a = att(x, "text:level")) ? (int)(atoi(a) - 1u) : 0;
 
 			v = n >= 0 && n < NLEVELS ? &l->v[n] : &spare;
 			v->set = 1;

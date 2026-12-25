@@ -770,7 +770,8 @@ Pitfalls:
   answer to HELLO, says what the server can do.
 - `ui_full` (`SxFullScreen`, `SX_FULL`, server version 2) puts the window's
   frame outside the screen and marks it `SX_WM_PROPS_FULL`, so that sxdesk
-  keeps the taskbar under it.
+  keeps the taskbar under it. While it is on top, the pointer goes away with a
+  key and is back when the mouse is used (`pointer_away` in `win.c`).
 - A user's own Start menu entries are `~/.apps/ID.app`, with the lines of a
   Store package's entry, but `run=` is a shell command; the icon is
   `~/.apps/ID.icon`. sxdesk looks at the folder's time every 3 s.
@@ -897,7 +898,9 @@ those of the window. What goes across them:
   (2026-12-25), on slides with a full HD photo behind them: a typed letter
   610,000, the caret 260,000, a step of a drag 390,000, putting it down 1.7
   million, the next slide in the show 7 million, F5 73 million. A full HD PNG
-  takes 50 to 70 million to read and 20 to scale.
+  takes 50 to 70 million to read and 20 to scale. LibreOffice's templates open
+  in 4 to 15 s at the laptop's speed, those full of photos in 50 to 190 s, most
+  of it for unpacking and scaling the pictures.
 - After a change: `tests/sxoffice/run.sh`, with real files (the test files in
   the python-pptx, odfpy, odfdo and Apache POI sources, LibreOffice's
   templates), then damaged copies through a sanitizer build.

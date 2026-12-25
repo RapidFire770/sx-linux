@@ -326,8 +326,12 @@ list of slides, which gives the slide more room.
 | In the show | Space, Enter or a click goes on, Backspace goes back, Esc ends it |
 | Make a PDF, or print | File > Save as PDF..., or Ctrl+P |
 
-F1 lists more keys. Slides with text and shapes come up in a second or two. A
-large photo takes some seconds the first time it is shown.
+F1 lists more keys. During the show the mouse pointer is hidden until you move
+the mouse.
+
+Most presentations open in 5 to 15 seconds, and the next slide comes up in a
+second or two. Large photos take much longer the first time: a presentation
+full of them can need one to three minutes to open. Smaller pictures help.
 
 Animations, the ways slides come and go, films and sounds are left out, and
 charts from other programs become drawings, whose numbers can't be changed any

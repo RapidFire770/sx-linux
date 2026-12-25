@@ -7,6 +7,7 @@
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
+#define _GNU_SOURCE		/* strchrnul */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

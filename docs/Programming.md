@@ -163,7 +163,8 @@ with it, and fields get wider. `ui_grow(w, 1)` makes something else grow,
 
 `ui_full(win, 1)` gives the window the whole screen, without its title and
 the taskbar, and `ui_full(win, 0)` takes it back. Leave the user a way out,
-such as Esc.
+such as Esc. The mouse pointer goes away there with the next key, and is back
+when the mouse moves.
 
 A program can have several windows. `ui_on_close(win, fn)` asks `fn` before
 the user closes one: return 0 to keep it open ("Save the changes first?").

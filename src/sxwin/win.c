@@ -1075,6 +1075,30 @@ static void pointer_shape(struct win *mw, int x, int y)
 				      t : NULL, x, y));
 }
 
+/*
+ * In a window that has the whole screen (a slide show, a page being typed)
+ * the pointer goes away with the next key and is back when the mouse is used.
+ */
+static int ptr_rest;
+
+void pointer_rest(void)
+{
+	if (!ptr_rest)
+		pointer_moved();
+	ptr_rest = 1;
+}
+
+int pointer_away(void)
+{
+	struct win *w;
+
+	if (!ptr_rest)
+		return 0;
+	for (w = root->child; w && !w->mapped; w = w->sib)
+		;
+	return w && w->full;	/* not with a menu or a dialog over it */
+}
+
 /* the pointer moved to x, y and the buttons are now newb */
 void mouse_event(int x, int y, int newb)
 {
@@ -1086,8 +1110,11 @@ void mouse_event(int x, int y, int newb)
 
 	ptr_x = x;
 	ptr_y = y;
-	if (moved)
-		pointer_moved();
+	if (moved || newb) {
+		if (moved || ptr_rest)
+			pointer_moved();
+		ptr_rest = 0;
+	}
 	if (wm_busy()) {
 		buttons = newb & GR_BUTTON_ANY;
 		if (moved)
@@ -1186,6 +1213,8 @@ void key_event(GR_WINDOW_ID wid, GR_KEY key, GR_KEYMOD mods, int scancode,
 	struct grab *g;
 	GR_EVENT ev;
 
+	if (pressed)
+		pointer_rest();
 	memset(&ev, 0, sizeof(ev));
 	ev.keystroke.type = type;
 	ev.keystroke.rootx = ptr_x;
