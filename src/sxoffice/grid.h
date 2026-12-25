@@ -68,10 +68,12 @@ extern int nframes;
 /* letters into the canvas, for gedit.c and the charts */
 struct ink {
 	u16 *bits;			/* rows of whole words */
+	u16 *more;			/* after them, the low bits of smooth letters */
 	int words, w, h, cap;
+	int soft;			/* there are some */
 };
 void ink_start(struct ink *k, int w, int h);
-struct pixfont;
+struct pixfont *grid_font(int family, int style, int size, int dpi);
 int ink_text(struct ink *k, struct pixfont *f, const u16 *s, int n, int x, int foot);
 void ink_box(struct ink *k, int x, int y, int w, int h, int flip);
 void ink_show(struct ink *k, int x, int y, int colour, int back);

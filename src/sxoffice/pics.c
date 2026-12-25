@@ -70,6 +70,42 @@ int colour_of(int rgb)
 	return best;
 }
 
+/*
+ * The edge of a smooth letter of colour fg on bg, a third (1) or two thirds (2)
+ * of the way from bg to fg: the nearest of the 16, and above all as light as it
+ * should be.
+ */
+int step_of(int fg, int bg, int step)
+{
+	static uchar had[2][16][16];
+	uchar *h = &had[step - 1][fg][bg];
+	int c, best = 0, k, to[3];
+	long bd = 0x7fffffff;
+
+	if (*h)
+		return *h - 1;
+	for (k = 0; k < 3; k++) {
+		int a = rgb_of[fg] >> (16 - 8 * k) & 255, b = rgb_of[bg] >> (16 - 8 * k) & 255;
+
+		to[k] = (a * step + b * (3 - step)) / 3;
+	}
+	for (c = 0; c < 16; c++) {
+		int r = to[0] - (rgb_of[c] >> 16 & 255), g = to[1] - (rgb_of[c] >> 8 & 255);
+		int b = to[2] - (rgb_of[c] & 255), l = (5 * r + 9 * g + 2 * b) / 16;
+		long d = 2L * l * l + (long)r * r + (long)g * g + (long)b * b;
+
+		if (d < bd) {
+			bd = d;
+			best = c;
+		}
+	}
+	/* a red letter doesn't get a grey edge inside */
+	if (step == 2 && (best == 7 || best == 8) && fg != 0 && fg != 7 && fg != 8 && fg != 15)
+		best = fg;
+	*h = best + 1;
+	return best;
+}
+
 int pict_through;
 
 static struct pict *all;

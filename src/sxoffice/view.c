@@ -17,15 +17,15 @@
  *
  * A line of text is put together here, a bit a pixel, from the ready
  * pictures of its letters, and goes to the display server in one piece, one
- * for each colour. The layout is made for paper; on the screen a word starts
- * at the pixel nearest to its place, and its letters keep the widths that
- * their pictures were made for, or the text would look uneven.
+ * for each colour (and each grey, when the letters are smooth). Where the
+ * letters stand is place.c's part.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
 #include <stdlib.h>
 #include <string.h>
 #include "nano-X.h"
+#include "app.h"
 #include "view.h"
 #include "place.h"
 
@@ -109,11 +109,12 @@ static int ax, ay, aw, ah;
 static int scx, scy;			/* what is at the window's corner */
 static int over;			/* lines under one another touch */
 
-static GR_COLOR rgb(int c)
-{
-	int v = rgb_of[c];
+static int sel_fg, sel_bg;		/* the selection's colours */
 
-	return GR_RGB(v >> 16, v >> 8 & 255, v & 255);
+/* the server's colours as one of the 16 */
+static int colour_here(GR_COLOR c)
+{
+	return colour_of((c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255));
 }
 
 /* a box of one of ui_fill()'s colours, only in the part that is painted */
@@ -133,22 +134,53 @@ static void fill(int c, int x, int y, int w, int h)
 		ui_fill(view, c, x, y, x1 - x, y1 - y);
 }
 
-static u16 *bits;
+/* a line's letters, a bit a pixel; more: the low bits of smooth ones, right
+ * after the others */
+static u16 *bits, *more;
 static int bits_cap;
 
-/* the letters of one colour; solid: with the ground, one colour too */
-static void blot(int colour, int solid)
+/* put a letter's rows of bytes into the line's words */
+static void stamp(const uchar *s, int wide, int n, u16 *d, int words, int sh)
 {
-	int x0 = 1 << 30, x1 = -(1 << 30), i, words, r;
-	int y0 = ln.top - over, high = ln.high + 2 * over;
+	if (wide <= 2) {
+		for (; n > 0; n--, d += words, s += wide) {
+			u32 v = (u32)(s[0] << 8 | (wide == 2 ? s[1] : 0)) << 16 >> sh;
+
+			d[0] |= v >> 16;
+			if ((u16)v)
+				d[1] |= v;
+		}
+		return;
+	}
+	for (; n > 0; n--, d += words, s += wide) {
+		int k;
+
+		for (k = 0; k < wide; k += 2) {
+			u32 v = (u32)(s[k] << 8 | (k + 1 < wide ? s[k + 1] : 0)) << 16 >> sh;
+
+			d[k >> 1] |= v >> 16;
+			if ((u16)v)
+				d[(k >> 1) + 1] |= v;
+		}
+	}
+}
+
+/* the letters of one colour on one ground; solid: with the ground */
+static void blot(int colour, int back, int solid)
+{
+	int x0 = 1 << 30, x1 = -(1 << 30), i, words, fg, bg, all;
+	int y0 = ln.top - over, high = ln.high + 2 * over, x, w, soft = 0;
+	GR_WINDOW_ID win = ui_window_id(view);
 	struct glyph g;
 
 	for (i = 0; i < ninks; i++) {
 		struct ink *o = &ink[i];
 
-		if (o->colour != colour)
+		if (o->colour != colour || o->back != back)
 			continue;
-		pix_glyph(o->f, o->c | o->hi << 16, &g);
+		ink_glyph(o, &g);
+		if (g.more)
+			soft = 1;
 		if (o->x + g.left < x0)
 			x0 = o->x + g.left;
 		if (o->x + g.left + g.w > x1)
@@ -161,65 +193,51 @@ static void blot(int colour, int solid)
 	if (x0 >= x1 || high < 1)
 		return;
 	words = (x1 - x0 + 15) >> 4;
-	if (words * high + 1 > bits_cap) {
-		bits_cap = words * high + 1;
+	all = words * high;
+	if (2 * all + 1 > bits_cap) {
+		bits_cap = 2 * all + 1;
 		bits = xrealloc(bits, bits_cap * sizeof(*bits));
 	}
-	memset(bits, 0, words * high * sizeof(*bits));
+	more = bits + all;
+	memset(bits, 0, (all << soft) * sizeof(*bits));
 	for (i = 0; i < ninks; i++) {
 		struct ink *o = &ink[i];
-		const uchar *s;
-		int x, y, wide, sh, a, b;
-		u16 *d;
+		int y, wide, a, b;
+		long at;
 
-		if (o->colour != colour)
+		if (o->colour != colour || o->back != back)
 			continue;
-		pix_glyph(o->f, o->c | o->hi << 16, &g);
+		ink_glyph(o, &g);
 		x = o->x + g.left - x0;
 		y = o->foot - g.top - y0;
 		if (x < 0 || x + g.w > x1 - x0)
 			continue;
 		wide = (g.w + 7) >> 3;
-		s = g.bits;
 		a = 0;
 		b = g.h;
 		if (y < 0)
 			a = -y;
 		if (y + b > high)
 			b = high - y;
-		s += a * wide;
-		d = bits + (y + a) * words + (x >> 4);
-		sh = x & 15;
-		if (wide <= 2) {
-			for (r = a; r < b; r++, d += words, s += wide) {
-				u32 v = (u32)(s[0] << 8 | (wide == 2 ? s[1] : 0)) << 16 >> sh;
-
-				d[0] |= v >> 16;
-				if ((u16)v)
-					d[1] |= v;
-			}
-		} else {
-			for (r = a; r < b; r++, d += words, s += wide) {
-				int k;
-
-				for (k = 0; k < wide; k += 2) {
-					u32 v = (u32)(s[k] << 8 | (k + 1 < wide ? s[k + 1] : 0))
-						<< 16 >> sh;
-
-					d[k >> 1] |= v >> 16;
-					if ((u16)v)
-						d[(k >> 1) + 1] |= v;
-				}
-			}
-		}
+		if (a >= b)
+			continue;
+		at = (long)(y + a) * words + (x >> 4);
+		stamp(g.bits + a * wide, wide, b - a, bits + at, words, x & 15);
+		if (soft)
+			stamp((g.more ? g.more : g.bits) + a * wide, wide, b - a,
+			      more + at, words, x & 15);
 	}
-	GrSetGCForeground(gc, colour == SELECTED ? GrGetSysColor(GR_COLOR_ACTIVECAPTIONTEXT) :
-			  rgb(colour));
-	GrSetGCUseBackground(gc, solid >= 0);
-	if (solid >= 0)
-		GrSetGCBackground(gc, rgb(solid));
-	GrBitmap(ui_window_id(view), gc, x0 - scx, y0 - scy, x1 - x0, high, bits);
-	GrSetGCUseBackground(gc, GR_FALSE);	/* the library's GC */
+	x = x0 - scx;
+	w = x1 - x0;
+	y0 -= scy;
+	if (colour == SELECTED) {
+		fg = sel_fg;
+		bg = sel_bg;
+	} else {
+		fg = colour;
+		bg = back;
+	}
+	letters_show(win, x, y0, w, high, bits, soft ? more : NULL, fg, bg, solid);
 }
 
 static int ground_of(const struct para *p)
@@ -313,7 +331,6 @@ static void draw_line(struct story *s, int i, int l, int x, int y)
 	struct para *p = s->p[i];
 	int top = origin + px(y), high = down(p->l[l].h), sp = pars[p->par].line, k, c, only;
 	int rx = ax, ry = ay, rw = aw, rh = ah;
-	unsigned done = 0;
 
 	over = sp < 0 || sp < 100 ? high / 3 + 1 : 0;
 	if (top + high + over <= ay || top - over >= ay + ah)
@@ -339,10 +356,16 @@ static void draw_line(struct story *s, int i, int l, int x, int y)
 	}
 	c = ground_of(p);
 	for (k = 0; k < ninks; k++)
-		if (!(done >> ink[k].colour & 1)) {
-			blot(ink[k].colour, done || ln.grounds || over ? -1 : c);
-			done |= 1u << ink[k].colour;
-		}
+		if (ink[k].back == NO_BACK)
+			ink[k].back = c;
+	for (k = 0; k < ninks; k++) {
+		int n = k;
+
+		while (--n >= 0 && (ink[n].colour != ink[k].colour || ink[n].back != ink[k].back))
+			;
+		if (n < 0)
+			blot(ink[k].colour, ink[k].back, !k && !ln.grounds && !over);
+	}
 	if (!only) {
 		pass = 1;
 		line_pieces(p, l, extras);
@@ -472,6 +495,10 @@ static void paint(int x, int y, int w, int h)
 	int pg;
 
 	beam_off();
+	if (pos_cmp(caret, mark)) {
+		sel_fg = colour_here(GrGetSysColor(GR_COLOR_ACTIVECAPTIONTEXT));
+		sel_bg = colour_here(GrGetSysColor(GR_COLOR_ACTIVECAPTION));
+	}
 	ax = x;
 	ay = y;
 	aw = w;

@@ -181,6 +181,8 @@ int slot_of(int c);		/* 0 to 223: in code page 1252; -1 */
 /* the same letters as pictures, ppem pixels high */
 struct glyph {
 	const uchar *bits;		/* rows of whole bytes, black is 1 */
+	const uchar *more;		/* smooth letters: the low bits of the steps
+					 * 0 to 3 from nothing to black; or NULL */
 	short left, top;		/* from the pen's place, up */
 	short w, h;			/* pixels */
 	short adv;
@@ -188,6 +190,12 @@ struct glyph {
 struct pixfont;
 struct pixfont *pix_get(int family, int style, int ppem);
 void pix_glyph(struct pixfont *f, int c, struct glyph *g);
+int pix_fit(int family, int style, int em16);	/* the size that suits text */
+/* smooth letters, with greys along their edges, em16 / 16 pixels high. They
+ * may stand at a quarter of a pixel; their advance is a whole one all the same */
+extern int smooth_text;			/* that is what the user wants */
+struct pixfont *pix_smooth(int family, int style, int em16);
+void pix_glyph_at(struct pixfont *f, int c, int quarter, struct glyph *g);
 void pix_trim(void);		/* between two drawings: not too much kept */
 
 /* for PDF: the font file, and the letters in it. A letter that a family
@@ -244,6 +252,7 @@ void pict_dots(const struct pict *p, int *x, int *y);	/* an inch */
 /* 4 x 4 pixels of the 16 colours that look like this one together */
 void mix_rgb(int rgb, uchar out[16]);
 int colour_of(int rgb);			/* the nearest of the 16 */
+int step_of(int fg, int bg, int step);	/* a smooth letter's edge */
 extern const int rgb_of[16];
 
 /* ---- pdfw.c ---- */

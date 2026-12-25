@@ -7,7 +7,62 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "nano-X.h"
 #include "app.h"
+
+/* ---------- letters on the screen ---------- */
+
+static GR_COLOR rgb(int c)
+{
+	int v = rgb_of[c & 15];
+
+	return GR_RGB(v >> 16, v >> 8 & 255, v & 255);
+}
+
+void letters_show(unsigned long win, int x, int y, int w, int h, unsigned short *bits,
+		  unsigned short *more, int fg, int bg, int solid)
+{
+	GR_GC_ID gc = ui_gc();
+	int i, n = ((w + 15) >> 4) * h;
+
+	GrSetGCForeground(gc, rgb(fg));
+	GrSetGCUseBackground(gc, solid);
+	if (solid)
+		GrSetGCBackground(gc, rgb(bg));
+	GrBitmap(win, gc, x, y, w, h, bits);
+	GrSetGCUseBackground(gc, GR_FALSE);	/* it is the library's GC */
+	if (!more)
+		return;
+	if (solid && !fg && bg == 15) {
+		/*
+		 * Black on white, nearly everything there is: the two darker
+		 * steps are black now, and the bit that makes grey of black
+		 * and light grey of white is turned round along the edges. So
+		 * it takes two pictures instead of three.
+		 */
+		for (i = 0; i < n; i++)
+			more[i] ^= bits[i];
+		GrSetGCMode(gc, GR_MODE_XOR);
+		GrSetGCForeground(gc, rgb(8));
+		GrBitmap(win, gc, x, y, w, h, more);
+		GrSetGCMode(gc, GR_MODE_COPY);
+		return;
+	}
+	for (i = 0; i < n; i++) {
+		int v = bits[i];
+
+		bits[i] = v & ~more[i];
+		more[i] &= ~v;
+	}
+	if (step_of(fg, bg, 2) != fg) {
+		GrSetGCForeground(gc, rgb(step_of(fg, bg, 2)));
+		GrBitmap(win, gc, x, y, w, h, bits);
+	}
+	if (step_of(fg, bg, 1) != bg) {
+		GrSetGCForeground(gc, rgb(step_of(fg, bg, 1)));
+		GrBitmap(win, gc, x, y, w, h, more);
+	}
+}
 
 /* ---------- lengths ---------- */
 

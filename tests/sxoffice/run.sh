@@ -85,6 +85,8 @@ one() {				# NUMBER DOCUMENT (.ods, .odp: an empty one)
 	*)	file=$d/$(basename "$2")
 		cp "$2" "$file";;
 	esac
+	# every other window has the crisp letters
+	echo "smooth=$(($1 % 2))" > "$d/.$prog.conf"
 	"$tmp/src/sxwin/sxwin" -p "$tmp/src/sxoffice/$prog" ${file:+"$file"} > "$d/log" 2>&1 &
 	server=$!
 	sleep 2

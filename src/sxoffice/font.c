@@ -202,6 +202,8 @@ struct ttf {
 	int tried;
 	u32 loca, glyf, glyf_len, hmtx, cmap;
 	int longloca, nglyphs, nhm, upem, up, down, gap;
+	int xhigh, capital, round;	/* how high x and H are, and how far an o
+					 * reaches past the line; -1: not looked up */
 };
 static struct ttf ttfs[NFAMILY + 1][4];
 static struct ttf *f;			/* the one that is used now */
@@ -264,6 +266,7 @@ static int use(int family, int style)
 		f->upem = g16(head + 18);
 	f->longloca = g16(head + 50);
 	f->nglyphs = g16(maxp + 4);
+	f->xhigh = -1;
 	f->up = gs16(hhea + 4);
 	f->down = -gs16(hhea + 6);
 	f->gap = gs16(hhea + 8);
@@ -420,42 +423,65 @@ int face_width(struct face *a, int c)
 struct drawn {				/* one that was drawn here */
 	struct drawn *next;
 	int c;
-	struct glyph g;
+	struct glyph g[];		/* smooth ones: at each quarter of a pixel */
 };
 struct pixfont {
 	struct pixfont *next;
-	int family, style, ppem;
+	int family, style, ppem;	/* ppem: 16ths of a pixel if smooth */
+	int smooth;			/* so many places in a pixel, 1 or 4; or 0 */
+	short from[2], to[2];		/* heights that come to a whole pixel, in
+					 * the font's units and in 1/256 pixel */
 	const uchar *table;		/* the ready-made ones, or NULL */
 	struct drawn *drawn[32];
 };
 static struct pixfont *pixfonts;
+int smooth_text = 1;
+
+/* so much of a pixel (65536) has to be covered for each step to black */
+#define CUT1	10800
+#define CUT2	30000
+#define CUT3	50000
 static long kept;			/* bytes in drawn letters */
 
 static int l2(const uchar *p) { return p[0] | p[1] << 8; }
 
-struct pixfont *pix_get(int family, int style, int ppem)
+/* the font, new or not: a new one has no table yet */
+static struct pixfont *pix_find(int family, int style, int ppem, int smooth, int *new)
 {
 	struct pixfont *p, **pp;
+
+	*new = 0;
+	for (pp = &pixfonts; (p = *pp); pp = &p->next)
+		if (p->ppem == ppem && p->family == family && p->style == style &&
+		    p->smooth == smooth) {
+			*pp = p->next;
+			p->next = pixfonts;
+			return pixfonts = p;
+		}
+	*new = 1;
+	p = xalloc(sizeof(*p));
+	p->family = family;
+	p->style = style;
+	p->ppem = ppem;
+	p->smooth = smooth;
+	p->next = pixfonts;
+	return pixfonts = p;
+}
+
+struct pixfont *pix_get(int family, int style, int ppem)
+{
+	struct pixfont *p;
 	const uchar *d;
 	size_t n;
-	int i;
+	int i, new;
 
 	style = family_style(family, style);
 	if (ppem < 2)
 		ppem = 2;
 	if (ppem > 400)
 		ppem = 400;
-	for (pp = &pixfonts; (p = *pp); pp = &p->next)
-		if (p->ppem == ppem && p->family == family && p->style == style) {
-			*pp = p->next;
-			p->next = pixfonts;
-			return pixfonts = p;
-		}
-	p = xalloc(sizeof(*p));
-	p->family = family;
-	p->style = style;
-	p->ppem = ppem;
-	if (family < NFAMILY) {
+	p = pix_find(family, style, ppem, 0, &new);
+	if (new && family < NFAMILY) {
 		d = part(family, style, 1, &n);
 		for (i = 0; d && i < l2(d + 4) && 16u + 8 * i <= n; i++) {
 			const uchar *e = d + 8 + 8 * i;
@@ -465,8 +491,38 @@ struct pixfont *pix_get(int family, int style, int ppem)
 				p->table = d + at;
 		}
 	}
-	p->next = pixfonts;
-	return pixfonts = p;
+	return p;
+}
+
+/*
+ * The ready pictures' letters are whole pixels wide, and at some sizes most
+ * of them are wider than on paper: then the words run into each other. This
+ * is the size to take instead, a pixel smaller, where the letters of ordinary
+ * text find room. em16 is the size on paper in 16ths of a pixel.
+ */
+int pix_fit(int family, int style, int em16)
+{
+	/* how often each is there in a piece of English text */
+	static const char often[] = " etaoinshrdlucmfwygpb";
+	static const uchar times[] = { 44, 25, 18, 16, 15, 14, 14, 13, 12, 12, 9, 8, 6, 6, 5, 4,
+		5, 4, 4, 4, 3 };
+	int size = (em16 + 8) >> 4, i, pix = 0, paper = 0;
+	struct pixfont *p = pix_get(family, style, size);
+	struct glyph g;
+
+	if (size < 7)
+		return size;
+	for (i = 0; often[i]; i++) {
+		pix_glyph(p, often[i], &g);
+		/* a space should be seen as one */
+		pix += (i || g.adv > (size + 1) / 3 ? g.adv : (size + 1) / 3) * times[i];
+	}
+	use(family, p->style);
+	for (i = 0; often[i]; i++)
+		paper += advance(glyph_of(often[i])) * times[i];
+	if ((long long)pix * 16 * f->upem > (long long)paper * em16)
+		size--;
+	return size;
 }
 
 void pix_trim(void)
@@ -475,7 +531,7 @@ void pix_trim(void)
 	struct drawn *d;
 	int i;
 
-	if (kept < 200000)
+	if (kept < 400000)
 		return;
 	while ((p = pixfonts)) {
 		pixfonts = p->next;
@@ -498,10 +554,11 @@ static int *acc, aw, ah;
 /* points are in 1/256ths of a pixel */
 static void line(int x0, int y0, int x1, int y1)
 {
-	int dir = 1, y, xt;
+	int dir = 1, y, xt, small;
 
 	if (y0 == y1)
 		return;
+	small = abs(y1 - y0) < 1 << 15 && abs(x1 - x0) < 1 << 16;
 	if (y0 > y1) {
 		int t = x0; x0 = x1; x1 = t;
 		t = y0; y0 = y1; y1 = t;
@@ -512,7 +569,8 @@ static void line(int x0, int y0, int x1, int y1)
 		int ya = y * 256 > y0 ? y * 256 : y0;
 		int yb = (y + 1) * 256 < y1 ? (y + 1) * 256 : y1, d = (yb - ya) * dir;
 		int xe = yb == y1 ? x1 :
-			x0 + (int)((long long)(yb - y0) * (x1 - x0) / (y1 - y0));
+			x0 + (small ? (yb - y0) * (x1 - x0) / (y1 - y0) :
+			      (int)((long long)(yb - y0) * (x1 - x0) / (y1 - y0)));
 		int xa = xt < xe ? xt : xe, xb = xt < xe ? xe : xt, i, had = 0, w;
 		int *a;
 
@@ -529,7 +587,7 @@ static void line(int x0, int y0, int x1, int y1)
 			/* the part of it in column i: how high, and how far in */
 			int l = i << 8 > xa ? i << 8 : xa;
 			int r = (i + 1) << 8 < xb ? (i + 1) << 8 : xb;
-			int part = r >= xb ? d - had : (int)((long long)d * (r - l) / w);
+			int part = r >= xb ? d - had : d * (r - l) / w;
 			int in = 512 - (l + r - 2 * (i << 8));	/* 0..512 */
 
 			a[i] += part * in / 2;
@@ -551,19 +609,57 @@ static void quad(int x0, int y0, int x1, int y1, int x2, int y2)
 	for (i = 1; i <= n; i++) {
 		int u = n - i, nx, ny;
 
-		nx = (int)((long long)(u * u) * x0 + 2LL * u * i * x1 + (long long)(i * i) * x2) / (n * n);
-		ny = (int)((long long)(u * u) * y0 + 2LL * u * i * y1 + (long long)(i * i) * y2) / (n * n);
+		nx = (u * u * x0 + 2 * u * i * x1 + i * i * x2) / (n * n);
+		ny = (u * u * y0 + 2 * u * i * y1 + i * i * y2) / (n * n);
 		line(x, y, nx, ny);
 		x = nx;
 		y = ny;
 	}
 }
 
-static int g_size, g_x, g_y;
+static int g_x, g_y;			/* where the pen is */
+static int g_mx, g_my;			/* 1/256 pixels to a unit, times 65536 */
+static const struct pixfont *g_snap;	/* a smooth font: see height() */
+static int g_first;			/* the first of its heights that counts */
 
-static int sc(int v)
+/* v wide pixels are 256 v, for letters of em (1/256 pixels) */
+static int units_to(int em)
 {
-	return (int)((long long)v * g_size * 256 / f->upem);
+	return (int)(((long long)em << 16) / f->upem);
+}
+
+static int sc(int v, int m)
+{
+	return (int)(((long long)v * m + 32768) >> 16);
+}
+
+/*
+ * How high a point is. The line that letters stand on, the top of an x and
+ * that of a capital come to whole pixels, and what is round doesn't reach past
+ * them, or every letter had a grey shadow above and below.
+ */
+static int height(int v)
+{
+	const struct pixfont *p = g_snap;
+	int i, a = 0, at = 0;
+
+	if (!p)
+		return sc(v, g_my);
+	if (v <= 0)
+		return v >= -f->round ? 0 : sc(v, g_my);
+	for (i = g_first; i < 2; i++) {
+		int b = p->from[i];
+
+		if (b <= a)
+			continue;
+		if (v < b)
+			return at + (v - a) * (p->to[i] - at) / (b - a);
+		if (v <= b + f->round)
+			return p->to[i];
+		a = b + f->round;
+		at = p->to[i];
+	}
+	return at + sc(v - a, g_my);
 }
 
 struct point { short x, y, on; };
@@ -643,8 +739,8 @@ static void outline(int g, int dx, int dy, int depth)
 		}
 		t[i].y = v;
 	}
-#define X(k)	(g_x + sc(t[k].x + dx))
-#define Y(k)	(g_y - sc(t[k].y + dy))
+#define X(k)	(g_x + sc(t[k].x + dx, g_mx))
+#define Y(k)	(g_y - height(t[k].y + dy))
 	for (i = 0; i < nc; i++) {
 		int end = g16(p + 2 * i), k, m, x0, y0, x, y, cx = 0, cy = 0, have = 0;
 
@@ -715,7 +811,8 @@ static struct drawn *draw(struct pixfont *p, int c)
 	aw = 2 * size + 8;
 	ah = up + size / 2 + 2;
 	acc = xalloc((size_t)aw * ah * sizeof(*acc));
-	g_size = size;
+	g_mx = g_my = units_to(size << 8);
+	g_snap = NULL;
 	g_x = (size / 2 + 2) << 8;
 	g_y = up << 8;
 	outline(g, 0, 0, 0);
@@ -752,16 +849,16 @@ static struct drawn *draw(struct pixfont *p, int c)
 	if (x0 >= x1)
 		x0 = x1 = y0 = y1 = 0;
 	wide = (x1 - x0 + 7) / 8;
-	d = xalloc(sizeof(*d) + (size_t)wide * (y1 - y0) + 1);
-	kept += sizeof(*d) + wide * (y1 - y0);
-	o = (uchar *)(d + 1);
+	d = xalloc(sizeof(*d) + sizeof(d->g[0]) + (size_t)wide * (y1 - y0) + 1);
+	kept += sizeof(*d) + sizeof(d->g[0]) + wide * (y1 - y0);
+	o = (uchar *)(d->g + 1);
 	d->c = c;
-	d->g.bits = o;
-	d->g.left = x0 - (size / 2 + 2);
-	d->g.top = up - y0;
-	d->g.w = x1 - x0;
-	d->g.h = y1 - y0;
-	d->g.adv = (advance(g) * size + f->upem / 2) / f->upem;
+	d->g[0].bits = o;
+	d->g[0].left = x0 - (size / 2 + 2);
+	d->g[0].top = up - y0;
+	d->g[0].w = x1 - x0;
+	d->g[0].h = y1 - y0;
+	d->g[0].adv = (advance(g) * size + f->upem / 2) / f->upem;
 	for (y = y0; y < y1; y++, o += wide)
 		for (x = x0; x < x1; x++)
 			if (acc[(size_t)y * aw + x])
@@ -776,10 +873,15 @@ void pix_glyph(struct pixfont *p, int c, struct glyph *g)
 	struct drawn *d;
 	int s = slot_of(c);
 
+	if (p->smooth) {
+		pix_glyph_at(p, c, 0, g);
+		return;
+	}
 	if (p->table && (s >= 0 || (c = other(c), s = slot_of(c)) >= 0)) {
 		const uchar *e = p->table + 7 * s;
 
 		g->bits = p->table + 224 * 7 + l2(e);
+		g->more = NULL;
 		g->adv = e[2];
 		g->left = (signed char)e[3];
 		g->top = (signed char)e[4];
@@ -789,11 +891,189 @@ void pix_glyph(struct pixfont *p, int c, struct glyph *g)
 	}
 	for (d = p->drawn[c & 31]; d; d = d->next)
 		if (d->c == c) {
-			*g = d->g;
+			*g = d->g[0];
 			return;
 		}
 	d = draw(p, c);
 	d->next = p->drawn[c & 31];
 	p->drawn[c & 31] = d;
-	*g = d->g;
+	*g = d->g[0];
+}
+
+/* ---------- smooth ones ---------- */
+
+/* the box around a letter: left, down, right, up */
+static int box_of(int g, int *b)
+{
+	u32 at, end;
+	int i;
+
+	if (!f->d || g < 0 || g >= f->nglyphs)
+		return 0;
+	at = f->longloca ? g32(f->loca + 4 * g) : (u32)g16(f->loca + 2 * g) * 2;
+	end = f->longloca ? g32(f->loca + 4 * g + 4) : (u32)g16(f->loca + 2 * g + 2) * 2;
+	if (end <= at || at >= f->glyf_len)
+		return 0;
+	for (i = 0; i < 4; i++)
+		b[i] = gs16(f->glyf + at + 2 + 2 * i);
+	return b[0] <= b[2] && b[1] <= b[3];
+}
+
+struct pixfont *pix_smooth(int family, int style, int em16)
+{
+	struct pixfont *p;
+	int new, i, b[4];
+
+	style = family_style(family, style);
+	if (em16 < 2 * 16)
+		em16 = 2 * 16;
+	if (em16 > 400 * 16)
+		em16 = 400 * 16;
+	/* big ones needn't stand so exactly */
+	p = pix_find(family, style, em16, em16 > 40 * 16 ? 1 : 4, &new);
+	if (!new || em16 > 60 * 16)
+		return p;
+	use(family, style);
+	if (f->xhigh < 0) {
+		f->xhigh = box_of(glyph_of('x'), b) ? b[3] : 0;
+		f->capital = box_of(glyph_of('H'), b) ? b[3] : 0;
+		f->round = box_of(glyph_of('o'), b) ? b[3] - f->xhigh : 0;
+		if (f->round < -b[1])
+			f->round = -b[1];
+		if (f->round < 0 || f->round > f->upem / 30)
+			f->round = f->upem / 60;
+	}
+	p->from[0] = f->xhigh;
+	p->from[1] = f->capital;
+	for (i = 0; i < 2; i++) {
+		p->to[i] = (sc(p->from[i], units_to(em16 << 4)) + 128) & ~255;
+		if (p->to[i] < 256)
+			p->from[i] = 0;
+	}
+	return p;
+}
+
+/*
+ * A letter in four steps from nothing to black, at each quarter of a pixel:
+ * two bits for each pixel, the high ones in bits and the low ones in more. It
+ * is drawn once, four times as wide, and each picture adds up other fours.
+ */
+static struct drawn *draw_smooth(struct pixfont *p, int c)
+{
+	int n = p->smooth, fam = real_family(p->family, c), g = ttf_glyph(fam, p->style, c);
+	int b[4], x, y, k, left = 0, w = 0, h = 0, up = 0, wide = 0, size = 0, i, y0 = -1, y1 = 0;
+	int cut1 = CUT1 * n, cut2 = CUT2 * n, cut3 = CUT3 * n;
+	struct drawn *d;
+	uchar *o;
+
+	g_my = units_to(p->ppem << 4);
+	g_mx = g_my * n;
+	if (box_of(g, b)) {
+		left = (sc(b[0], g_my) >> 8) - 1;
+		w = (sc(b[2], g_my) >> 8) + 2 - left + 1;
+		up = (sc(b[3], g_my) >> 8) + 2;
+		h = up - (sc(b[1], g_my) >> 8) + 1;
+		if (w > 1200)
+			w = 1200;
+		if (h > 1200)
+			h = 1200;
+		wide = (w + 7) >> 3;
+		size = 2 * wide * h;
+	}
+	i = sizeof(*d) + n * (sizeof(d->g[0]) + size);
+	d = xalloc(i + 1);
+	kept += i;
+	d->c = c;
+	for (k = 0; k < n; k++)
+		d->g[k].adv = (sc(advance(g), g_my) + 128) >> 8;
+	if (!size)
+		return d;
+	aw = (w + 1) * n + 2;
+	ah = h;
+	acc = xalloc((size_t)aw * ah * sizeof(*acc));
+	g_x = -left * n * 256;
+	g_y = up * 256;
+	g_snap = fam == p->family ? p : NULL;
+	g_first = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+	outline(g, 0, 0, 0);
+	o = (uchar *)(d->g + n);
+	for (k = 0; k < n; k++, o += 2 * wide * h) {
+		d->g[k].bits = o;
+		d->g[k].more = o + wide * h;
+		d->g[k].left = left;
+		d->g[k].top = up;
+		d->g[k].w = w;
+		d->g[k].h = h;
+	}
+	for (y = 0; y < h; y++) {
+		int *a = acc + (size_t)y * aw, sum = 0, all = 0;
+
+		/* a[x]: all that is covered left of x */
+		for (x = 0; x < aw; x++) {
+			int v = sum += a[x];
+
+			a[x] = all;
+			all += v < 0 ? -v : v;
+		}
+		if (!all)
+			continue;
+		if (y0 < 0)
+			y0 = y;
+		y1 = y + 1;
+		for (k = 0; k < n; k++) {
+			uchar *hi = (uchar *)d->g[k].bits + y * wide;
+			uchar *lo = (uchar *)d->g[k].more + y * wide;
+			const int *q = a + n - k, *e = a + aw;
+			int was = 0, m = 0x80;
+
+			for (x = 0; x < w && q < e; x++, q += n) {
+				int v = *q - was;
+
+				was = *q;
+				if (v >= cut1) {
+					if (v < cut2)
+						*lo |= m;
+					else
+						*hi |= m;
+					if (v >= cut3)
+						*lo |= m;
+				}
+				if (!(m >>= 1)) {
+					m = 0x80;
+					hi++;
+					lo++;
+				}
+			}
+		}
+	}
+	/* without the empty rows */
+	for (k = 0; k < n; k++) {
+		struct glyph *q = &d->g[k];
+
+		q->h = y1 > y0 && y0 >= 0 ? y1 - y0 : 0;
+		q->bits += y0 > 0 ? y0 * wide : 0;
+		q->more += y0 > 0 ? y0 * wide : 0;
+		q->top -= y0 > 0 ? y0 : 0;
+	}
+	free(acc);
+	acc = NULL;
+	return d;
+}
+
+void pix_glyph_at(struct pixfont *p, int c, int quarter, struct glyph *g)
+{
+	struct drawn *d;
+
+	if (!p->smooth) {
+		pix_glyph(p, c, g);
+		return;
+	}
+	for (d = p->drawn[c & 31]; d && d->c != c; d = d->next)
+		;
+	if (!d) {
+		d = draw_smooth(p, c);
+		d->next = p->drawn[c & 31];
+		p->drawn[c & 31] = d;
+	}
+	*g = d->g[p->smooth == 1 ? 0 : quarter];
 }

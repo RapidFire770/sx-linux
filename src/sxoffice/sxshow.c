@@ -246,6 +246,14 @@ DO(c_list_on, show_list(!show_list(-1)); ui_set_setting_int("list", show_list(-1
 DO(c_zoom_in, zoom_step(1))
 DO(c_zoom_out, zoom_step(-1))
 DO(c_zoom_fit, set_zoom(0))
+static void c_smooth(struct ui *w)
+{
+	(void)w;
+	smooth_text = !smooth_text;
+	ui_set_setting_int("smooth", smooth_text);
+	slide_new_view();
+}
+
 DO(c_zoom_100, set_zoom(100))
 DO(c_notes, panel_page(PS_NOTES); show_buttons())
 
@@ -397,7 +405,7 @@ static struct ui_item m_edit[] = {
 	{ "Replace...", "Ctrl+H", c_replace, 0, 0 },
 	UI_END
 };
-enum { MV_TOOLS, MV_PANEL, MV_LIST, MV_FULL, MV_FIT = 7 };
+enum { MV_TOOLS, MV_PANEL, MV_LIST, MV_FULL, MV_FIT = 7, MV_SMOOTH = 9 };
 static struct ui_item m_view[] = {
 	{ "Tool Bar", "F2", press_tools, 0, 0 },
 	{ "Side Panel", "F4", press_panel, 0, 0 },
@@ -408,6 +416,7 @@ static struct ui_item m_view[] = {
 	{ "Smaller", "Ctrl+-", c_zoom_out, 0, 0 },
 	{ "Whole Slide", 0, c_zoom_fit, 0, 0 },
 	{ "Full Size", 0, c_zoom_100, 0, 0 },
+	{ "Smooth Letters", 0, c_smooth, 0, 0 },
 	UI_LINE,
 	{ "Speaker's Notes", 0, c_notes, 0, 0 },
 	UI_END
@@ -590,6 +599,7 @@ static void menus(struct ui *w)
 	flag(&m_view[MV_LIST], show_list(-1), UI_TICK);
 	flag(&m_view[MV_FULL], full, UI_TICK);
 	flag(&m_view[MV_FIT], !view_zoom, UI_TICK);
+	flag(&m_view[MV_SMOOTH], smooth_text, UI_TICK);
 	flag(&m_insert[MI_LINK], !on && !npicks, UI_OFF);
 	for (i = MI_SIGN; i <= MI_NUMBER; i++)
 		flag(&m_insert[i], !on, UI_OFF);
@@ -787,6 +797,7 @@ int main(int argc, char **argv)
 		return status;
 	metric = ui_setting_int("metric", 0);
 	view_zoom = ui_setting_int("zoom", 0);
+	smooth_text = ui_setting_int("smooth", 1);
 	app_window(620, 400);
 	ui_menu(win, "File", m_file);
 	ui_menu(win, "Edit", m_edit);

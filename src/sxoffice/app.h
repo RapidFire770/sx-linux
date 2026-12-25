@@ -74,6 +74,12 @@ void app_buttons(int wide);		/* in the menu bar, after its menus */
 int app_run(int argc, char **argv);	/* the file it was started with, and on */
 /* ---- parts.c ---- */
 
+/* Rows of whole words with letters, on the screen: bits, and more after them
+ * for smooth ones, or NULL. fg and bg are of the 16; solid: the ground too, or
+ * bg only says what is there already. The words are changed. */
+void letters_show(unsigned long window, int x, int y, int w, int h, unsigned short *bits,
+		  unsigned short *more, int fg, int bg, int solid);
+
 extern int metric;			/* centimetres, not inches */
 int length(const char *s);		/* twips; -9999: that is no length */
 const char *length_of(int twips);

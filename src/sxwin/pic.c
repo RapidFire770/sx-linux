@@ -781,6 +781,37 @@ static void text_plane(u8 *d, size_t three, int dstep, const u8 *s, int sstep, i
 }
 
 /*
+ * The byte columns 0 to n (n + 1 of them) of a plane are turned round where
+ * the rows' bits are set, the first through mask lm, the last through rm. The
+ * Office programs' smooth letters get their greys this way, all in one plane.
+ */
+static void xor_rows(u8 *d, int dstep, const u8 *s, int sstep, int rows, int n,
+	u8 lm, u8 rm)
+{
+	do {
+		int k = n - 1;
+
+		d[0] ^= s[0] & lm;
+		if (n) {
+			u8 *q = d + 1;
+			const u8 *t = s + 1;
+
+			for (; k >= 4; k -= 4, q += 4, t += 4) {
+				uint32_t v = *(const uint32_u *)t;
+
+				if (v)
+					*(uint32_u *)q ^= v;
+			}
+			while (k-- > 0)
+				*q++ ^= *t++;
+			*q ^= *t & rm;
+		}
+		d += dstep;
+		s += sstep;
+	} while (--rows);
+}
+
+/*
  * Rows of bits, w pixels wide, that start at the same bit of a byte as x
  * (nb bytes from one row to the next), into the four planes.
  */
@@ -801,8 +832,16 @@ static void put_rows(struct pic *p, const struct rect *clip, int nclip,
 		rm = (u8)(0xFF << (7 - ((x1 - 1) & 7)));
 		if (b0 == b1)
 			lm = rm = lm & rm;
+		if (mode == GR_MODE_XOR && !usebg) {
+			for (pl = 0; pl < 4; pl++)
+				if (fg >> pl & 1)
+					xor_rows(p->pl[pl] + y0 * p->bpr + b0, p->bpr,
+						 buf + (y0 - y) * nb - (x >> 3) + b0,
+						 nb, y1 - y0, b1 - b0, lm, rm);
+			continue;
+		}
 		if (mode != GR_MODE_COPY) {
-			/* XOR, OR, AND: rare, the plain way */
+			/* XOR on a ground, OR, AND: rare, the plain way */
 			for (r = y0; r < y1; r++) {
 				const u8 *row = buf + (r - y) * nb - (x >> 3);
 				for (b = b0; b <= b1; b++) {

@@ -259,6 +259,14 @@ void edit_story(int st)
 DO(c_zoom_in, step_zoom(1))
 DO(c_zoom_out, step_zoom(-1))
 DO(c_zoom_fit, set_zoom(0))
+static void c_smooth(struct ui *w)
+{
+	(void)w;
+	smooth_text = !smooth_text;
+	ui_set_setting_int("smooth", smooth_text);
+	ui_redraw(view);
+}
+
 DO(c_zoom_100, set_zoom(100))
 DO(c_header, edit_story(cur == HEADER ? BODY : HEADER))
 DO(c_footer, edit_story(cur == FOOTER ? BODY : FOOTER))
@@ -382,7 +390,7 @@ static struct ui_item m_edit[] = {
 	{ "Replace...", "Ctrl+H", c_replace, 0, 0 },
 	UI_END
 };
-enum { MV_TOOLS, MV_PANEL, MV_FULL, MV_PAPER = 4, MV_FIT = 8, MV_HEADER = 11, MV_FOOTER };
+enum { MV_TOOLS, MV_PANEL, MV_FULL, MV_PAPER = 4, MV_FIT = 8, MV_SMOOTH = 10, MV_HEADER = 12, MV_FOOTER };
 static struct ui_item m_view[] = {
 	{ "Tool Bar", "F2", press_tools, 0, 0 },
 	{ "Side Panel", "F4", press_panel, 0, 0 },
@@ -394,6 +402,7 @@ static struct ui_item m_view[] = {
 	{ "Smaller", "Ctrl+-", c_zoom_out, 0, 0 },
 	{ "As Wide as the Window", 0, c_zoom_fit, 0, 0 },
 	{ "Full Size", 0, c_zoom_100, 0, 0 },
+	{ "Smooth Letters", 0, c_smooth, 0, 0 },
 	UI_LINE,
 	{ "Header", 0, c_header, 0, 0 },
 	{ "Footer", 0, c_footer, 0, 0 },
@@ -489,6 +498,7 @@ static void menus(struct ui *w)
 	flag(&m_view[MV_FULL], full, UI_TICK);
 	flag(&m_view[MV_PAPER], view_paper, UI_TICK);
 	flag(&m_view[MV_FIT], !view_zoom, UI_TICK);
+	flag(&m_view[MV_SMOOTH], smooth_text, UI_TICK);
 	flag(&m_view[MV_HEADER], cur == HEADER, UI_TICK);
 	flag(&m_view[MV_FOOTER], cur == FOOTER, UI_TICK);
 	flag(&m_insert[MI_BREAK], in || cur != BODY, UI_OFF);
@@ -969,6 +979,7 @@ int main(int argc, char **argv)
 		return status;
 	metric = ui_setting_int("metric", 0);
 	view_zoom = ui_setting_int("zoom", 0);
+	smooth_text = ui_setting_int("smooth", 1);
 	view_paper = ui_setting_int("paper", 0);
 	app_window(620, 400);
 	ui_menu(win, "File", m_file);

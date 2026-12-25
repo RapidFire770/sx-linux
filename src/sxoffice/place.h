@@ -33,12 +33,15 @@ static inline int ppem_of(int size)
 struct ink {
 	short x;
 	uchar colour;			/* of the 16, or SELECTED */
+	uchar quarter;			/* of a pixel, to the right of x */
+	uchar back;			/* the ground, one of the 16, or NO_BACK */
 	u16 c;				/* low half of a letter past 0xFFFF: see hi */
 	u16 hi;
 	short foot;
 	struct pixfont *f;
 };
 #define SELECTED	16
+#define NO_BACK		255		/* the paper's, or the cell's */
 #define MAXINK		(MAXLINE + 70)
 extern struct ink ink[MAXINK];
 extern int ninks;
@@ -52,11 +55,15 @@ struct placed {				/* the line that is worked out */
 	int place[MAXLINE + 2];		/* where each letter begins */
 	int draw;
 	int grounds;			/* something was drawn under it */
-	int spare;			/* pixels it may get wider by, see letters() */
-	int more;			/* how many it is wider so far */
-	int asks;			/* only find out how many it wants */
+	int fixed;			/* it fills its column */
+	int end;			/* where it ends on the screen */
 };
 extern struct placed ln;
+
+static inline void ink_glyph(const struct ink *o, struct glyph *g)
+{
+	pix_glyph_at(o->f, o->c | o->hi << 16, o->quarter, g);
+}
 
 /* Works out line l of paragraph i: ln.place, and with draw the letters in
  * ink[]. x is its column's left edge (PT), top a pixel; from a to b is
