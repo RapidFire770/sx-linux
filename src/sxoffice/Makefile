@@ -19,11 +19,11 @@ SXUI = ../sxui
 DEFS = -DSXLINUX=1 -I$(SXWIN) -I$(SXUI) -I../sxview
 LIBS = $(SXUI)/libsxui.a $(SXWIN)/libnano-X.a
 SHARED = app.c parts.c util.c zip.c xml.c rels.c font.c pics.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c
-WRITE = sxwrite.c wedit.c wbars.c wdialog.c view.c doc.c layout.c show.c \
-	import.c odt.c docx.c export.c
+WRITE = sxwrite.c wedit.c wbars.c wdialog.c view.c place.c doc.c layout.c show.c \
+	import.c odf.c odt.c docx.c export.c pdftext.c
 SHEET = sxsheet.c gridv.c gedit.c gcmds.c gbars.c gdialog.c celltext.c chart.c paper.c \
 	cells.c formula.c calc.c func.c format.c book.c ods.c xlsx.c csv.c
-HDRS = office.h app.h doc.h import.h view.h write.h sheet.h grid.h func.h book.h celltext.h \
+HDRS = office.h app.h doc.h import.h odf.h view.h place.h write.h sheet.h grid.h func.h book.h celltext.h \
 	chart.h paper.h icons.h $(SXUI)/sxui.h $(SXWIN)/nano-X.h \
 	../sxview/tjpgd.h ../sxview/tjpgdcnf.h ../sxview/stb_image.h
 

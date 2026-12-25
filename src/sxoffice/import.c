@@ -51,6 +51,7 @@ void roughs_free(void)
 		free(r->parent);
 		free(r->list);
 		free(r->follow);
+		free(r->more);
 		free(r);
 	}
 	while ((l = all_levels)) {

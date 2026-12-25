@@ -265,9 +265,13 @@ static uchar *decode(struct pict *p, int w, int h, int *pw, int *ph, int *bpp, i
 	return o;
 }
 
+int pict_through;
+
 /* d becomes w x h pixels of n bytes (1 or 3), on white: the mean of what each
- * one covers, or the nearest where there are more of them than there were */
-static uchar *shrink(const uchar *d, int pw, int ph, int bpp, int w, int h, int n)
+ * one covers, or the nearest where there are more of them than there were.
+ * solid, if not NULL, gets how solid each one is; then they aren't on white */
+static uchar *shrink(const uchar *d, int pw, int ph, int bpp, int w, int h, int n,
+		     uchar *solid)
 {
 	uchar *o = malloc((size_t)w * h * n + 4), *q = o;
 	int x, y, k, *at = malloc((w + 1) * sizeof(*at));
@@ -286,7 +290,7 @@ static uchar *shrink(const uchar *d, int pw, int ph, int bpp, int w, int h, int 
 			y1 = y0 + 1;
 		for (x = 0; x < w; x++) {
 			int x0 = at[x], x1 = at[x + 1], i, j;
-			unsigned sum[3] = { 0, 0, 0 }, c = 0;
+			unsigned sum[3] = { 0, 0, 0 }, c = 0, all = 0;
 
 			if (x1 <= x0)
 				x1 = x0 + 1;
@@ -296,13 +300,23 @@ static uchar *shrink(const uchar *d, int pw, int ph, int bpp, int w, int h, int 
 				for (i = x0; i < x1; i++, s += bpp, c++) {
 					int a = bpp == 2 || bpp == 4 ? s[bpp - 1] : 255;
 
+					all += a;
 					for (k = 0; k < n; k++) {
 						int v = bpp < 3 ? s[0] : s[k];
 
-						sum[k] += a == 255 ? v :
+						sum[k] += a == 255 ? v : solid ? v * a / 255 :
 							(v * a + 255 * (255 - a)) / 255;
 					}
 				}
+			}
+			if (solid) {
+				*solid++ = c ? all / c : 0;
+				for (k = 0; k < n; k++) {
+					int v = all ? (int)(sum[k] * 255LL / all) : 255;
+
+					*q++ = v > 255 ? 255 : v;
+				}
+				continue;
 			}
 			for (k = 0; k < n; k++)
 				*q++ = c == 1 ? sum[k] : (sum[k] + c / 2) / c;
@@ -336,9 +350,22 @@ static const uchar *mix_of(int r, int g, int b)
 	return tab[k];
 }
 
+void mix_rgb(int rgb, uchar out[16])
+{
+	int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255, i;
+
+	if (r == g && g == b)
+		for (i = 0; i < 16; i++)
+			out[i] = grey_step(r, bayer4[i]);
+	else if (rgb_of[i = colour_of(rgb)] == rgb)
+		memset(out, i, 16);
+	else
+		mix(r, g, b, out);
+}
+
 const uchar *pict_pixels(struct pict *p, int w, int h)
 {
-	uchar *d, *o;
+	uchar *d, *o, *solid = NULL;
 	int pw, ph, bpp, alpha, x, y, n;
 	struct pict *q;
 	long sum = 0;
@@ -371,10 +398,14 @@ const uchar *pict_pixels(struct pict *p, int w, int h)
 		return NULL;
 	}
 	n = bpp < 3 ? 1 : 3;
-	o = shrink(d, pw, ph, bpp, w, h, n);
+	if (alpha && pict_through)
+		solid = malloc((size_t)w * h);
+	o = shrink(d, pw, ph, bpp, w, h, n, solid);
 	free(d);
-	if (!o)
+	if (!o) {
+		free(solid);
 		return NULL;
+	}
 	if (n == 1)
 		for (y = 0; y < h; y++)
 			for (x = 0; x < w; x++) {
@@ -391,13 +422,17 @@ const uchar *pict_pixels(struct pict *p, int w, int h)
 				o[(long)y * w + x] =
 					mix_of(s[0], s[1], s[2])[(y & 3) * 4 + (x & 3)];
 			}
+	for (sum = 0; solid && sum < (long)w * h; sum++)
+		if (solid[sum] < 128)
+			o[sum] = 0xFF;
+	free(solid);
 	p->pix = realloc(o, (size_t)w * h + 4);
 	p->pw = w;
 	p->ph = h;
 	return p->pix;
 }
 
-uchar *pict_rgb(struct pict *p, long max, int *w, int *h)
+uchar *pict_rgb(struct pict *p, long max, int *w, int *h, uchar **solid)
 {
 	int pw, ph, bpp, alpha, d = 1;
 	uchar *s, *o;
@@ -409,7 +444,41 @@ uchar *pict_rgb(struct pict *p, long max, int *w, int *h)
 	s = decode(p, *w, *h, &pw, &ph, &bpp, &alpha);
 	if (!s)
 		return NULL;
-	o = shrink(s, pw, ph, bpp, *w, *h, 3);
+	*solid = alpha && pict_through ? malloc((size_t)*w * *h) : NULL;
+	o = shrink(s, pw, ph, bpp, *w, *h, 3, *solid);
 	free(s);
 	return o;
+}
+
+/* how many dots an inch a picture says it has */
+void pict_dots(const struct pict *p, int *x, int *y)
+{
+	const uchar *d = p->d;
+	size_t i;
+
+	*x = *y = 96;
+	if (p->n > 40 && d[0] == 0x89 && d[1] == 'P') {
+		for (i = 8; i + 21 < p->n && i < 4096; ) {
+			u32 n = (u32)d[i] << 24 | d[i + 1] << 16 | d[i + 2] << 8 | d[i + 3];
+
+			if (!memcmp(d + i + 4, "pHYs", 4) && d[i + 16] == 1) {
+				*x = (int)((d[i + 9] << 16 | d[i + 10] << 8 | d[i + 11]) * .0254 + .5);
+				*y = (int)((d[i + 13] << 16 | d[i + 14] << 8 | d[i + 15]) * .0254 + .5);
+			}
+			if (n > p->n || !memcmp(d + i + 4, "IDAT", 4))
+				break;
+			i += n + 12;
+		}
+	} else if (p->n > 20 && d[0] == 0xFF && d[1] == 0xD8 && !memcmp(d + 6, "JFIF", 4)) {
+		if (d[13]) {
+			*x = d[14] << 8 | d[15];
+			*y = d[16] << 8 | d[17];
+			if (d[13] == 2) {
+				*x = *x * 254 / 100;
+				*y = *y * 254 / 100;
+			}
+		}
+	}
+	if (*x < 5 || *y < 5)
+		*x = *y = 96;
 }

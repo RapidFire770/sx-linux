@@ -61,6 +61,7 @@ void lose(const char *what);
 #define NO_COLOUR	-1
 int points(const char *s);		/* "0.5in" and so on to twips */
 int hex_colour(const char *s);		/* "#rrggbb" or "rrggbb" */
+int sine(int a);			/* of a / 16 degrees, times 65536 */
 
 /* write a file beside the old one, then put it in its place: safe_open()
  * gives the name to write to, safe_done() renames it (ok) or takes it away.
@@ -203,8 +204,15 @@ void pict_clear(void);			/* all of them */
 /* the picture w x h pixels big, the numbers of the 16 colours; NULL: there
  * is no memory, or it is broken */
 const uchar *pict_pixels(struct pict *p, int w, int h);
-/* red, green, blue, for a PDF; at most max pixels. free() it */
-uchar *pict_rgb(struct pict *p, long max, int *w, int *h);
+/* red, green, blue, for a PDF; at most max pixels. free() it, and what solid
+ * gets: how solid each pixel is, or NULL when all of them are */
+uchar *pict_rgb(struct pict *p, long max, int *w, int *h, uchar **solid);
+/* 1: what is see-through in a picture stays so (0xFF in pict_pixels());
+ * 0: it becomes white, as on paper */
+extern int pict_through;
+void pict_dots(const struct pict *p, int *x, int *y);	/* an inch */
+/* 4 x 4 pixels of the 16 colours that look like this one together */
+void mix_rgb(int rgb, uchar out[16]);
 int colour_of(int rgb);			/* the nearest of the 16 */
 extern const int rgb_of[16];
 
@@ -223,6 +231,15 @@ void pdf_line(int x0, int y0, int x1, int y1, int wide, int rgb);
 void pdf_shape(const int *x, const int *y, int n, int rgb);	/* filled */
 /* what is drawn until pdf_unclip() is cut off at these edges; not twice */
 void pdf_clip(int x, int y, int w, int h), pdf_unclip(void);
+/* the same with any outline, and with what is turned around a place, after it
+ * was flipped there */
+void pdf_clip_shape(const int *x, const int *y, const int *from, int pieces);
+void pdf_turn(int degrees, int cx, int cy, int fliph, int flipv);
+/* pieces of an outline: piece i has the points from[i] to from[i + 1] */
+void pdf_shapes(const int *x, const int *y, const int *from, int pieces, int rgb);
+void pdf_stroke(const int *x, const int *y, int n, int closed, int wide, int dash, int rgb);
+/* shapes and pictures from now on: percent of what is under them that shows */
+void pdf_clear(int percent);
 void pdf_pict(struct pict *p, int x, int y, int w, int h);
 /* a place that opens an address */
 void pdf_link(int x, int y, int w, int h, const char *url);

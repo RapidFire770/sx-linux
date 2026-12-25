@@ -29,6 +29,7 @@ struct rough {
 	int width, left, back, border, valign;
 	int padx, pady;			/* + 1; 0: says nothing */
 	int done;			/* its number in styles[] + 1 */
+	void *more;			/* how a shape is drawn: odp.c's */
 };
 extern struct rough *roughs;
 struct rough *rough_new(int kind, const char *name);
