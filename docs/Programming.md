@@ -213,6 +213,8 @@ The second argument has the columns with their widths (`>` puts one to the
 right, the last one takes what is left), or `NULL` for a plain list; `8` is
 how many rows are in sight at first. `\t` stands between the cells.
 `ui_insert`, `ui_replace`, `ui_remove` and `ui_clear` change the rows.
+`selected` is called for a click on the row that is highlighted already,
+too.
 
 - `ui_on_open(list, fn)`: a double click, or Enter.
 - `ui_on_heading(list, fn)`: a click on a heading, to sort.

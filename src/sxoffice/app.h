@@ -33,11 +33,15 @@ struct app {
 	int (*tools)(int on);		/* show it (1), hide it (0); -1: is it? */
 	int (*panel)(int on);
 	void (*focus)(void);		/* the keys go back to the document */
+	int turns;			/* read() follows lie: see below */
 };
 extern const struct app *app;
 extern struct ui *win;
 extern char file[1024];			/* "": it has no name yet */
 extern int full;
+/* How the pages of what is read shall lie, whatever the file says: 0 upright,
+ * 1 sideways; -1: as they are. The Print window asks for it (-cu, -cl). */
+extern int lie;
 
 /* the line of text beside the buttons */
 void tell(const char *s);		/* only drawn when it is another one */

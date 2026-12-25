@@ -21,6 +21,8 @@
  * answer. It has its own choices (paper, text size) and a "Save as" box.
  *
  *   sxprint FILE                 the Print window
+ *   sxprint -r PROGRAM DOC FILE  the same; FILE is a PDF of the document DOC
+ *                                that an Office program made
  *   sxprint -t [-P printer] [-n copies] [-L] [-p PAGES] [-o KEY=VALUE]... FILE
  *                                print without the window (default printer)
  *   sxprint -l                   list the PC's printers
@@ -29,8 +31,14 @@
  *   sxprint -v [-P printer] [-L] [-p PAGES] [-o KEY=VALUE]... FILE
  *                                ask for a preview and list its pages
  *
- * Files (right-click > Print...) and the Text Editor (File > Print...)
- * open the window.
+ * Files (right-click > Print...), the Text Editor (File > Print...) and
+ * others open the window.
+ *
+ * Layout begins with the way the file's own pages lie (pdf_wide), and
+ * layout= is sent only when the user picks the other one. A finished PDF is
+ * then put on the other sheet by the PC, smaller. With -r it can be done
+ * better: `PROGRAM -cl DOC NEW` (-cu for upright) lays the document out
+ * again for the sideways page, and NEW is sent (lay_again).
  *
  * Preview first (a check box, kept in ~/.sxprint.preview): Print shows
  * the pages first, as the PC's CUPS will lay them out with the choices
@@ -47,6 +55,7 @@
  *
  * SX-Linux only: SX-ELKS has the older window without the choices.
  */
+#define _GNU_SOURCE		/* memmem */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +65,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -122,6 +132,9 @@ static const char *file;
 static struct printer prs[MAXPR];
 static int npr, sel, top;
 static int copies = 1, landscape;
+static int own;				/* the file's own pages are wide */
+static const char *maker, *doc;		/* -r */
+static char again[1024];		/* the other way round, made by it */
 static int text_mode;
 static char pages[24];			/* "" = all of them */
 static int pages_focus;
@@ -684,6 +697,101 @@ static int pages_ok(const char *s)
 	return 1;
 }
 
+/* 1 if the file is a PDF whose first page is wider than high. A page's
+ * size stands near the beginning or the end of the file; one that is packed
+ * away isn't found, but then the PC looks. */
+static int pdf_wide(void)
+{
+	enum { PART = 65536 };
+	char *b = malloc(PART + 1), *p;
+	float x0, y0, x1, y1;
+	int fd = open(file, O_RDONLY), k, n, wide = 0;
+	off_t at = 0, size;
+
+	size = fd >= 0 ? lseek(fd, 0, SEEK_END) : 0;
+	for (k = 0; b && k < 8 && at < size; k++) {
+		n = pread(fd, b, PART, at);
+		if (n < 8 || (!at && memcmp(b, "%PDF-", 5)))
+			break;
+		b[n] = '\0';
+		p = memmem(b, n, "/MediaBox", 9);
+		if (p && (p + 60 < b + n || n < PART)) {
+			p += 9 + strspn(p + 9, " [\r\n");
+			if (sscanf(p, "%f %f %f %f", &x0, &y0, &x1, &y1) == 4)
+				wide = x1 - x0 > y1 - y0;
+			break;
+		}
+		at += n < PART ? n : PART - 100;
+		if (k == 3 && size - at > 4 * (PART - 100))
+			at = size - 4 * (PART - 100);
+	}
+	if (fd >= 0)
+		close(fd);
+	free(b);
+	return wide;
+}
+
+static void draw_page_box(void);
+static void draw_pwin_buttons(void);
+static void leave(void);
+
+/* wait for the program that makes again[], keeping the window alive: Esc or its close button stops
+ * the work. 0 when it did what it should. */
+static int wait_for(int pid)
+{
+	GR_EVENT ev;
+	int st = 0;
+
+	if (text_mode)
+		return waitpid(pid, &st, 0) == pid && !st ? 0 : -1;
+	while (waitpid(pid, &st, WNOHANG) == 0) {
+		GrGetNextEventTimeout(&ev, 200);
+		if (ev.type == GR_EVENT_TYPE_EXPOSURE) {
+			if (ev.exposure.wid == win) {
+				expose_add(&ev.exposure);
+				expose_paint(draw_all);
+			} else if (pwin && ev.exposure.wid == pwin) {
+				draw_page_box();
+				draw_pwin_buttons();
+			}
+		} else if (ev.type == GR_EVENT_TYPE_CLOSE_REQ ||
+			   (ev.type == GR_EVENT_TYPE_KEY_DOWN &&
+			    ev.keystroke.ch == MWKEY_ESCAPE)) {
+			kill(pid, SIGKILL);
+			waitpid(pid, &st, 0);
+			if (ev.type == GR_EVENT_TYPE_CLOSE_REQ && ev.general.wid == win)
+				leave();
+			return -2;
+		}
+	}
+	return st || access(again, R_OK) < 0 ? -1 : 0;
+}
+
+/* have the program that made the PDF lay its document out the other way;
+ * 0: again[] is it, -1: it can't, -2: the user stopped it */
+static int lay_again(void)
+{
+	int pid, r;
+
+	if (again[0])
+		return 0;
+	say(landscape ? "Laying the pages out sideways... (Esc stops)" :
+	    "Laying the pages out upright... (Esc stops)");
+	/* beside the first, which is in a folder that goes away afterwards */
+	snprintf(again, sizeof(again), "%.*s-2.pdf", (int)strlen(file) - 4, file);
+	pid = fork();
+	if (pid == 0) {
+		execlp(maker, maker, landscape ? "-cl" : "-cu", doc, again, (char *)NULL);
+		_exit(127);
+	}
+	r = pid < 0 ? -1 : wait_for(pid);
+	if (r < 0) {
+		unlink(again);
+		again[0] = '\0';
+	}
+	return r;
+}
+
 /*
  * Send the file to print it, or with preview set for a preview (its
  * pages into pv_names[]); 0 when the PC took it (the status says to
@@ -693,7 +801,8 @@ static int send_file(const char *printer, int preview)
 {
 	static char req[1024];
 	static char buf[64 + PV_PAGES * 48];
-	char why[72], kv[72], *base;
+	const char *from = file, *base, *lay = "";
+	char why[72], kv[72];
 	struct stat st;
 	long left, done = 0, next = 16384;
 	int fd, sock, n, i;
@@ -702,7 +811,18 @@ static int send_file(const char *printer, int preview)
 		say("Pages: numbers like 1-3,5");
 		return -1;
 	}
-	fd = open(file, O_RDONLY);
+	if (landscape != own) {
+		i = maker ? lay_again() : -1;
+		if (i == -2) {
+			say("Stopped: not printed");
+			return -1;
+		}
+		if (i == 0)
+			from = again;
+		else
+			lay = landscape ? "&layout=landscape" : "&layout=portrait";
+	}
+	fd = open(from, O_RDONLY);
 	if (fd < 0 || fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
 		if (fd >= 0)
 			close(fd);
@@ -726,11 +846,9 @@ static int send_file(const char *printer, int preview)
 	enc(req, sizeof(req) - 80, printer);
 	n = strlen(req);
 	if (preview)
-		snprintf(req + n, sizeof(req) - n, "&pw=%d&ph=%d%s", PV_BOX, PV_BOX,
-		         landscape ? "&layout=landscape" : "");
+		snprintf(req + n, sizeof(req) - n, "&pw=%d&ph=%d%s", PV_BOX, PV_BOX, lay);
 	else
-		snprintf(req + n, sizeof(req) - n, "&copies=%d%s", copies,
-		         landscape ? "&layout=landscape" : "");
+		snprintf(req + n, sizeof(req) - n, "&copies=%d%s", copies, lay);
 	if (pages[0]) {
 		strcat(req, "&pages=");
 		enc(req, sizeof(req) - 80, pages);
@@ -823,6 +941,7 @@ static int send_file(const char *printer, int preview)
 static int usage(void)
 {
 	fprintf(stderr, "usage: sxprint FILE              the Print window\n"
+	                "       sxprint -r PROGRAM DOCUMENT FILE.pdf   (-cl, -cu)\n"
 	                "       sxprint -t [-P printer] [-n copies] [-L] [-p PAGES]\n"
 	                "                  [-o KEY=VALUE]... FILE\n"
 	                "       sxprint -l                list the PC's printers\n"
@@ -882,6 +1001,8 @@ static int text_main(int argc, char **argv, char mode)
 	}
 	if (!file)
 		return usage();
+	own = pdf_wide();
+	landscape |= own;
 	for (i = 0; i < ncmd_opts; i++)
 		if (!known_opt(cmd_ch[i])) {
 			fprintf(stderr, "sxprint: %s isn't a choice of %s (see sxprint -O)\n",
@@ -1453,9 +1574,15 @@ int main(int argc, char **argv)
 	if (argc > 1 && (!strcmp(argv[1], "-t") || !strcmp(argv[1], "-l") ||
 	                 !strcmp(argv[1], "-O") || !strcmp(argv[1], "-v")))
 		return text_main(argc, argv, argv[1][1]);
-	if (argc != 2 || argv[1][0] == '-')
+	if (argc == 5 && !strcmp(argv[1], "-r") && strlen(argv[4]) > 4) {
+		maker = argv[2];
+		doc = argv[3];
+		file = argv[4];
+	} else if (argc != 2 || argv[1][0] == '-')
 		return usage();
-	file = argv[1];
+	else
+		file = argv[1];
+	own = landscape = pdf_wide();
 	layout_opt();
 	fd = open(PREVIEW_FILE, O_RDONLY);
 	if (fd >= 0) {

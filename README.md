@@ -553,6 +553,10 @@ Choose the printer, the copies and the pages (such as `1-3,5`). The window
 also offers what your printer can do, such as colour, two sides, paper size
 and tray. Those extra choices need a Linux or Mac PC.
 
+- **Layout** is Portrait or Landscape. The Word Processor and the
+  Spreadsheet lay their text out again for the other layout; other PDFs are
+  made smaller to fit. On a Linux PC this needs the same packages as
+  Preview first.
 - **Preview first** shows the pages before they print. A Linux PC needs two
   packages for it: `sudo apt install cups-filters poppler-utils` on Debian
   and Ubuntu, or `sudo apk add cups-filters poppler-utils` on Alpine.
