@@ -359,32 +359,22 @@ static struct drawn drawn_of(const struct rough *r, int shape)
 	return o;
 }
 
-static int under_all = 0xFFFFFF;	/* what shows through */
+static const struct fill *under_all;	/* what shows through; NULL: white */
 
-/* about the colour of a ground */
+/* about the colour of a ground. Only when it is needed: a picture may have to
+ * be read for it */
 static int mean(const struct fill *f)
 {
-	int k, v = 0, w, h, i;
-	long sum[3] = { 0 };
-	uchar *d, *clear = NULL;
+	int k, v = 0;
 
+	if (!f)
+		return 0xFFFFFF;
 	if (f->kind == FL_BLEND) {
 		for (k = 0; k < 24; k += 8)
 			v |= ((f->a >> k & 255) + (f->b >> k & 255)) / 2 << k;
 		return v;
 	}
-	if (f->kind != FL_PICT)
-		return f->a;
-	d = pict_rgb(f->pict, 2000, &w, &h, &clear);
-	free(clear);
-	if (!d)
-		return 0xFFFFFF;
-	for (i = 0; i < w * h * 3; i++)
-		sum[i % 3] += d[i];
-	free(d);
-	for (k = 0; k < 3; k++)
-		v = v << 8 | (int)(sum[k] / (w * h));
-	return v;
+	return f->kind == FL_PICT ? pict_mean(f->pict) : f->a;
 }
 
 /* percent of a, the rest b */
@@ -399,7 +389,7 @@ static int mix(int a, int b, int percent)
 
 static int thin(int rgb, int solid)
 {
-	return rgb == NO_COLOUR || solid >= 100 ? rgb : mix(rgb, under_all, solid);
+	return rgb == NO_COLOUR || solid >= 100 ? rgb : mix(rgb, mean(under_all), solid);
 }
 
 static void fill_of(const struct drawn *d, struct fill *f)
@@ -1498,7 +1488,7 @@ static void read_master(struct xml *x)
 		M->back.kind = FL_PLAIN;
 		M->back.a = 0xFFFFFF;
 	}
-	under_all = mean(&M->back);
+	under_all = &M->back;
 	q = xalloc(sizeof(*q));
 	q->name = xstrdup(name);
 	q->next = masternames;
@@ -1576,13 +1566,13 @@ static void read_page(struct xml *x)
 	M = deck.m[S->master];
 	v = att(x, "draw:name");
 	S->name = v && *v && strncmp(v, "page", 4) ? xstrdup(v) : NULL;
-	under_all = mean(&M->back);
+	under_all = &M->back;
 	if (d.mask & D_FILL && d.fill != FL_NONE) {
 		fill_of(&d, &S->back);
 		if (S->back.kind == FL_NONE)
 			S->back.kind = FL_AS_MASTER;
 		else
-			under_all = mean(&S->back);
+			under_all = &S->back;
 	} else if (!d.ground) {
 		S->back.kind = FL_PLAIN;
 		S->back.a = 0xFFFFFF;
@@ -1674,7 +1664,7 @@ static int light(int rgb)
 	return (rgb >> 16 & 255) * 3 + (rgb >> 8 & 255) * 6 + (rgb & 255) > 1280;
 }
 
-static void colour_text(struct story *t, int on)
+static void colour_text(struct story *t, const struct fill *on)
 {
 	int i, k;
 
@@ -1684,23 +1674,25 @@ static void colour_text(struct story *t, int on)
 
 			if (l.colour != NO_COLOUR)
 				continue;
-			l.colour = light(on) ? 0 : 0xFFFFFF;
+			l.colour = light(mean(on)) ? 0 : 0xFFFFFF;
 			t->p[i]->r[k].look = look_id(&l);
 		}
 }
 
-static void colour_shapes(struct shape **s, int n, int on)
+static void colour_shapes(struct shape **s, int n, const struct fill *on)
 {
 	int i, k;
 
 	for (i = 0; i < n; i++) {
-		int under = s[i]->fill.kind == FL_NONE || s[i]->fill.clear > 50 ? on : mean(&s[i]->fill);
+		const struct fill *f = &s[i]->fill;
 
-		colour_text(&s[i]->t, under);
+		colour_text(&s[i]->t, f->kind == FL_NONE || f->clear > 50 ? on : f);
 		for (k = 0; s[i]->grid && k < s[i]->grid->rows * s[i]->grid->cols; k++) {
 			struct gcell *q = &s[i]->grid->cell[k];
 
-			colour_text(&q->t, q->back == NO_COLOUR ? on : q->back);
+			struct fill own = { .kind = FL_PLAIN, .a = q->back };
+
+			colour_text(&q->t, q->back == NO_COLOUR ? on : &own);
 		}
 	}
 }
@@ -1711,25 +1703,29 @@ static void colours(void)
 
 	for (i = 0; i < deck.nm; i++) {
 		struct master *m = deck.m[i];
-		int on = mean(&m->back), c = light(on) ? 0 : 0xFFFFFF;
+		int c = -1;
 
-		colour_shapes(m->s, m->n, on);
+		colour_shapes(m->s, m->n, &m->back);
 		for (k = 0; k < 5; k++) {
 			struct look *l[4] = { &m->title.v[k].l, &m->body.v[k].l, &m->big.v[k].l, &m->sub.v[k].l };
 			int j;
 
-			for (j = 0; j < 4; j++)
-				if (l[j]->colour == NO_COLOUR)
-					l[j]->colour = c;
+			for (j = 0; j < 4; j++) {
+				if (l[j]->colour != NO_COLOUR)
+					continue;
+				if (c < 0)
+					c = light(mean(&m->back)) ? 0 : 0xFFFFFF;
+				l[j]->colour = c;
+			}
 		}
 		if (m->text == NO_COLOUR)
-			m->text = c;
+			m->text = light(mean(&m->back)) ? 0 : 0xFFFFFF;
 	}
 	for (i = 0; i < deck.n; i++) {
 		struct slide *s = deck.s[i];
 
-		colour_shapes(s->s, s->n, mean(s->back.kind == FL_AS_MASTER ?
-					       &deck.m[s->master]->back : &s->back));
+		colour_shapes(s->s, s->n, s->back.kind == FL_AS_MASTER ?
+			      &deck.m[s->master]->back : &s->back);
 	}
 }
 

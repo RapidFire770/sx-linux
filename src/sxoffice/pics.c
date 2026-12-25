@@ -6,7 +6,8 @@
  * at the size it is shown in, and kept while there is room.
  *
  * JPEGs come through the Image Viewer's tjpgd.c, which makes them smaller as
- * it reads, the rest through stb_image.h.
+ * it reads, PNGs a row at a time through png.c, the rest, whole, through
+ * stb_image.h.
  *
  * Copyright 2026 the SX-Linux authors. GPL v2.
  */
@@ -68,6 +69,8 @@ int colour_of(int rgb)
 	}
 	return best;
 }
+
+int pict_through;
 
 static struct pict *all;
 static int ids;
@@ -183,8 +186,9 @@ void pict_clear(void)
 			munmap((void *)p->d, p->n);
 		else
 			free((void *)p->d);
-		free(p->pix);
-		free(p->tiny);
+		free(p->pix[0].d);
+		free(p->pix[1].d);
+		free(p->base);
 		free(p);
 	}
 }
@@ -270,84 +274,363 @@ static uchar *decode(struct pict *p, int w, int h, int *pw, int *ph, int *bpp, i
 		return NULL;
 	*bpp = c;
 	*alpha = c == 2 || c == 4;
-	return o;
+	return xrealloc(o, (size_t)*pw * *ph * c + 4);	/* see scale_row() */
 }
 
-int pict_through;
+/*
+ * Makes a picture smaller or larger, a row of it after the other, so the whole
+ * of it need not be in memory. Each pixel becomes the mean of what it covers,
+ * or the nearest one where there are more of them than there were. What covers
+ * more than 8 x 8 is looked at in steps: some 4 to 8 each way are enough.
+ */
+struct scale {
+	int pw, ph, bpp;		/* what comes in */
+	int w, h, n;			/* what goes out: 1 or 3 bytes of colour */
+	int keep;			/* and one for how solid it is; or it is on white */
+	int sx, sy;			/* the steps */
+	int y, oy, y0, y1;		/* the row that comes, the one it goes to */
+	int rows;			/* that were looked at for it */
+	int *at;
+	u32 *sum;			/* red and blue, green (or grey); how solid */
+	uchar *o;
+	u32 part[82];			/* 2^22 / n, to divide with */
+};
 
-/* d becomes w x h pixels of n bytes (1 or 3), on white: the mean of what each
- * one covers, or the nearest where there are more of them than there were.
- * solid, if not NULL, gets how solid each one is; then they aren't on white */
-static uchar *shrink(const uchar *d, int pw, int ph, int bpp, int w, int h, int n,
-		     uchar *solid)
+static int scale_begin(struct scale *z, int pw, int ph, int bpp, int w, int h, int n,
+		       int keep)
 {
-	uchar *o = malloc((size_t)w * h * n + 4), *q = o;
-	int x, y, k, *at = malloc((w + 1) * sizeof(*at));
+	int x;
 
-	if (!o || !at) {
-		free(o);
-		free(at);
-		return NULL;
+	memset(z, 0, sizeof(*z));
+	z->pw = pw;
+	z->ph = ph;
+	z->bpp = bpp;
+	z->w = w;
+	z->h = h;
+	z->n = n;
+	z->keep = keep;
+	z->sx = pw / w / 4 ? pw / w / 4 : 1;
+	z->sy = ph / h / 4 ? ph / h / 4 : 1;
+	z->o = malloc((size_t)w * h * (n + keep) + 4);
+	z->at = malloc((w + 1) * sizeof(*z->at));
+	z->sum = calloc(w, 3 * sizeof(*z->sum));
+	if (!z->o || !z->at || !z->sum) {
+		free(z->o);
+		free(z->at);
+		free(z->sum);
+		z->o = NULL;
+		return 0;
 	}
+	memset(z->o, keep ? 0 : 255, (size_t)w * h * (n + keep));
 	for (x = 0; x <= w; x++)
-		at[x] = (long long)x * pw / w;
-	for (y = 0; y < h; y++) {
-		int y0 = (long long)y * ph / h, y1 = (long long)(y + 1) * ph / h;
+		z->at[x] = (long long)x * pw / w;
+	for (x = 1; x < 82; x++)
+		z->part[x] = (1u << 22) / x + 1;
+	z->y1 = ph / h > 1 ? ph / h : 1;
+	return 1;
+}
 
-		if (y1 <= y0)
-			y1 = y0 + 1;
-		for (x = 0; x < w; x++) {
-			int x0 = at[x], x1 = at[x + 1], i, j;
-			unsigned sum[3] = { 0, 0, 0 }, c = 0, all = 0;
+#define PACKED	15			/* bbpp: 5 bits of each colour */
 
-			if (x1 <= x0)
-				x1 = x0 + 1;
-			for (j = y0; j < y1; j++) {
-				const uchar *s = d + ((size_t)j * pw + x0) * bpp;
+/* x / 255 */
+static inline u32 by255(u32 x) { return (x + 1 + (x >> 8)) >> 8; }
 
-				for (i = x0; i < x1; i++, s += bpp, c++) {
-					int a = bpp == 2 || bpp == 4 ? s[bpp - 1] : 255;
+__attribute__((optimize("O2")))
+static void scale_add(struct scale *z, const uchar *row)
+{
+	const int *at = z->at;
+	int x = z->w, step = z->sx, go = step * z->bpp, i;
+	u32 *t = z->sum;
 
-					all += a;
-					for (k = 0; k < n; k++) {
-						int v = bpp < 3 ? s[0] : s[k];
+	switch (z->bpp) {
+	case 1:
+		for (; x; x--, at++, t += 3) {
+			const uchar *s = row + at[0];
+			u32 v = *s;
 
-						sum[k] += a == 255 ? v : solid ? v * a / 255 :
-							(v * a + 255 * (255 - a)) / 255;
-					}
-				}
+			for (i = at[1] - at[0]; (i -= step) > 0; )
+				v += *(s += go);
+			t[0] += v;
+		}
+		break;
+	case 3:
+		for (; x; x--, at++, t += 3) {
+			const uchar *s = row + at[0] * 3;
+			u32 v = *(const u32any *)s, rb = v & 0xff00ff, g = v >> 8 & 0xff;
+
+			for (i = at[1] - at[0]; (i -= step) > 0; ) {
+				s += go;
+				v = *(const u32any *)s;
+				rb += v & 0xff00ff;
+				g += v >> 8 & 0xff;
 			}
-			if (solid) {
-				*solid++ = c ? all / c : 0;
-				for (k = 0; k < n; k++) {
-					int v = all ? (int)(sum[k] * 255LL / all) : 255;
+			t[0] += rb;
+			t[1] += g;
+		}
+		break;
+	default:			/* 2 and 4 */
+		for (; x; x--, at++, t += 3) {
+			const uchar *s = row + at[0] * z->bpp;
 
-					*q++ = v > 255 ? 255 : v;
+			for (i = at[1] - at[0]; ; s += go) {
+				u32 a = s[z->bpp - 1], b = z->keep ? 0 : 255 - a;
+				u32 v = z->bpp == 2 ? s[0] : *(const u32any *)s & 0xffffff;
+
+				t[2] += a;
+				if (a == 255) {
+					t[0] += v & 0xff00ff;
+					t[1] += v >> 8 & 0xff;
+				} else if (a || b) {
+					b *= 255;
+					t[0] += by255((v & 0xff) * a + b) |
+						by255((v >> 16) * a + b) << 16;
+					t[1] += by255((v >> 8 & 0xff) * a + b);
+				}
+				if ((i -= step) <= 0)
+					break;
+			}
+		}
+	}
+}
+
+/* the sums become a row of the picture */
+__attribute__((optimize("O2")))
+static void scale_out(struct scale *z)
+{
+	int m = z->n + z->keep, x, y = z->oy;
+	uchar *q = z->o + (size_t)y * z->w * m, *first = q;
+	u32 *t = z->sum;
+
+	for (x = 0; x < z->w; x++, t += 3, q += m) {
+		int c = (z->at[x + 1] - z->at[x] + z->sx - 1) / z->sx;
+		u32 r = t[0] & 0xffff, b = t[0] >> 16, g = t[1], f, half;
+
+		c = (c > 0 ? c : 1) * z->rows;
+		if (z->keep) {
+			u32 a = t[2];
+
+			q[z->n] = a / c;
+			if (a != 255u * c) {
+				if (!a)
+					a = r = g = b = 1;
+				else if (z->bpp < 3)
+					g = b = r;
+				r = r * 255 / a;
+				g = g * 255 / a;
+				b = b * 255 / a;
+				q[0] = r > 255 ? 255 : r;
+				if (z->n == 3) {
+					q[1] = g > 255 ? 255 : g;
+					q[2] = b > 255 ? 255 : b;
 				}
 				continue;
 			}
-			for (k = 0; k < n; k++)
-				*q++ = c == 1 ? sum[k] : (sum[k] + c / 2) / c;
+		}
+		half = c / 2;
+		f = z->part[c];
+		q[0] = (r + half) * f >> 22;
+		if (z->n == 3 && z->bpp < 3) {
+			q[1] = q[2] = q[0];
+		} else if (z->n == 3) {
+			q[1] = (g + half) * f >> 22;
+			q[2] = (b + half) * f >> 22;
 		}
 	}
-	free(at);
+	memset(z->sum, 0, z->w * 3 * sizeof(*z->sum));
+	z->rows = 0;
+	/* the next one, which may be of the same row */
+	while (++z->oy < z->h) {
+		z->y0 = (long long)z->oy * z->ph / z->h;
+		z->y1 = (long long)(z->oy + 1) * z->ph / z->h;
+		if (z->y1 <= z->y0)
+			z->y1 = z->y0 + 1;
+		if (z->y0 > z->y)
+			break;
+		memcpy(z->o + (size_t)z->oy * z->w * m, first, z->w * m);
+	}
+}
+
+/* the next row; up to 3 bytes behind its end are read */
+static void scale_row(struct scale *z, const uchar *row)
+{
+	if (z->oy < z->h && z->y >= z->y0) {
+		if ((z->y - z->y0) % z->sy == 0) {
+			scale_add(z, row);
+			z->rows++;
+		}
+		if (z->y == z->y1 - 1)
+			scale_out(z);
+	}
+	z->y++;
+}
+
+static uchar *scale_end(struct scale *z)
+{
+	free(z->at);
+	free(z->sum);
+	return z->o;
+}
+
+/* pixels that are in memory */
+static uchar *scale_all(const uchar *d, int pw, int ph, int bpp, int w, int h, int n,
+			int keep)
+{
+	struct scale z;
+	int y;
+
+	if (!scale_begin(&z, pw, ph, bpp, w, h, n, keep))
+		return NULL;
+	for (y = 0; y < ph; y++)
+		scale_row(&z, d + (size_t)y * pw * bpp);
+	return scale_end(&z);
+}
+
+/* the picture w x h pixels big: 1 or 3 bytes (n) for each, and one for how
+ * solid it is (*keep; asked for by the caller, 0 when all of it is). screen:
+ * it needn't be exact */
+static uchar *scaled(struct pict *p, int w, int h, int *n, int *keep, int screen)
+{
+	int pw, ph, bpp, alpha, y = 0;
+	struct scale z;
+	uchar *d, *o;
+
+	if (p->base && screen && w <= p->bw && h <= p->bh) {
+		const u16 *s = (const u16 *)p->base;
+		int x;
+
+		*keep = *keep && !(p->bbpp & 1);
+		if (!*n)
+			*n = p->bbpp < 3 ? 1 : 3;
+		if (p->bbpp != PACKED)
+			return scale_all(p->base, p->bw, p->bh, p->bbpp, w, h, *n, *keep);
+		d = malloc(p->bw * 3 + 4);
+		if (!d || !scale_begin(&z, p->bw, p->bh, 3, w, h, *n, *keep)) {
+			free(d);
+			return NULL;
+		}
+		for (; y < p->bh; y++) {
+			for (o = d, x = p->bw; x; x--, o += 3) {
+				u32 v = *s++;
+
+				v = (v & 31) << 3 | (v & 31 << 5) << 6 | (v & 31 << 10) << 9;
+				*(u32any *)o = v | (v >> 5 & 0x070707);
+			}
+			scale_row(&z, d);
+		}
+		free(d);
+		return scale_end(&z);
+	}
+	if (!strcmp(p->type, "png")) {
+		struct png *g = png_open(p->d, p->n, &pw, &ph, &bpp);
+		const uchar *row;
+
+		if (g) {
+			*keep = *keep && !(bpp & 1);
+			if (!*n)
+				*n = bpp < 3 ? 1 : 3;
+			if (!scale_begin(&z, pw, ph, bpp, w, h, *n, *keep)) {
+				png_close(g);
+				return NULL;
+			}
+			for (; (row = png_row(g)); y++)
+				scale_row(&z, row);
+			png_close(g);
+			o = scale_end(&z);
+			if (!y) {
+				free(o);
+				o = NULL;
+			}
+			return o;
+		}
+	}
+	d = decode(p, w, h, &pw, &ph, &bpp, &alpha);
+	if (!d)
+		return NULL;
+	*keep = *keep && alpha;
+	if (!*n)
+		*n = bpp < 3 ? 1 : 3;
+	o = scale_all(d, pw, ph, bpp, w, h, *n, *keep);
+	free(d);
 	return o;
+}
+
+/*
+ * A big picture takes seconds to read, and it is wanted in several sizes: in
+ * the window, on the full screen, in the list of slides. So it is kept as large
+ * as the screen can show it, as long as there is room, and they are made of it.
+ * 5 bits are enough of each colour, as the screen has 16 of them.
+ */
+static long base_size(const struct pict *p)
+{
+	return (long)p->bw * p->bh * (p->bbpp == PACKED ? 2 : p->bbpp);
+}
+
+static void make_base(struct pict *p)
+{
+	int w = p->w, h = p->h, c = 0, keep = 1;
+	struct pict *q, *old = NULL;
+	long most, sum = 0, n, i;
+	const uchar *s;
+	u16 *t;
+
+	if (w > 640) {
+		h = (long)h * 640 / w;
+		w = 640;
+	}
+	if (h > 480) {
+		w = (long)w * 480 / h;
+		h = 480;
+	}
+	if (w < 1 || h < 1)
+		return;
+	n = (long)w * h;
+	for (q = all; q; q = q->next)
+		if (q->base)
+			sum += base_size(q);
+	most = free_kb() / 4 + sum / 1024;
+	most = most > 2000 ? 2000000 : most * 1000;
+	if (n * 4 > most)
+		return;
+	for (;;) {
+		for (old = NULL, sum = 0, q = all; q; q = q->next)
+			if (q->base) {
+				sum += base_size(q);
+				if (!old || q->used < old->used)
+					old = q;
+			}
+		if (!old || sum + n * 2 <= most)
+			break;
+		free(old->base);
+		old->base = NULL;
+	}
+	p->base = scaled(p, w, h, &c, &keep, 1);
+	p->bw = w;
+	p->bh = h;
+	p->bbpp = c + keep;
+	if (!p->base || p->bbpp != 3)
+		return;
+	for (s = p->base, t = (u16 *)p->base, i = 0; i < n; i++, s += 3)
+		*t++ = s[0] >> 3 | (s[1] >> 3) << 5 | (s[2] >> 3) << 10;
+	p->base = xrealloc(p->base, n * 2);
+	p->bbpp = PACKED;
+}
+
+/* a small one of a JPEG is read quickly by itself */
+static void want_base(struct pict *p, int small)
+{
+	if (!p->base && (long)p->w * p->h > 60000 &&
+	    (!strcmp(p->type, "png") || (!strcmp(p->type, "jpg") && !small)))
+		make_base(p);
 }
 
 /* ---------- the screen's 16 colours ---------- */
 
-static const uchar *mix_of(int r, int g, int b)
+static inline const uchar *mix_of(int r, int g, int b)
 {
 	static uchar (*tab)[16];
 	static uchar have[512];
-	int k, i;
-	static uchar grey[16];
+	int k;
 
-	if (r == g && g == b) {
-		for (i = 0; i < 16; i++)
-			grey[i] = grey_step(r > 250 ? 255 : r, bayer4[i]);
-		return grey;
-	}
 	if (!tab)
 		tab = xalloc(4096 * 16);
 	k = r >> 4 << 8 | g >> 4 << 4 | b >> 4;
@@ -371,107 +654,138 @@ void mix_rgb(int rgb, uchar out[16])
 		mix(r, g, b, out);
 }
 
-/* so small it is for a list of slides, which has it beside the big one */
+/* so small it is for a list of slides, or as good as nothing */
 #define TINY	10000
 
 const uchar *pict_pixels(struct pict *p, int w, int h)
 {
-	uchar *d, *o, *solid = NULL;
-	int pw, ph, bpp, alpha, x, y, n, small;
+	static uchar (*greys)[256];
+	struct pix *o = p->pix, *old;
 	struct pict *q;
-	long sum = 0;
+	uchar *t;
+	const uchar *s;
+	int x, y, n = 0, keep = pict_through, small = (long)w * h <= TINY;
+	long sum;
 
 	p->used = ++clock_now;
-	if (p->pix && p->pw == w && p->ph == h)
-		return p->pix;
-	if (p->tiny && p->tw == w && p->th == h)
-		return p->tiny;
+	for (x = 0; x < 2; x++)
+		if (o[x].d && o[x].w == w && o[x].h == h) {
+			o[x].used = clock_now;
+			return o[x].d;
+		}
 	if (w < 1 || h < 1 || (long)w * h > 4000000 || p->bad)
 		return NULL;
-	small = (long)w * h <= TINY;
-	free(small ? p->tiny : p->pix);
-	if (small)
-		p->tiny = NULL;
-	else
-		p->pix = NULL;
-	/* not more than 1 MB of them: the ones that weren't seen the longest go */
+	/* the one that wasn't used the longest makes room */
+	if (o[0].d && (!o[1].d || o[1].used < o[0].used))
+		o++;
+	free(o->d);
+	o->d = NULL;
+	/* not more than 1 MB of them, but for the tiny ones */
 	while (!small) {
-		struct pict *old = NULL;
+		for (old = NULL, sum = 0, q = all; q; q = q->next)
+			for (x = 0; x < 2; x++) {
+				struct pix *i = &q->pix[x];
 
-		for (sum = 0, q = all; q; q = q->next)
-			if (q->pix) {
-				sum += (long)q->pw * q->ph;
-				if (!old || q->used < old->used)
-					old = q;
+				if (!i->d || (long)i->w * i->h <= TINY)
+					continue;
+				sum += (long)i->w * i->h;
+				if (!old || i->used < old->used)
+					old = i;
 			}
 		if (!old || sum + (long)w * h < 1000000)
 			break;
-		free(old->pix);
-		old->pix = NULL;
+		free(old->d);
+		old->d = NULL;
 	}
-	d = decode(p, w, h, &pw, &ph, &bpp, &alpha);
-	if (!d) {
+	want_base(p, small);
+	o->d = scaled(p, w, h, &n, &keep, 1);
+	if (!o->d) {
 		p->bad = 1;
 		return NULL;
 	}
-	n = bpp < 3 ? 1 : 3;
-	if (alpha && pict_through)
-		solid = malloc((size_t)w * h);
-	o = shrink(d, pw, ph, bpp, w, h, n, solid);
-	free(d);
-	if (!o) {
-		free(solid);
-		return NULL;
+	if (!greys) {
+		greys = xalloc(16 * 256);
+		for (y = 0; y < 16; y++)
+			for (x = 0; x < 256; x++)
+				greys[y][x] = grey_step(x > 250 ? 255 : x, bayer4[y]);
 	}
-	if (n == 1)
-		for (y = 0; y < h; y++)
-			for (x = 0; x < w; x++) {
-				int v = o[(long)y * w + x];
+	for (s = t = o->d, y = 0; y < h; y++)
+		for (x = 0; x < w; x++, s += n + keep) {
+			int k = (y & 3) * 4 + (x & 3);
 
-				o[(long)y * w + x] = grey_step(v > 250 ? 255 : v,
-							       bayer4[(y & 3) * 4 + (x & 3)]);
-			}
-	else
-		for (y = 0; y < h; y++)
-			for (x = 0; x < w; x++) {
-				const uchar *s = o + ((long)y * w + x) * 3;
-
-				o[(long)y * w + x] =
-					mix_of(s[0], s[1], s[2])[(y & 3) * 4 + (x & 3)];
-			}
-	for (sum = 0; solid && sum < (long)w * h; sum++)
-		if (solid[sum] < 128)
-			o[sum] = 0xFF;
-	free(solid);
-	o = xrealloc(o, (size_t)w * h + 4);
-	if (small) {
-		p->tiny = o;
-		p->tw = w;
-		p->th = h;
-		return o;
-	}
-	p->pix = o;
-	p->pw = w;
-	p->ph = h;
-	return p->pix;
+			/* t may be s: look first, then write */
+			if (keep && s[n] < 128)
+				*t++ = 0xFF;
+			else if (n == 1 || (s[0] == s[1] && s[0] == s[2]))
+				*t++ = greys[k][s[0]];
+			else
+				*t++ = mix_of(s[0], s[1], s[2])[k];
+		}
+	o->d = xrealloc(o->d, (size_t)w * h + 4);
+	o->w = w;
+	o->h = h;
+	o->used = clock_now;
+	return o->d;
 }
 
 uchar *pict_rgb(struct pict *p, long max, int *w, int *h, uchar **solid)
 {
-	int pw, ph, bpp, alpha, d = 1;
-	uchar *s, *o;
+	int d = 1, n = 3, keep = pict_through;
+	uchar *o;
+	long i, all;
 
+	*solid = NULL;
 	while ((long)((p->w + d - 1) / d) * ((p->h + d - 1) / d) > max)
 		d++;
 	*w = (p->w + d - 1) / d;
 	*h = (p->h + d - 1) / d;
-	s = decode(p, *w, *h, &pw, &ph, &bpp, &alpha);
-	if (!s)
-		return NULL;
-	*solid = alpha && pict_through ? malloc((size_t)*w * *h) : NULL;
-	o = shrink(s, pw, ph, bpp, *w, *h, 3, *solid);
-	free(s);
+	o = scaled(p, *w, *h, &n, &keep, 0);
+	if (!o || !keep)
+		return o;
+	all = (long)*w * *h;
+	*solid = xalloc(all);
+	for (i = 0; i < all; i++) {
+		(*solid)[i] = o[i * 4 + 3];
+		memmove(o + i * 3, o + i * 4, 3);
+	}
 	return o;
+}
+
+/* about its colour. Of a big PNG only the upper quarter is looked at: it takes
+ * seconds to read all of it, and maybe nobody ever looks at that slide */
+int pict_mean(struct pict *p)
+{
+	int w = p->w < 40 ? p->w : 40, h = p->h < 40 ? p->h : 40;
+	int n = 3, keep = 0, i, k, v = 0, y, bpp;
+	long sum[3] = { 0 };
+	uchar *o = NULL;
+	struct png *g;
+
+	if (p->mean)
+		return p->mean - 1;
+	if (!p->base && !strcmp(p->type, "png") && (long)p->w * p->h > 250000 &&
+	    (g = png_open(p->d, p->n, &w, &h, &bpp))) {
+		struct scale z;
+		const uchar *row;
+
+		h /= 4;
+		if (scale_begin(&z, w, h, bpp, 40, 40, 3, 0)) {
+			for (y = 0; y < h && (row = png_row(g)); y++)
+				scale_row(&z, row);
+			o = scale_end(&z);
+		}
+		png_close(g);
+		w = h = 40;
+	} else if (w && h) {
+		o = scaled(p, w, h, &n, &keep, 1);
+	}
+	for (i = 0; o && i < w * h * 3; i++)
+		sum[i % 3] += o[i];
+	for (k = 0; k < 3; k++)
+		v = v << 8 | (o ? (int)(sum[k] / (w * h)) : 255);
+	free(o);
+	p->mean = v + 1;
+	return v;
 }
 
 /* how many dots an inch a picture says it has */

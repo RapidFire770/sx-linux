@@ -30,7 +30,7 @@ for d in sxwin sxui sxoffice; do
 done
 cd "$tmp/src/sxoffice"
 gccs="gcc $flags $dirs -DSXLINUX=1 -I. -I../sxwin -I../sxui -I../sxview -Wno-unused-function"
-both="util.c zip.c xml.c rels.c font.c pics.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c -lm"
+both="util.c zip.c xml.c rels.c font.c pics.c png.c pdfw.c ../sxpaint/deflate.c ../sxview/tjpgd.c -lm"
 eval "$gccs -o '$tmp/edits' '$here/edits.c' layout.c show.c import.c odt.c docx.c \
 	export.c $both" & pid=$!
 eval "$gccs -o '$tmp/sheets' '$here/sheets.c' cells.c formula.c func.c format.c \

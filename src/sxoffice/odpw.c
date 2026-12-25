@@ -123,8 +123,12 @@ static void ground_use(const struct fill *f, int id)
 
 static const char *const middle[] = { "top", "middle", "bottom" };
 
+/* a title and so on; one in the form of an arrow can only be a shape there */
 static const char *holder_name(const struct shape *s)
 {
+	if (s->kind == SH_BOX && s->geo != G_RECT &&
+	    (s->t.n > 1 || (s->t.n && s->t.p[0]->n)))
+		return NULL;
 	return s->role == R_TITLE ? "title" : s->role == R_SUB ? "subtitle" :
 		s->role == R_BODY ? "outline" : NULL;
 }

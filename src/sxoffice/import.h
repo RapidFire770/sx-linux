@@ -12,7 +12,7 @@
 
 /* A style as it is in the file: only what it says itself. */
 struct rough {
-	struct rough *next;
+	struct rough *next, *same;	/* same: in import.c's drawer */
 	char *name, *shown, *parent;
 	char *list;			/* an .odt's list style */
 	char *follow;			/* the style of the next paragraph */

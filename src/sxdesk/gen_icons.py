@@ -654,6 +654,16 @@ def sheet16():
     return i
 
 
+def slides16():
+    """slides of the Presentations"""
+    i = doc16()
+    i.fill('r', 4, 4, 9, 5)
+    i.line('d', 4, 7, 10, 7)
+    i.fill('b', 5, 10, 6, 13)
+    i.fill('g', 8, 8, 9, 13)
+    return i
+
+
 # ---------- Store (sxstore) ----------
 
 # ---------- Paint (sxpaint) ----------
@@ -982,6 +992,7 @@ FILE_ICONS = [
     ('text16', text16), ('exe16', lambda: app16()), ('pic16', lambda: image16()),
     ('pdf16', lambda: read16()), ('letter16', lambda: letter16()),
     ('sheet16', lambda: sheet16()),
+    ('slides16', lambda: slides16()),
 ]
 
 

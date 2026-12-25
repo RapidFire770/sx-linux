@@ -135,10 +135,22 @@ static void warn_lost(void)
 
 	if (!lost.n)
 		return;
-	snprintf(t, sizeof(t), "This %s has something the %s can't keep: %s.\n\n"
+	snprintf(t, sizeof(t), "This %s has something that this program can't keep: %s.\n\n"
 		 "If you save it, that is gone. Save it under another name to keep the original.",
-		 app->thing, app->name, lost.s);
+		 app->thing, lost.s);
 	ui_message(win, "Open", t);
+}
+
+/* a template is the beginning of something new: Save must not write over it */
+static int is_template(const char *path)
+{
+	static const char *const e[] = { "ott", "dotx", "ots", "xltx", "otp", "potx" };
+	unsigned i;
+
+	for (i = 0; i < sizeof(e) / sizeof(*e); i++)
+		if (!strcasecmp(ending(path), e[i]))
+			return 1;
+	return 0;
 }
 
 void open_file(const char *path)
@@ -170,11 +182,13 @@ void open_file(const char *path)
 	}
 	if (path != file)
 		snprintf(file, sizeof(file), "%s", path);
+	remember(path);
+	if (is_template(path))
+		file[0] = 0;
 	app->saved();
 	saying = 0;
 	app->after();
 	app_title();
-	remember(path);
 	warn_lost();
 }
 
